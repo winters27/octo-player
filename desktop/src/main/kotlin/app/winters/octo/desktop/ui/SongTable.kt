@@ -74,6 +74,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -901,7 +902,7 @@ private fun SongCell(
             hovered && playing -> IconAction(if (sounding) OctoIcons.Pause else OctoIcons.Play, if (sounding) "Pause" else "Play", { if (app.controls.remote) onPlay() else app.player.togglePlay() }, size = ControlHeight.S, iconSize = IconSize.Table)
             hovered -> IconAction(OctoIcons.Play, "Play from here", onPlay, size = ControlHeight.S, iconSize = IconSize.Table)
             // The song playing: the bars move while it sounds, rest while paused.
-            playing -> NowPlayingBars(sounding, Modifier.size(IconSize.Inline))
+            playing -> NowPlayingBars(sounding, Modifier.size(IconSize.Inline).graphicsLayer())
             else -> Txt(number(index, song), numbers, muted, align = TextAlign.End)
         }
         SongColumn.Title -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M + Space.Xxs)) {
@@ -982,7 +983,7 @@ private fun PickedBar(
     var anchor by remember { mutableStateOf(IntRect.Zero) }
     // The floating player's material, so the rows under it do not show through.
     val backdrop = LocalFrameBackdrop.current
-    val placed = modifier.onGloballyPositioned { anchor = it.windowRect() }
+    val placed = modifier.graphicsLayer().onGloballyPositioned { anchor = it.windowRect() }
     val glass: @Composable (@Composable BoxScope.() -> Unit) -> Unit = { content ->
         if (backdrop != null) FloatingGlaze(backdrop, placed, shape = MenuShape, film = MenuFilm, frost = MenuFrost, halo = true, content = content)
         else Glaze(placed, shape = MenuShape, light = GlazeLight.Lifted, film = MenuFilm, content = content)

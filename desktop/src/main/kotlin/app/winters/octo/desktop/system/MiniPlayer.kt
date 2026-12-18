@@ -31,7 +31,9 @@ import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +57,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -613,18 +616,24 @@ private fun Transport(app: AppState, state: PlayerState) {
 private fun Progress(app: AppState, state: PlayerState, modifier: Modifier, times: Boolean) {
     if (state.live != null) return LiveLine(app, OctoColors.TextPrimary, OctoColors.TextMuted, modifier, times = times)
     var lineLength by remember { mutableFloatStateOf(0f) }
-    val position by rememberPosition(app.player, lineLength)
+    val position = rememberPosition(app.player, lineLength)
     val duration = state.durationMs
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.S)) {
-        if (times) Txt(lengthText((position / 1000).toInt()).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth))
+        if (times) MiniElapsedText(position)
         LineSlider(
-            fraction = { if (duration > 0) position.toFloat() / duration else 0f },
+            fraction = { if (duration > 0) position.value.toFloat() / duration else 0f },
             onSeek = { app.controls.seekTo((it * duration).toLong()) },
-            modifier = Modifier.weight(1f).onSizeChanged { lineLength = it.width.toFloat() },
+            modifier = Modifier.weight(1f).graphicsLayer().onSizeChanged { lineLength = it.width.toFloat() },
             hoverLabel = { lengthText((it * duration / 1000).toInt()).ifEmpty { "0:00" } },
         )
         if (times) Txt(lengthText((duration / 1000).toInt()).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth), align = TextAlign.End)
     }
+}
+
+@Composable
+private fun MiniElapsedText(position: State<Long>) {
+    val second by remember(position) { derivedStateOf { (position.value / 1000).toInt() } }
+    Txt(lengthText(second).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth).graphicsLayer())
 }
 
 private val TimeStyle = DesktopType.meta.copy(fontFeatureSettings = "tnum")

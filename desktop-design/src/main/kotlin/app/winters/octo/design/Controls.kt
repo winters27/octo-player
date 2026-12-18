@@ -318,7 +318,7 @@ fun <T> GlazeSegments(
         count = options.size,
         selected = options.indexOf(selected),
         onSelect = { if (enabled(options[it])) onSelect(options[it]) },
-        modifier = modifier.pointerHoverIcon(PointerIcon.Hand),
+        modifier = modifier.graphicsLayer().pointerHoverIcon(PointerIcon.Hand),
         height = 36.dp,
         fillWidth = false,
         indication = FocusRing(CircleShape),
@@ -361,7 +361,7 @@ fun ProgressRing(fraction: Float?, modifier: Modifier = Modifier, size: Dp = 22.
         return
     }
     val shown by animateFloatAsState(fraction.coerceIn(0f, 1f), octoTween(motionScale(), OctoDuration.Neutral), label = "ring")
-    Canvas(modifier.size(size)) {
+    Canvas(modifier.size(size).graphicsLayer()) {
         val stroke = this.size.minDimension * 0.12f
         val inset = Offset(stroke / 2, stroke / 2)
         val box = Size(this.size.width - stroke, this.size.height - stroke)
@@ -377,7 +377,7 @@ fun ProgressRing(fraction: Float?, modifier: Modifier = Modifier, size: Dp = 22.
 fun MeterLine(fraction: Float?, modifier: Modifier = Modifier) {
     val shown by animateFloatAsState((fraction ?: 0f).coerceIn(0f, 1f), octoTween(motionScale(), OctoDuration.Neutral), label = "line")
     val ink = OctoColors.TextPrimary
-    Canvas(modifier.fillMaxWidth().height(MeterLineHeight)) {
+    Canvas(modifier.fillMaxWidth().height(MeterLineHeight).graphicsLayer()) {
         val round = CornerRadius(size.height / 2)
         drawRoundRect(ink.copy(alpha = 0.18f), cornerRadius = round)
         if (fraction != null && shown > 0f) drawRoundRect(ink, size = Size(size.width * shown, size.height), cornerRadius = round)
@@ -397,7 +397,7 @@ val ControlGap = 4.dp
 // the chrome shadow. The controls inside wear no glass of their own.
 @Composable
 fun GlazeGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Glaze(modifier.chromeShadow(CircleShape)) {
+    Glaze(modifier.graphicsLayer().chromeShadow(CircleShape)) {
         Row(
             Modifier.padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(ControlGap),

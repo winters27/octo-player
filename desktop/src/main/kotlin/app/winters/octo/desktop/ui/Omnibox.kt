@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.focused
 import javax.accessibility.AccessibleRole
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -246,7 +247,7 @@ fun OmniPanel(app: AppState, backdrop: HazeState, modifier: Modifier = Modifier)
     }
     // The menus' floating glass: the window's colours frosted behind a dark
     // film, so the page under it never shows through.
-    FloatingGlaze(backdrop, modifier, shape = MenuShape, film = MenuFilm, frost = MenuFrost, halo = true) {
+    FloatingGlaze(backdrop, modifier.graphicsLayer(), shape = MenuShape, film = MenuFilm, frost = MenuFrost, halo = true) {
     Column(Modifier.fillMaxWidth().padding(vertical = Space.S)) {
         val loading = model.state is SearchState.Looking && box.lastFound == null
         when {
