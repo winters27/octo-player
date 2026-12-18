@@ -434,6 +434,7 @@ final class Session {
         client = nil
         profile = nil
         atHome = false
+        syncCoverSource()
         restoreSecurity()
     }
 
@@ -554,7 +555,10 @@ final class Session {
     /// since that password never goes: nothing is in use, and its sign-in form opens asking for
     /// https, as a switch to it does.
     private func restore() {
-        guard let server = active else { return }
+        guard let server = active else {
+            syncCoverSource()
+            return
+        }
         let secret = server.signedOut ? "" : Keychain.read(for: Self.secretAccount(server.id)) ?? ""
         let home = Self.homeAddress(of: server)
         let headers = Self.headers(for: server.id)
@@ -562,15 +566,18 @@ final class Session {
                              scope: ServerScope(main: server.address, home: home)) {
         case .leave:
             activeId = nil
+            syncCoverSource()
             save()
             return
         case .signOut:
             if let index = servers.firstIndex(where: { $0.id == server.id }) { servers[index].signedOut = true }
             activeId = nil
+            syncCoverSource()
             save()
             return
         case .needsHttps:
             activeId = nil
+            syncCoverSource()
             save()
             startAsk = .needsPassword(server, GatewayWords.needsHttps)
             return
@@ -581,6 +588,7 @@ final class Session {
         client = makeClient(server.address, home: home,
                             Credentials(username: server.username, password: secret, mode: server.mode),
                             headers).limited(to: folder(for: server.id)?.id)
+        syncCoverSource()
         bumpGeneration()
         returnReads.sent(at: Date())
         let id = server.id
@@ -624,11 +632,16 @@ final class Session {
         client = makeClient(server.address, home: Self.homeAddress(of: server), credentials, headers).limited(to: folder(for: server.id)?.id)
         self.profile = profile
         atHome = false
+        syncCoverSource()
         bumpGeneration()
         save()
         recheck()
         CrashCollectorHost.shared.send.onSignIn()
         CrashCollectorHost.shared.requestRun()
+    }
+
+    private func syncCoverSource() {
+        Covers.signedInSource.withLock { $0 = inUse?.sourceId }
     }
 
     private func bumpGeneration() {

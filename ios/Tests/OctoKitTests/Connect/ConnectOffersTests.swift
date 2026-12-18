@@ -762,4 +762,69 @@ private func fixtureFile(_ name: String, from file: String = #filePath) throws -
         #expect(gone == nil)
         #expect(time.waiting == before)
     }
+
+    @Test func aFailureNoticeSurvivesStalePlaceRemovalAndClearsWhenPlaybackControlOrConnectChanges() async {
+        let r = Rig()
+        await r.online([Self.pc(live: false, playing: false)])
+        r.transport.resumeAnswer = ConnectResumeReply(errorCode: ConnectErrorCode.noPlace)
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice == OfferNotice(ConnectErrorCode.noPlace, device: "Home PC") })
+
+        r.transport.send(r.snapshot([]))
+        await drainMain()
+        #expect(r.offers.offer == .none)
+        #expect(r.offers.notice == OfferNotice(ConnectErrorCode.noPlace, device: "Home PC"),
+                "a stale place disappearing after no_place keeps the failure notice visible")
+
+        r.offers.setControlling(true)
+        #expect(r.offers.notice == nil)
+        r.offers.setControlling(false)
+
+        r.transport.send(r.snapshot([Self.pc(live: false, playing: false)]))
+        await drainMain()
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice != nil })
+        r.offers.personPlayed()
+        #expect(r.offers.notice == nil)
+
+        r.offers.tap()
+        #expect(await r.until { r.offers.notice != nil })
+        r.offers.setConnect(false, hasPlaces: true)
+        #expect(r.offers.notice == nil)
+
+        // When already playing locally, a takeEarlier failure notice stays visible across subsequent snapshots.
+        r.offers.setConnect(true, hasPlaces: true)
+        let earlier = Self.pc(live: false, playing: false)
+        r.transport.send(r.snapshot([earlier]))
+        await drainMain()
+        r.offers.setSelfPlaying(true)
+        r.transport.resumeAnswer = ConnectResumeReply(errorCode: ConnectErrorCode.noPlace)
+        r.offers.takeEarlier(earlier)
+        #expect(await r.until { r.offers.notice == OfferNotice(ConnectErrorCode.noPlace, device: "Home PC") })
+        r.transport.send(r.snapshot([]))
+        await drainMain()
+        #expect(r.offers.notice == OfferNotice(ConnectErrorCode.noPlace, device: "Home PC"))
+        r.offers.notNow()
+        #expect(r.offers.notice == nil)
+    }
+
+    @Test func carPlayConnectRowCarriesOnlineAndRadioFlags() throws {
+        let en = OctoStrings.shared.forLocale(.en)
+        var outside = Self.pc()
+        outside.current = ConnectNowPlaying(trackId: "yt:1", title: "Track", coverArtId: "ext-1", kind: ConnectTrackKind.outside)
+        let row = try #require(CarPlayConnectRow.of(.playing(outside), words: en))
+        #expect(row.isOnline)
+        #expect(!row.isRadio)
+        #expect(row.coverArtId == "ext-1")
+
+        var radio = Self.pc()
+        radio.current = ConnectNowPlaying(trackId: nil, title: "Live Jazz", coverArtId: "st-1", kind: ConnectTrackKind.radio)
+        let radioRow = try #require(CarPlayConnectRow.of(.playing(radio), words: en))
+        #expect(!radioRow.isOnline)
+        #expect(radioRow.isRadio)
+
+        let libraryRow = try #require(CarPlayConnectRow.of(.playing(Self.pc()), words: en))
+        #expect(!libraryRow.isOnline)
+        #expect(!libraryRow.isRadio)
+    }
 }

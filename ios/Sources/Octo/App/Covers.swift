@@ -106,13 +106,14 @@ actor Covers {
 
     /// The server cover a reference names; nil for a picture from the phone, or a bare id with no
     /// server in use.
-    private nonisolated static func serverCover(_ reference: String, online: Bool) -> ServerCover? {
+    private nonisolated static func serverCover(_ reference: String, online: Bool, signedInSource: String? = nil) -> ServerCover? {
         if let ref = ArtworkRef.decode(reference) {
             guard case .server(let source, let coverId, let isOnline, let fallback) = ref else { return nil }
             return ServerCover(source: source, coverId: coverId, online: isOnline, fallback: fallback)
         }
-        guard let source = signedInSource.withLock({ $0 }), !reference.isEmpty else { return nil }
-        return ServerCover(source: source, coverId: reference, online: online)
+        guard let bare = bareCoverId(reference),
+              let source = signedInSource ?? Self.signedInSource.withLock({ $0 }) else { return nil }
+        return ServerCover(source: source, coverId: bare, online: online)
     }
 
     /// The covers of the playing song and the next ones, in play order, each with whether it was
@@ -131,8 +132,10 @@ actor Covers {
 
     /// A copy already in memory, without waiting: the one for `size` or a larger one, else the
     /// largest smaller one, so a view can show something at once while the sharp one loads.
-    nonisolated func cached(_ reference: String, size: Int, online: Bool = false) -> (image: UIImage, sharp: Bool)? {
-        guard var cover = Covers.serverCover(reference, online: online) else { return nil }
+    nonisolated func cached(_ reference: String, size: Int, online: Bool = false, signedInSource: String? = nil) -> (image: UIImage, sharp: Bool)? {
+        let activeSource = signedInSource ?? Self.signedInSource.withLock({ $0 })
+        guard var cover = Covers.serverCover(reference, online: online, signedInSource: activeSource),
+              cover.source == activeSource else { return nil }
         let wanted = Covers.step(for: size)
         while true {
             for step in Covers.steps where step >= wanted {
@@ -149,12 +152,13 @@ actor Covers {
     /// The picture for `reference` at `size` pixels: a stored artwork reference as it is, or a
     /// bare cover id of the server in use (`online` for a song or album found online). A cover
     /// from a server other than the one in use is not drawn.
-    func image(_ reference: String, size: Int, client: SubsonicClient?, online: Bool = false) async -> UIImage? {
+    func image(_ reference: String, size: Int, client: SubsonicClient?, online: Bool = false, signedInSource: String? = nil) async -> UIImage? {
         if case .device = ArtworkRef.decode(reference) {
             return await ArtworkCache.shared.image(reference, px: size, client: client, signedInSource: nil)
         }
-        guard let client, var cover = Covers.serverCover(reference, online: online),
-              cover.source == Covers.signedInSource.withLock({ $0 }) else { return nil }
+        let activeSource = signedInSource ?? Covers.signedInSource.withLock({ $0 })
+        guard let client, var cover = Covers.serverCover(reference, online: online, signedInSource: activeSource),
+              cover.source == activeSource else { return nil }
         let urgent = soon.withLock { $0.contains(cover.base) }
         let wanted = urgent ? Covers.steps[Covers.steps.count - 1] : Covers.step(for: size)
         while true {
@@ -296,6 +300,8 @@ struct Cover: View {
     var radius: CGFloat = OctoRadius.artS
     /// A song or album found online keeps its covers apart.
     var online = false
+    /// Optional symbol centered on the placeholder tile when no picture is loaded.
+    var fallback: OctoIcon? = nil
     @Environment(Session.self) private var session
     @Environment(\.displayScale) private var scale
     @State private var image: UIImage?
@@ -315,6 +321,12 @@ struct Cover: View {
                         }
                     }
                     .transition(.opacity)
+            } else if let fallback {
+                IconView(fallback, size: min(max(size * 0.42, 14), 48), color: OctoColor.third)
+                    .accessibilityHidden(true)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(OctoColor.edge, lineWidth: 0.5)
+                    .accessibilityHidden(true)
             }
         }
         .frame(width: size, height: size)
@@ -322,12 +334,15 @@ struct Cover: View {
         .task(id: "\(id ?? "")|\(session.inUse?.sourceId ?? "")|\(session.generation)") {
             guard let id else { image = nil; return }
             let pixels = Int(size * scale)
-            let quick = Covers.shared.cached(id, size: pixels, online: online)
+            let sourceId = session.inUse?.sourceId
+            let quick = Covers.shared.cached(id, size: pixels, online: online, signedInSource: sourceId)
             if let quick {
                 image = quick.image
                 if quick.sharp { return }
+            } else if image != nil {
+                image = nil
             }
-            let loaded = await Covers.shared.image(id, size: pixels, client: session.client, online: online)
+            let loaded = await Covers.shared.image(id, size: pixels, client: session.client, online: online, signedInSource: sourceId)
             if let loaded {
                 if loaded !== image { withAnimation(.easeOut(duration: 0.2)) { image = loaded } }
             } else if quick == nil {
@@ -351,8 +366,8 @@ func expandedServerCoverIds<S: Sequence>(_ coverIds: S) -> Set<String> where S.E
                 if !coverId.isEmpty { ids.insert(coverId) }
                 if let fallbackId, !fallbackId.isEmpty { ids.insert(fallbackId) }
             }
-        } else {
-            ids.insert(raw)
+        } else if let bare = bareCoverId(raw) {
+            ids.insert(bare)
         }
     }
     return ids

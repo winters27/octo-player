@@ -27,11 +27,10 @@ func coverId(of artwork: String?) -> String? {
 /// The stored artwork reference preserved whole for views and playback, keeping any server
 /// fallback id alongside the primary cover id. Nil when there is no picture.
 func coverRef(of artwork: String?) -> String? {
-    guard let artwork, !artwork.isEmpty else { return nil }
-    return switch ArtworkRef.decode(artwork) {
-    case .server(_, let coverId, _, _): coverId.isEmpty ? nil : artwork
+    guard let artwork, !artwork.isEmpty, let decoded = ArtworkRef.decode(artwork) else { return nil }
+    return switch decoded {
+    case .server(_, let coverId, _, _): coverId.isEmpty ? nil : decoded.encode()
     case .device: artwork
-    case nil: nil
     }
 }
 
@@ -39,8 +38,9 @@ func coverRef(of artwork: String?) -> String? {
 /// is, or a bare cover id of `source`.
 func artworkOf(cover: String?, source: String, online: Bool = false) -> String? {
     guard let cover, !cover.isEmpty else { return nil }
-    if ArtworkRef.decode(cover) != nil { return cover }
-    return ArtworkRef.server(sourceId: source, coverId: cover, online: online).encode()
+    if let decoded = ArtworkRef.decode(cover) { return decoded.encode() }
+    guard let bare = bareCoverId(cover) else { return nil }
+    return ArtworkRef.server(sourceId: source, coverId: bare, online: online).encode()
 }
 
 extension LibraryTrack {

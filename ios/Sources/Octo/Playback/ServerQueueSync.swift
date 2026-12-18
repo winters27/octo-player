@@ -244,20 +244,27 @@ final class ServerQueueSync {
     func take(_ saved: SavedQueueOffer) async -> ResumeQueue? {
         guard let account = session.inUse?.account, let read = remoteRead, read.account == account,
               read.queue.changedAt.map(Int64.init) == saved.changedMs else { return nil }
+        let remote = read.queue
+        let resume: ResumeQueue?
+        if let discovery = data?.discovery {
+            let tracks = await discovery.resolveFromServer(remote.songs)
+            if tracks.isEmpty {
+                resume = nil
+            } else {
+                var index: Int?
+                if let current = remote.current, let found = await discovery.resolveFromServer([current]).first {
+                    index = tracks.firstIndex { $0.id == found.id }
+                }
+                resume = ResumeQueue(trackIds: tracks.map(\.id), index: index ?? 0, positionMs: index != nil ? remote.positionMs : 0)
+            }
+        } else {
+            let ids = remote.songs.map(\.id)
+            resume = ids.isEmpty ? nil : ResumeQueue(trackIds: ids, index: remote.index, positionMs: remote.positionMs)
+        }
+        guard let resume else { return nil }
         store.set(Int(saved.changedMs), forKey: answeredKey(account))
         offers?.setSaved(nil)
-        let remote = read.queue
-        guard let discovery = data?.discovery else {
-            let ids = remote.songs.map(\.id)
-            return ids.isEmpty ? nil : ResumeQueue(trackIds: ids, index: remote.index, positionMs: remote.positionMs)
-        }
-        let tracks = await discovery.resolveFromServer(remote.songs)
-        guard !tracks.isEmpty else { return nil }
-        var index: Int?
-        if let current = remote.current, let found = await discovery.resolveFromServer([current]).first {
-            index = tracks.firstIndex { $0.id == found.id }
-        }
-        return ResumeQueue(trackIds: tracks.map(\.id), index: index ?? 0, positionMs: index != nil ? remote.positionMs : 0)
+        return resume
     }
 
     private func lookForOffer() async {

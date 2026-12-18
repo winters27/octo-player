@@ -1388,13 +1388,20 @@ final class Player {
     /// The strip's Resume for the queue saved on the server: it loads at its song and place and
     /// plays, as the person's own start.
     func takeSavedQueue(_ saved: SavedQueueOffer) async {
-        guard let taken = await serverQueue.take(saved) else { return }
+        guard let taken = await serverQueue.take(saved) else {
+            announce(OctoStrings.shared.current.get("connect.err_songs_not_on_server"))
+            return
+        }
         let mode = session.outsideMusic
         let read = await playable.items(ids: taken.trackIds, source: .played(nil))
         let found = read.map { item in item.flatMap { keepsInQueue(isFind: $0.isFind, mode: mode) ? $0 : nil } }
-        if let notice = queueModeNotice(read.compactMap { $0 }.count - found.compactMap { $0 }.count) { announce(notice) }
+        let modeNotice = queueModeNotice(read.compactMap { $0 }.count - found.compactMap { $0 }.count)
+        if let modeNotice { announce(modeNotice) }
         let items = found.compactMap { $0 }
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty else {
+            if modeNotice == nil { announce(OctoStrings.shared.current.get("connect.err_songs_not_on_server")) }
+            return
+        }
         ConnectBridge.personPlayed(newList: true)
         clearRadioSession()
         waitingForConnection = false

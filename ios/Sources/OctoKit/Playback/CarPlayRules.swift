@@ -459,12 +459,16 @@ public struct CarPlayConnectRow: Sendable, Equatable {
     public var title: String
     public var detail: String
     public var coverArtId: String?
+    public var isOnline: Bool
+    public var isRadio: Bool
 
-    public init(key: String, title: String, detail: String, coverArtId: String? = nil) {
+    public init(key: String, title: String, detail: String, coverArtId: String? = nil, isOnline: Bool = false, isRadio: Bool = false) {
         self.key = key
         self.title = title
         self.detail = detail
         self.coverArtId = coverArtId
+        self.isOnline = isOnline
+        self.isRadio = isRadio
     }
 
     /// The row for `offer`, or nil when the offer is not one a car continues from (nothing, a
@@ -479,7 +483,8 @@ public struct CarPlayConnectRow: Sendable, Equatable {
             let detail = continueFrom(place.name)
             let song = (place.current?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return CarPlayConnectRow(key: offer.key, title: song.isEmpty ? detail : song, detail: song.isEmpty ? "" : detail,
-                                     coverArtId: place.current?.coverArtId)
+                                     coverArtId: place.current?.coverArtId, isOnline: place.current?.kind == ConnectTrackKind.outside,
+                                     isRadio: place.current?.kind == ConnectTrackKind.radio)
         case .saved(let saved):
             let detail = continueFrom(resumeSourceName(songId: saved.trackId, recorded: saved.changedBy, others: []))
             let song = saved.title.trimmingCharacters(in: .whitespacesAndNewlines)

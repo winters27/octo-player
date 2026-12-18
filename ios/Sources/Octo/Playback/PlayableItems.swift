@@ -152,7 +152,7 @@ struct PlayableItems {
             fileMime: find.mimeType, artwork: onlineArtwork(find.sourceId, find.coverId), albumId: "",
             artistId: "", explicit: find.explicit ?? false, source: source, isFind: true)
         let song = Song(id: find.nativeId, title: find.title, artist: find.artist, album: find.album, albumId: nil,
-                        duration: Int((find.durationMs + 500) / 1_000), coverArt: find.coverId, isExternal: true)
+                        duration: Int((find.durationMs + 500) / 1_000), coverArt: bareCoverId(find.coverId), isExternal: true)
         item.song = song
         return item
     }

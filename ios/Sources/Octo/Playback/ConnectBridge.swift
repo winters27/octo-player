@@ -16,6 +16,8 @@ final class ConnectBridge {
     let state: ConnectState
     /// A car is connected: everything plays and acts on this phone.
     private(set) var carOn = false
+    /// Bumps whenever Connect starts local playback here, so the bottom bar shows the mini-player.
+    private(set) var localTakeSerial = 0
     /// The full player covers the strip: a lost device is told in a line instead.
     @ObservationIgnored var stripCovered = false
     @ObservationIgnored let volume: PhoneVolume
@@ -47,13 +49,17 @@ final class ConnectBridge {
                                 defaultName: { UIDevice.current.name },
                                 leaving: { ConnectBridge.shared?.coverLeave() },
                                 stripShown: { !(ConnectBridge.shared?.stripCovered ?? true) },
-                                takeSaved: { saved in await player.takeSavedQueue(saved) },
+                                takeSaved: { saved in
+                                    await player.takeSavedQueue(saved)
+                                    if player.wantsToPlay || player.isPlaying { ConnectBridge.shared?.noteLocalTake() }
+                                },
                                 log: { line in playbackLog.info("\(line, privacy: .public)") },
                                 startBegan: { _ in ConnectBridge.shared?.coverStart() },
                                 startEnded: { _ in ConnectBridge.shared?.endStartTask() }),
             appVersion: Session.appVersion, time: time)
         volume.onChange = { [weak self] in self?.state.volumeChanged() }
         phone.onChange = { [weak self] in self?.state.localChanged() }
+        phone.onLocalStart = { [weak self] in self?.noteLocalTake() }
         player.serverQueue.offers = state.offers
         player.serverQueue.connectOnline = { [weak self] in self?.state.status == .online }
         player.data?.serverSwitch.onForget("connect") { [weak self] account in self?.forgetOffers(account) }
@@ -76,6 +82,10 @@ final class ConnectBridge {
 
     /// The controlled device as the bar, the player and the lock screen show it.
     var shown: RemotePlayback? { routing ? state.remoteNow : nil }
+
+    private func noteLocalTake() {
+        localTakeSerial += 1
+    }
 
     /// A car connected or went: connecting ends control, so the car plays on this phone, and
     /// Connect stays on while it is connected, so the car's list can offer the music elsewhere.
@@ -360,6 +370,7 @@ final class PhonePlayer: ConnectPlayer {
     private var resolving: Task<Void, Never>?
     private var stations: [RadioStation]?
     var onChange: (() -> Void)?
+    var onLocalStart: (() -> Void)?
 
     init(player: Player, session: Session, time: ConnectTime) {
         self.player = player
@@ -443,9 +454,7 @@ final class PhonePlayer: ConnectPlayer {
     }
 
     private func coverId(_ item: QueueItem) -> String? {
-        guard let artwork = item.artwork else { return nil }
-        if case .server(_, let coverId, _, _)? = ArtworkRef.decode(artwork) { return coverId.isEmpty ? nil : coverId }
-        return ArtworkRef.decode(artwork) == nil ? artwork : nil
+        bareCoverId(item.artwork)
     }
 
     private var heardLengthMs: Int64? {
@@ -532,24 +541,32 @@ final class PhonePlayer: ConnectPlayer {
 
     func clearUpcoming() { player.clearUpcoming() }
 
-    private func songs(_ ids: [String], rows: [Int: ConnectQueueRow] = [:]) -> [Song] {
+    private func songs(_ ids: [String], rows: [Int: ConnectQueueRow] = [:], start: Int = -1, current: ConnectNowPlaying? = nil) -> [Song] {
         ids.enumerated().map { place, id in
-            let row = rows[place]
-            return Song(id: id, title: row?.title ?? "", artist: row?.artist, album: row?.album,
-                        duration: Int((row?.durationMs ?? 0) / 1_000), coverArt: row?.coverArtId)
+            let row = rows[place].flatMap { $0.trackId == id ? $0 : nil }
+            let now = (place == start ? current : nil).flatMap { $0.trackId == id ? $0 : nil }
+            let title = row.flatMap { $0.title.isEmpty ? nil : $0.title } ?? now?.title ?? ""
+            let artist = row.flatMap { $0.artist.isEmpty ? nil : $0.artist } ?? now.flatMap { $0.artist.isEmpty ? nil : $0.artist }
+            let album = row.flatMap { $0.album.isEmpty ? nil : $0.album } ?? now.flatMap { $0.album.isEmpty ? nil : $0.album }
+            let durationMs = max(0, (row?.durationMs ?? 0) > 0 ? (row?.durationMs ?? 0) : (now?.durationMs ?? 0))
+            let cover = bareCoverId(row?.coverArtId) ?? bareCoverId(now?.coverArtId)
+            return Song(id: id, title: title, artist: artist, album: album,
+                        duration: Int((durationMs + 500) / 1_000), coverArt: cover)
         }
     }
 
     func playServerSongs(_ request: ServerPlay, stillWanted: @escaping @MainActor () -> Bool) async -> Bool {
-        let count = await player.playFromConnect(songs(request.ids, rows: request.rows), start: request.start, startMs: Int(request.positionMs),
+        let count = await player.playFromConnect(songs(request.ids, rows: request.rows, start: request.start, current: request.current),
+                                                 start: request.start, startMs: Int(request.positionMs),
                                                  play: request.play, shuffle: request.shuffle,
                                                  repeatMode: request.repeatMode.map(ConnectRepeat.mode), stillWanted: stillWanted)
+        if count > 0, request.play { onLocalStart?() }
         return count > 0
     }
 
     func fillServerSongs(_ request: ServerPlay, stillWanted: @escaping @MainActor () -> Bool) async {
-        await player.fillFromConnect(songs(request.ids, rows: request.rows), around: request.start, shuffle: request.shuffle,
-                                     stillWanted: stillWanted)
+        await player.fillFromConnect(songs(request.ids, rows: request.rows, start: request.start, current: request.current), around: request.start,
+                                     shuffle: request.shuffle, stillWanted: stillWanted)
     }
 
     func stopStart() { player.stopConnectStart() }
@@ -564,6 +581,10 @@ final class PhonePlayer: ConnectPlayer {
         guard let id, let client = session.client else { return false }
         if stations?.contains(where: { $0.id == id }) != true { stations = (try? await client.stations()) ?? stations }
         guard let saved = stations?.first(where: { $0.id == id }), let stream = saved.streamUrl, !stream.isEmpty else { return false }
+        let before = player.currentItem?.entryId
+        defer {
+            if player.currentItem?.entryId != before, player.wantsToPlay || player.isPlaying { onLocalStart?() }
+        }
         return await player.playStationFromConnect(radioId(stream, saved.name, details: RadioDetails(coverArt: saved.coverArt ?? "")),
                                                    stillWanted: stillWanted)
     }

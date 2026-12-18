@@ -407,6 +407,7 @@ public final class ConnectOffers {
     public func setConnect(_ on: Bool, hasPlaces: Bool) {
         connect = on
         self.hasPlaces = hasPlaces
+        if !on { notice = nil }
         if on && !hasPlaces {
             cached = nil
             cacheGeneration += 1
@@ -459,12 +460,14 @@ public final class ConnectOffers {
     public func setSelfPlaying(_ playing: Bool) {
         guard selfPlaying != playing else { return }
         selfPlaying = playing
+        if playing { notice = nil }
         refresh()
     }
 
     public func setControlling(_ on: Bool) {
         guard controlling != on else { return }
         controlling = on
+        if on { notice = nil }
         refresh()
     }
 
@@ -535,6 +538,7 @@ public final class ConnectOffers {
         cancelPending()
         controller.cancelSelfMoves()
         clearLost()
+        notice = nil
         refresh()
     }
 
@@ -807,9 +811,10 @@ public final class ConnectOffers {
     private func refresh() {
         let now = input()
         let next = deriveOffer(now)
+        if notice != nil, controlling || !connect { notice = nil }
         if next.kind != "moving" && next.key != shownKey {
             shownKey = next.key
-            if notice != nil { notice = nil }
+            if notice != nil, next != .none { notice = nil }
         }
         if next != offer { offer = next }
         syncStartingWords(moving: next.kind == "moving")
