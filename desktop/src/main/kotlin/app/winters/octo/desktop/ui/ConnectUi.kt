@@ -60,7 +60,6 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.dp
 import app.winters.octo.connect.ConnectChoice
 import app.winters.octo.connect.ConnectHint
 import app.winters.octo.connect.ConnectListState
@@ -233,11 +232,11 @@ private fun PlaySeparatelyMenuRow(checked: Boolean, onChange: (Boolean) -> Unit)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = Space.S)
+            .padding(horizontal = Space.Xs)
             .heightIn(min = ControlHeight.L)
             .hoverLift(Corner.RowShape)
             .toggleable(value = checked, interactionSource = null, indication = FocusRing(Corner.RowShape), role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 10.dp, vertical = Space.M),
+            .padding(horizontal = Space.L, vertical = Space.M),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.L),
     ) {
@@ -319,9 +318,9 @@ private fun DeviceRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = Space.S)
+            .padding(horizontal = Space.Xs)
             .heightIn(min = ControlHeight.L)
-            .padding(horizontal = 10.dp, vertical = Space.M),
+            .padding(horizontal = Space.L, vertical = Space.M),
         verticalArrangement = Arrangement.spacedBy(Space.S),
     ) {
         Row(
@@ -383,7 +382,7 @@ private fun EarlierRow(app: AppState, place: ConnectPlace, close: () -> Unit) {
     val age = ConnectWords.age(strings, app.connect.serverNow() - place.playedAtServerMs)
     val detail = listOf(song, ConnectWords.place(place.positionMs), age).filter { it.isNotBlank() }.joinToString(" · ")
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = Space.S).heightIn(min = ControlHeight.L).padding(horizontal = 10.dp, vertical = Space.M),
+        Modifier.fillMaxWidth().padding(horizontal = Space.Xs).heightIn(min = ControlHeight.L).padding(horizontal = Space.L, vertical = Space.M),
         verticalArrangement = Arrangement.spacedBy(Space.S),
     ) {
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "$name. $detail" }, verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
