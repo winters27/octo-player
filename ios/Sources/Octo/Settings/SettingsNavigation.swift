@@ -2,7 +2,7 @@ import OctoKit
 import SwiftUI
 
 /// A settings page to open, and the row a search result pointed at on it.
-struct SettingsRoute: Hashable {
+struct SettingsRoute: Hashable, Codable {
     var page: SettingsPage
     var highlight: String?
 
@@ -13,7 +13,7 @@ struct SettingsRoute: Hashable {
 }
 
 /// Pages a settings page opens that are not settings pages themselves.
-enum SettingsSideRoute: Hashable {
+enum SettingsSideRoute: Hashable, Codable {
     case downloads
     case siriShortcuts
 }

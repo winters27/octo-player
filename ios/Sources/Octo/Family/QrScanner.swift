@@ -233,9 +233,49 @@ private struct CameraPreview: UIViewRepresentable {
 
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+        private var rotationObservation: NSKeyValueObservation?
+
         var preview: AVCaptureVideoPreviewLayer {
             // The layer class above makes this layer a preview layer.
             layer as? AVCaptureVideoPreviewLayer ?? AVCaptureVideoPreviewLayer()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                rotationObservation = nil
+                rotationCoordinator = nil
+            } else {
+                attachRotation()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            attachRotation()
+            applyRotation()
+        }
+
+        private func attachRotation() {
+            guard rotationCoordinator == nil,
+                  let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else { return }
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: preview)
+            rotationCoordinator = coordinator
+            rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.applyRotation()
+                }
+            }
+        }
+
+        private func applyRotation() {
+            guard let coordinator = rotationCoordinator,
+                  let connection = preview.connection else { return }
+            let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
         }
     }
 }

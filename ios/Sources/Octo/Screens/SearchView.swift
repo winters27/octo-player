@@ -161,6 +161,7 @@ private struct SearchResultsBody: View {
     @Environment(Session.self) private var session
     @Environment(Accounts.self) private var accounts
     @Environment(Discovery.self) private var discovery
+    @Environment(\.duoFold) private var fold
     @State private var language = LanguageState.shared
     @AppStorage(SearchModel.hintAddedKey) private var hintAdded = false
     @AppStorage(SearchModel.hintShownKey) private var hintShown = 0
@@ -288,7 +289,7 @@ private struct SearchResultsBody: View {
             .padding(.top, 12)
             .padding(.bottom, 140)
         }
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var chartOpen: Binding<Bool> { Binding(get: { model.chartOpen }, set: { model.chartOpen = $0 }) }
@@ -309,7 +310,7 @@ private struct SearchResultsBody: View {
             }
             .contentMargins(.top, 12, for: .scrollContent)
             .barClearance()
-            .scrollDismissesKeyboard(.immediately)
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.filter) { _, _ in proxy.scrollTo("top", anchor: .top) }
         }
         // Songs from the library and from the server can be picked together.
@@ -428,20 +429,25 @@ private struct SearchResultsBody: View {
             }
             outsideRows(online.look(count: artists.count), kind: "artists", songs: [])
         case .albums:
-            let width = max(100, (listWidth - 40 - 14) / 2)
+            let grid = AdaptiveGrid.layout(containerWidth: Double(listWidth), fold: fold)
+            let step = max(1, grid.columns)
+            let width = max(100, CGFloat(grid.cellWidth))
             let cards = found.albums.map { AlbumItem.library($0) } + ((finds?.partAlbums ?? []) + (finds?.albums ?? [])).map { AlbumItem.online($0) }
-            ForEach(Array(stride(from: 0, to: cards.count, by: 2)), id: \.self) { start in
+            ForEach(Array(stride(from: 0, to: cards.count, by: step)), id: \.self) { start in
                 HStack(alignment: .top, spacing: 14) {
-                    ForEach(cards[start..<min(start + 2, cards.count)]) { card in
-                        switch card {
-                        case .library(let album):
-                            AlbumCard(album: album.asAlbum, width: width)
-                                .simultaneousGesture(TapGesture().onEnded { model.keepSearch() })
-                        case .online(let album):
-                            OnlineAlbumCard(album: album, width: width) { model.keepSearch() }
+                    ForEach(start..<(start + step), id: \.self) { index in
+                        if index < cards.count {
+                            switch cards[index] {
+                            case .library(let album):
+                                AlbumCard(album: album.asAlbum, width: width)
+                                    .simultaneousGesture(TapGesture().onEnded { model.keepSearch() })
+                            case .online(let album):
+                                OnlineAlbumCard(album: album, width: width) { model.keepSearch() }
+                            }
+                        } else {
+                            Color.clear.frame(width: width, height: 1)
                         }
                     }
-                    if start + 1 >= cards.count { Spacer(minLength: 0) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 9)

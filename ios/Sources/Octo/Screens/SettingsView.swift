@@ -41,10 +41,11 @@ struct SettingsView: View {
                     categories
                 }
             }
+            .readableColumn()
             .padding(.top, 8)
         }
         .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
         .barClearance()
         .settingsRoutes()
         .navigationDestination(item: $driven) { SettingsDestination(route: $0) }

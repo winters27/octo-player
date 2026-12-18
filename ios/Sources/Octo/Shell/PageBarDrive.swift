@@ -12,11 +12,10 @@ import UIKit
 @MainActor
 enum PageBarDrive {
     static func install() {
-        Drive.steps.append { name, value in
+        Drive.steps.append { name, _ in
             switch name {
             case "readout": PageBarReadout.shown.on = true
             case "refresh": showRefresh()
-            case "barmetrics": if value == "reset" { BarMetrics.shared.forget() }
             default: return false
             }
             return true
@@ -63,13 +62,12 @@ struct PageBarReadout: View {
     private func number(_ value: CGFloat?) -> String { value.map { String(format: "%.1f", $0) } ?? "-" }
 
     var body: some View {
-        let metrics = BarMetrics.shared
         let dx = top.roomOnScreen.map { $0.x - top.back.x }
         let dy = top.roomOnScreen.map { $0.y - top.back.y }
         let numbers = "top \(number(top.contentTop)) gap \(number(top.headerGap)) line \(number(top.lineInHeader))/\(number(top.lineHeight)) "
             + "align \(number(dx)),\(number(dy)) moves \(top.moves) waited \(top.waited ? "yes" : "no")"
-        let bar = "bar \(top.barTitle.isEmpty ? "-" : top.barTitle) back \(number(metrics.back.x)),\(number(metrics.back.y)) "
-            + "height \(number(metrics.height)) page \(number(top.page?.screen.minY)),\(number(top.page?.size.height))"
+        let bar = "bar \(top.barTitle.isEmpty ? "-" : top.barTitle) back \(number(top.backInBar.x)),\(number(top.backInBar.y)) "
+            + "height \(number(top.barHeight)) page \(number(top.page?.screen.minY)),\(number(top.page?.size.height))"
         VStack(spacing: 2) {
             Text(numbers)
             Text(bar)

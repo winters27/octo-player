@@ -945,6 +945,7 @@ struct Shelf<Content: View>: View {
             }
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.viewAligned)
+            .clipped()
         }
     }
 }

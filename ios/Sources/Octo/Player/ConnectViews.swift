@@ -771,60 +771,111 @@ struct RemotePlayerView: View {
         let words = OctoStrings.shared.forLocale(language.locale)
         let ink = Color.white
         let muted = Color.white.opacity(0.72)
-        GeometryReader { box in
-            if let remote = connect.shown {
-                let device = remote.device
-                let current = device.current
-                let live = current?.kind == ConnectTrackKind.radio
-                let side = min(box.size.width - 48, box.size.height * 0.42)
-                VStack(spacing: 0) {
-                    Text(words.get("connect.playing_on", ["device": device.name]))
-                        .font(.octoCaption.weight(.semibold))
-                        .foregroundStyle(muted)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 12)
-                    Spacer(minLength: 12)
-                    Cover(id: current?.coverArtId, size: side, radius: 16,
-                          online: current?.kind == ConnectTrackKind.outside,
-                          fallback: live ? .radio : .songs)
-                        .frame(width: side, height: side)
-                        .accessibilityHidden(true)
-                    Spacer(minLength: 16)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(live ? (current?.stationName ?? current?.title ?? "") : (current?.title ?? words.get("connect.idle")))
-                            .font(.octo(22, .bold, .title2))
-                            .foregroundStyle(ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(live ? (current?.title ?? "") : (current?.artist ?? ""))
-                            .font(.octoBodySmall)
-                            .foregroundStyle(muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(words.get("connect.controlling_device", ["device": device.name]) + ". "
-                                        + [current?.title, current?.artist].compactMap { $0 }.joined(separator: ", "))
-                    if !live { progress(remote, ink: ink, muted: muted) }
-                    transport(device, live: live, ink: ink)
-                        .padding(.top, 14)
-                    PlayerVolume(ink: ink, muted: muted)
-                        .padding(.top, 10)
-                    DevicesPill(ink: ink, open: openDevices)
-                        .padding(.top, 18)
-                    if !live {
-                        HStack(spacing: 20) {
-                            PlayerSwitch(icon: .shuffle, label: words.get("player.shuffle"), lit: device.shuffle, ink: ink) { connect.state.setShuffle(!device.shuffle) }
-                            PlayerSwitch(icon: device.repeatMode == ConnectRepeat.one ? .repeatOne : .repeatAll, label: words.get("player.repeat"),
-                                         lit: device.repeatMode != ConnectRepeat.off, ink: ink) { connect.state.cycleRepeat() }
+        GeometryReader { outer in
+            let insets = outer.safeAreaInsets
+            GeometryReader { box in
+                if let remote = connect.shown {
+                    let device = remote.device
+                    let current = device.current
+                    let live = current?.kind == ConnectTrackKind.radio
+                    let layoutSize = LayoutSize(width: Double(box.size.width), height: Double(box.size.height))
+                    let layoutInsets = LayoutInsets(
+                        top: Double(insets.top),
+                        leading: Double(insets.leading),
+                        bottom: Double(insets.bottom),
+                        trailing: Double(insets.trailing)
+                    )
+                    let fold = FoldReader.read(from: box, size: layoutSize)
+                    let split = PlayerSplitLayout.resolve(size: layoutSize, insets: layoutInsets, fold: fold, horizontalPadding: 24)
+                    let sideways = split.isSideBySide
+                    let usableHeight = max(1, box.size.height - insets.top - insets.bottom)
+                    let side = sideways
+                        ? min(CGFloat(split.artMaxSide), max(160, usableHeight - 48))
+                        : min(CGFloat(split.artMaxSide), max(160, usableHeight * 0.42))
+                    let stageLayout: AnyLayout = sideways
+                        ? AnyLayout(HStackLayout(alignment: .center, spacing: CGFloat(split.horizontalGap)))
+                        : AnyLayout(VStackLayout(spacing: CGFloat(split.verticalFoldGap)))
+                    stageLayout {
+                        VStack(spacing: 0) {
+                            if !sideways {
+                                Text(words.get("connect.playing_on", ["device": device.name]))
+                                    .font(.octoCaption.weight(.semibold))
+                                    .foregroundStyle(muted)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.top, 12)
+                                Spacer(minLength: 12)
+                            }
+                            Cover(id: current?.coverArtId, size: side, radius: 16,
+                                  online: current?.kind == ConnectTrackKind.outside,
+                                  fallback: live ? .radio : .songs)
+                                .frame(width: side, height: side)
+                                .accessibilityHidden(true)
+                            if !sideways {
+                                Spacer(minLength: 16)
+                            }
                         }
-                        .padding(.top, 8)
+                        .frame(
+                            minWidth: sideways ? split.leadingPaneWidth.map { CGFloat($0) } : nil,
+                            maxWidth: sideways ? (split.leadingPaneWidth.map { CGFloat($0) } ?? .infinity) : nil,
+                            maxHeight: !sideways ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil
+                        )
+
+                        VStack(spacing: 0) {
+                            if sideways {
+                                Spacer(minLength: 0)
+                                Text(words.get("connect.playing_on", ["device": device.name]))
+                                    .font(.octoCaption.weight(.semibold))
+                                    .foregroundStyle(muted)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.bottom, 12)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(live ? (current?.stationName ?? current?.title ?? "") : (current?.title ?? words.get("connect.idle")))
+                                    .font(.octo(22, .bold, .title2))
+                                    .foregroundStyle(ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(live ? (current?.title ?? "") : (current?.artist ?? ""))
+                                    .font(.octoBodySmall)
+                                    .foregroundStyle(muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(words.get("connect.controlling_device", ["device": device.name]) + ". "
+                                                + [current?.title, current?.artist].compactMap { $0 }.joined(separator: ", "))
+                            if !live { progress(remote, ink: ink, muted: muted) }
+                            transport(device, live: live, ink: ink)
+                                .padding(.top, 14)
+                            PlayerVolume(ink: ink, muted: muted)
+                                .padding(.top, 10)
+                            DevicesPill(ink: ink, open: openDevices)
+                                .padding(.top, 18)
+                            if !live {
+                                HStack(spacing: 20) {
+                                    PlayerSwitch(icon: .shuffle, label: words.get("player.shuffle"), lit: device.shuffle, ink: ink) { connect.state.setShuffle(!device.shuffle) }
+                                    PlayerSwitch(icon: device.repeatMode == ConnectRepeat.one ? .repeatOne : .repeatAll, label: words.get("player.repeat"),
+                                                 lit: device.repeatMode != ConnectRepeat.off, ink: ink) { connect.state.cycleRepeat() }
+                                }
+                                .padding(.top, 8)
+                            }
+                            Spacer(minLength: sideways ? 0 : 12)
+                        }
+                        .frame(
+                            minWidth: sideways ? split.trailingPaneWidth.map { CGFloat($0) } : nil,
+                            maxWidth: sideways ? (split.trailingPaneWidth.map { CGFloat($0) } ?? .infinity) : .infinity
+                        )
                     }
-                    Spacer(minLength: 12)
+                    .padding(.horizontal, 24)
+                    .padding(.top, insets.top)
+                    .padding(.bottom, insets.bottom)
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
+                    .frame(width: box.size.width, height: box.size.height)
                 }
-                .padding(.horizontal, 24)
-                .frame(width: box.size.width, height: box.size.height)
             }
+            .ignoresSafeArea()
         }
         .background { Rectangle().fill(OctoColor.background).ignoresSafeArea() }
         .offset(y: max(0, pull))

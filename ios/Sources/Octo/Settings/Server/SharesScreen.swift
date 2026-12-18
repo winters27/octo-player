@@ -107,7 +107,7 @@ enum SystemShare {
     static func present(text: String, subject: String) {
         let controller = UIActivityViewController(activityItems: [ShareText(text: text, subject: subject)], applicationActivities: nil)
         guard let top = topController() else { return }
-        controller.popoverPresentationController?.sourceView = top.view
+        SafePopoverAnchor.configure(controller.popoverPresentationController, in: top.view)
         top.present(controller, animated: true)
     }
 

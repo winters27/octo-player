@@ -316,7 +316,7 @@ enum DriveSamples {
                                     message: "This takes it off the server's disk and out of your library.", preferredStyle: .actionSheet)
         ask.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in router.done("Deleted") })
         ask.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        ask.popoverPresentationController?.sourceView = top.view
+        SafePopoverAnchor.configure(ask.popoverPresentationController, in: top.view)
         top.present(ask, animated: true)
     }
 }

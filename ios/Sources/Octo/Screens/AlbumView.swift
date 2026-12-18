@@ -104,7 +104,6 @@ struct AlbumView: View {
         .barClearance()
         .inlineTitle(shown?.title ?? online?.name ?? album.name)
         .pageArtwork(.album(album), shown.flatMap { coverRef(of: $0.artwork) } ?? album.coverArt)
-        .backStopsPicking()
         .selectableSongs(state.pickables(listed), tracks: listed)
         .libraryRefreshable {}
         .task(id: "\(album.id)|\(library.stamp(.library, .ratings, .finds))") { await read() }
@@ -619,8 +618,12 @@ struct ArtistView: View {
     @State private var sights = AlbumSights<ReleaseGroup>()
     @State private var width: CGFloat = 390
     @State private var screenBottom: CGFloat = 852
+    @Environment(\.duoFold) private var fold
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
+    private var columns: [GridItem] {
+        let count = AdaptiveGrid.layout(containerWidth: Double(width), fold: fold).columns
+        return Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: count)
+    }
 
     var body: some View {
         let order = state.order(.artistAlbums)
@@ -825,8 +828,9 @@ struct ArtistView: View {
     private var outsideShelves: some View {
         let shown: [(group: ReleaseGroup, items: [OctoKit.OnlineAlbum])] =
             AppSettings.shared.player.libraryOnly(session.outsideMusic) ? [] : (outside?.shelves ?? [])
-        let count: Int = max(1, Int((width - 40 + 14) / (150 + 14)))
-        let cell: CGFloat = (width - 40 - 14 * CGFloat(count - 1)) / CGFloat(count)
+        let grid = AdaptiveGrid.layout(containerWidth: Double(width), fold: fold)
+        let count: Int = grid.columns
+        let cell: CGFloat = CGFloat(grid.cellWidth)
         ForEach(shown, id: \.group) { shelf in
             outsideShelf(shelf.group, shelf.items, count: count, cell: cell)
         }
@@ -894,6 +898,7 @@ struct ArtistView: View {
                 }
                 .padding(.horizontal, 20)
             }
+            .clipped()
             .scrollIndicators(.hidden)
         }
     }
@@ -1295,8 +1300,6 @@ struct PlaylistPage: View {
         .environment(\.editMode, $editMode)
         .barClearance()
         .inlineTitle(summary?.name ?? "")
-        .backAction(reordering ? { editMode = .inactive } : nil)
-        .backStopsPicking()
         .selectableSongs(state.pickables(rows), tracks: rows.map(\.track), onRemove: summary.map(takesOut) == true ? { picked in
             guard let summary else { return }
             actions.remove(picked.compactMap { Int64($0.key) }, from: summary)

@@ -141,8 +141,6 @@ private struct SelectableSongs: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.songSelection, selection)
-            // Going back while picking ends the picking and stays on the page.
-            .backAction(selection.active ? { selection.clear() } : nil)
             .onAppear {
                 let made = target ?? SelectionTarget(selection: selection)
                 made.source = songs
@@ -288,6 +286,7 @@ private struct SelectionBar: View {
         .floatingGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, ShellMeasures.sideMargin)
         .padding(.bottom, ShellMeasures.barEdgeGap)
+        .accessibilityAction(.escape) { target.selection.clear() }
         .task(id: library.map(\.id)) {
             onDisk = await actions.deletableFromDisk?(library) ?? []
         }
