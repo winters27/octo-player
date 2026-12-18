@@ -144,10 +144,14 @@ object SettingsIndex {
         listOf("bluetooth", "speaker", "car", "headphones", "блютуз"),
         section = "Headphones", titleKey = "settings.resume_bluetooth", sectionKey = "settings.headphones",
     )
-    val ResumeAlways = add(
-        "resume_always", SettingsPage.Playback, "Always play on connect", "Plays on connect however the music stopped",
-        listOf("headphones", "bluetooth", "connect"),
-        section = "Headphones", titleKey = "settings.resume_always", sectionKey = "settings.headphones",
+    val ResumeWindow = add(
+        "resume_window", SettingsPage.Playback, "Resume window", "How long after disconnecting music still resumes, or resume anyway",
+        listOf(
+            "headphones", "earbuds", "airpods", "bluetooth", "connect", "always", "always play", "resume anyway",
+            "window", "minutes", "5 minutes", "10 minutes", "30 minutes", "1 hour",
+            "наушники", "блютуз", "всегда", "все равно", "всё равно", "все равно продолжать", "минут", "час", "1 час", "окно", "возобновление",
+        ),
+        section = "Headphones", titleKey = "settings.resume_window", summaryKey = "settings.resume_window_summary", sectionKey = "settings.headphones",
     )
 
     val CastRenderers = add(

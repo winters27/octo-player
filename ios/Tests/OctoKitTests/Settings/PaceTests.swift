@@ -120,7 +120,7 @@ import Testing
         #expect(prefs.speed == 1 && prefs.keepPitch && prefs.pitchSemitones == 0 && prefs.paceIsDefault)
         #expect(!prefs.skipSilence && prefs.autoplay)
         #expect(prefs.radioDiscoveryPercent == 50 && prefs.radioDiscovery == .balanced && prefs.radioAdventure == .balanced && prefs.radioVariety == .normal && !prefs.radioFavorites)
-        #expect(!prefs.resumeWired && !prefs.resumeBluetooth && !prefs.resumeAlways)
+        #expect(!prefs.resumeWired && !prefs.resumeBluetooth && !prefs.resumeAlways && prefs.resumeWindow == .min10)
         #expect(prefs.castRenderers && !prefs.castKeepPlaying && !prefs.libraryOnlyChoice && !prefs.reduceMotion && prefs.liveBackground)
         #expect(prefs.crossfadeMs == automixLongestBlendMs)
         #expect(prefs.automix == AutomixSettings(maxOverlapMs: automixLongestBlendMs, longestIntroMs: automixLongestIntroMs, beatMatch: true))

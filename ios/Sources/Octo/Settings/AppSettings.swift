@@ -54,6 +54,7 @@ final class AppSettings {
         let playerKeys = playerStore
         Self.apply(betweenSongsFirstReadWrites(playerKeys.object(forKey:)), to: playerKeys)
         Self.reconcileRadioDiscoveryIfNeeded(playerKeys)
+        Self.reconcileResumeWindowIfNeeded(playerKeys)
         player = Self.readPlayer(playerKeys)
         stream = Self.readStream(playerStore)
         offline = Self.readOffline(offlineStore)
@@ -172,7 +173,13 @@ final class AppSettings {
     func setRadioFavorites(_ on: Bool) { update { $0.radioFavorites = on } }
     func setResumeWired(_ on: Bool) { update { $0.resumeWired = on } }
     func setResumeBluetooth(_ on: Bool) { update { $0.resumeBluetooth = on } }
-    func setResumeAlways(_ on: Bool) { update { $0.resumeAlways = on } }
+    func setResumeAlways(_ on: Bool) { setResumeWindow(on ? .always : .min10) }
+    func setResumeWindow(_ window: ResumeWindow) {
+        update {
+            $0.resumeWindow = window
+            $0.resumeAlways = window == .always
+        }
+    }
     func setCastKeepPlaying(_ on: Bool) { update { $0.castKeepPlaying = on } }
     func setRemoteControl(_ on: Bool) { update { $0.remoteControl = on } }
     func setRemotePauseElsewhere(_ on: Bool) { update { $0.remotePauseElsewhere = on } }
@@ -556,6 +563,7 @@ final class AppSettings {
         static let resumeWired = "resume_wired"
         static let resumeBluetooth = "resume_bluetooth"
         static let resumeAlways = "resume_always"
+        static let resumeWindow = "resume_window"
         static let copies = "copies"
         static let ambientStrength = "ambient_strength"
         static let ambientHome = "ambient_home"
@@ -635,6 +643,27 @@ final class AppSettings {
         s.set(legacyRadioDiscoveryMirror(resolved).storedName, forKey: Keys.radioDiscovery)
     }
 
+    /// One-time migration and downgrade reconciliation on launch:
+    /// 1. Existing iOS users with wired or Bluetooth resume enabled (and Always off) before
+    ///    `resume_window` existed keep their previous 30-minute window instead of shrinking to 10m.
+    /// 2. If both persisted keys exist and an older build edited `resume_always` away from the
+    ///    mirror of `resume_window`, honor the legacy edit and rewrite both keys atomically.
+    private static func reconcileResumeWindowIfNeeded(_ s: UserDefaults) {
+        let rawWindow = s.string(forKey: Keys.resumeWindow)
+        let rawAlways = s.object(forKey: Keys.resumeAlways) as? Bool
+        let wired = s.object(forKey: Keys.resumeWired) as? Bool ?? false
+        let bluetooth = s.object(forKey: Keys.resumeBluetooth) as? Bool ?? false
+        if let migrated = firstReadIosResumeWindow(rawWindow: rawWindow, wired: wired, bluetooth: bluetooth, legacyAlways: rawAlways) {
+            s.set(migrated.storedName, forKey: Keys.resumeWindow)
+            s.set(migrated == .always, forKey: Keys.resumeAlways)
+            return
+        }
+        guard needsResumeWindowReconcile(rawWindow: rawWindow, rawLegacyAlways: rawAlways) else { return }
+        let resolved = resolveResumeWindow(rawWindow: rawWindow, rawLegacyAlways: rawAlways)
+        s.set(resolved.storedName, forKey: Keys.resumeWindow)
+        s.set(resolved == .always, forKey: Keys.resumeAlways)
+    }
+
     private static func readPlayer(_ s: UserDefaults) -> PlayerPrefs {
         func bool(_ key: String, _ fallback: Bool) -> Bool { s.object(forKey: key) as? Bool ?? fallback }
         func int(_ key: String, _ fallback: Int) -> Int { s.object(forKey: key) as? Int ?? fallback }
@@ -664,7 +693,11 @@ final class AppSettings {
         p.radioFavorites = bool(Keys.radioFavorites, d.radioFavorites)
         p.resumeWired = bool(Keys.resumeWired, d.resumeWired)
         p.resumeBluetooth = bool(Keys.resumeBluetooth, d.resumeBluetooth)
-        p.resumeAlways = bool(Keys.resumeAlways, d.resumeAlways)
+        let rawResumeWindow = s.string(forKey: Keys.resumeWindow)
+        let rawResumeAlways = s.object(forKey: Keys.resumeAlways) as? Bool
+        let resolvedResume = resolveResumeWindow(rawWindow: rawResumeWindow, rawLegacyAlways: rawResumeAlways)
+        p.resumeWindow = resolvedResume
+        p.resumeAlways = resolvedResume == .always
         p.ambient.strength = AmbientStrength.stored(s.string(forKey: Keys.ambientStrength), or: d.ambient.strength)
         p.ambient.home = bool(Keys.ambientHome, true)
         p.ambient.library = bool(Keys.ambientLibrary, true)
@@ -734,7 +767,12 @@ final class AppSettings {
         put(\.radioFavorites, Keys.radioFavorites)
         put(\.resumeWired, Keys.resumeWired)
         put(\.resumeBluetooth, Keys.resumeBluetooth)
-        put(\.resumeAlways, Keys.resumeAlways)
+        let seedResumeWindow = (new.resumeWired || new.resumeBluetooth) && s.string(forKey: Keys.resumeWindow) == nil
+        if old == nil || old!.resumeWindow != new.resumeWindow || old!.resumeAlways != new.resumeAlways || seedResumeWindow {
+            let resolved = effectiveResumeWindow(new)
+            s.set(resolved.storedName, forKey: Keys.resumeWindow)
+            s.set(resolved == .always, forKey: Keys.resumeAlways)
+        }
         put(\.ambient.strength, Keys.ambientStrength) { $0.storedName }
         put(\.ambient.home, Keys.ambientHome)
         put(\.ambient.library, Keys.ambientLibrary)

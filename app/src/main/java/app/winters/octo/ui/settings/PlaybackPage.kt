@@ -27,6 +27,8 @@ import app.winters.octo.playback.detail
 import app.winters.octo.playback.fadeInGain
 import app.winters.octo.playback.fadeOutGain
 import app.winters.octo.playback.label
+import app.winters.octo.playback.ResumeWindow
+import app.winters.octo.playback.effectiveResumeWindow
 import app.winters.octo.playback.resumeWindowWords
 import app.winters.octo.playback.speedLabel
 import app.winters.octo.player.BetweenSongsChange
@@ -80,7 +82,7 @@ class PlaybackViewModel @Inject constructor(private val settings: PlayerSettings
     fun setSwipeAction(action: SwipeAction) = change { setSwipeAction(action) }
     fun setResumeWired(on: Boolean) = change { setResumeWired(on) }
     fun setResumeBluetooth(on: Boolean) = change { setResumeBluetooth(on) }
-    fun setResumeAlways(on: Boolean) = change { setResumeAlways(on) }
+    fun setResumeWindow(window: ResumeWindow) = change { setResumeWindow(window) }
     fun setCastRenderers(on: Boolean) = change { setCastRenderers(on) }
     fun setCastKeepPlaying(on: Boolean) = change { setCastKeepPlaying(on) }
 }
@@ -198,11 +200,13 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                 helper = strings["playback.autoplay_android_help"],
             )
         }
+        val resumeWindow = effectiveResumeWindow(prefs)
+        val resumeAnyOn = prefs.resumeWired || prefs.resumeBluetooth
         SettingsGroup(
             title = strings["settings.headphones"],
             icon = OctoIcons.Headphones,
-            footer = if (prefs.resumeWired || prefs.resumeBluetooth) {
-                strings["playback.headphones_footer"]
+            footer = if (resumeAnyOn) {
+                strings[if (resumeWindow.exceedsForegroundLimit) "playback.headphones_footer_long_android" else "playback.headphones_footer"]
             } else {
                 null
             },
@@ -211,22 +215,44 @@ fun PlaybackPage(onBack: () -> Unit, highlight: String?, vm: PlaybackViewModel =
                 SettingsIndex.ResumeWired,
                 checked = prefs.resumeWired,
                 onChange = vm::setResumeWired,
-                helper = strings["playback.resume_wired_help", "window" to resumeWindowWords()],
+                helper = if (resumeWindow == ResumeWindow.Always) {
+                    strings["playback.resume_wired_always_help"]
+                } else {
+                    strings["playback.resume_wired_help", "window" to resumeWindowWords(resumeWindow)]
+                },
             )
             SwitchRow(
                 SettingsIndex.ResumeBluetooth,
                 checked = prefs.resumeBluetooth,
                 onChange = vm::setResumeBluetooth,
-                helper = strings["playback.resume_bluetooth_help", "window" to resumeWindowWords()],
+                helper = if (resumeWindow == ResumeWindow.Always) {
+                    strings["playback.resume_bluetooth_always_help"]
+                } else {
+                    strings["playback.resume_bluetooth_help", "window" to resumeWindowWords(resumeWindow)]
+                },
             )
-            if (prefs.resumeWired || prefs.resumeBluetooth) {
-                SwitchRow(
-                    SettingsIndex.ResumeAlways,
-                    checked = prefs.resumeAlways,
-                    onChange = vm::setResumeAlways,
-                    helper = strings["playback.resume_always_help"],
-                )
-            }
+            val sheet = LocalChoiceSheet.current
+            val windows = ResumeWindow.entries
+            val offHelp = strings["playback.resume_window_off_help"]
+            ChoiceRow(
+                SettingsIndex.ResumeWindow,
+                value = resumeWindow.label,
+                helper = if (resumeAnyOn) resumeWindow.detail else offHelp,
+                answers = windows.map { it.label },
+                helpers = windows.map { it.detail } + offHelp,
+                enabled = resumeAnyOn,
+                onClick = {
+                    sheet.show(
+                        ChoiceRequest(
+                            SettingsIndex.ResumeWindow.title,
+                            windows.map { Choice(it.label, it.detail) },
+                            windows.indexOf(resumeWindow),
+                        ) {
+                            vm.setResumeWindow(windows[it])
+                        },
+                    )
+                },
+            )
         }
         SettingsGroup(title = strings["settings.casting"], icon = OctoIcons.Cast) {
             SwitchRow(

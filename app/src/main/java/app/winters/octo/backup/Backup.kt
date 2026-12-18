@@ -18,8 +18,11 @@ import app.winters.octo.playback.BetweenSongs
 import app.winters.octo.playback.BetweenSongsWrite
 import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.RestoredBetweenSongs
+import app.winters.octo.playback.ResumeWindow
 import app.winters.octo.playback.StoredBetweenSongs
 import app.winters.octo.playback.StreamQuality
+import app.winters.octo.playback.effectiveResumeWindow
+import app.winters.octo.playback.resolveResumeWindow
 import app.winters.octo.playback.restoredBetweenSongs
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.StreamPrefs
@@ -228,6 +231,9 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         val discoveryPct = clampDiscoveryPercent(value.prefs.radioDiscoveryPercent)
         fields["radioDiscoveryPercent"] = JsonPrimitive(discoveryPct)
         fields["radioDiscovery"] = JsonPrimitive(legacyRadioDiscoveryMirror(discoveryPct).name)
+        val resumeWindow = effectiveResumeWindow(value.prefs)
+        fields["resumeWindow"] = JsonPrimitive(resumeWindow.name)
+        fields["resumeAlways"] = JsonPrimitive(resumeWindow == ResumeWindow.Always)
         value.theme?.let { fields["theme"] = JsonPrimitive(it) }
         value.themeLight?.let { fields["themeLight"] = JsonPrimitive(it) }
         value.themeDark?.let { fields["themeDark"] = JsonPrimitive(it) }
@@ -244,6 +250,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         fun flag(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
         fun number(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
         val resolvedDiscovery = resolveRadioDiscoveryPercent(number("radioDiscoveryPercent"), text("radioDiscovery"))
+        val resolvedResumeWindow = resolveResumeWindow(text("resumeWindow"), flag("resumeAlways"))
         val prefs = json.json.decodeFromJsonElement(PlayerPrefs.serializer(), fields)
         val saved = StoredBetweenSongs(
             betweenSongs = text(BETWEEN_SONGS),
@@ -261,6 +268,8 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
                 matchTempo = true,
                 radioDiscoveryPercent = resolvedDiscovery,
                 radioDiscovery = legacyRadioDiscoveryMirror(resolvedDiscovery),
+                resumeWindow = resolvedResumeWindow,
+                resumeAlways = resolvedResumeWindow == ResumeWindow.Always,
             )
             is RestoredBetweenSongs.Chosen -> prefs.copy(
                 betweenSongs = between.write.choice,
@@ -268,6 +277,8 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
                 matchTempo = between.write.matchTempo ?: prefs.matchTempo,
                 radioDiscoveryPercent = resolvedDiscovery,
                 radioDiscovery = legacyRadioDiscoveryMirror(resolvedDiscovery),
+                resumeWindow = resolvedResumeWindow,
+                resumeAlways = resolvedResumeWindow == ResumeWindow.Always,
             )
         }
         return PlayerBackup(

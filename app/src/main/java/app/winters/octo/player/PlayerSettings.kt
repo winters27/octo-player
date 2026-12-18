@@ -28,6 +28,7 @@ import app.winters.octo.playback.LONGEST_CROSSFADE_SECONDS
 import app.winters.octo.playback.PITCH_RANGE_SEMITONES
 import app.winters.octo.playback.Pace
 import app.winters.octo.playback.RestoredBetweenSongs
+import app.winters.octo.playback.ResumeWindow
 import app.winters.octo.playback.SHORTEST_CROSSFADE_SECONDS
 import app.winters.octo.playback.StartAfter
 import app.winters.octo.playback.StoredBetweenSongs
@@ -35,9 +36,12 @@ import app.winters.octo.playback.StreamQuality
 import app.winters.octo.playback.automixSettingsOf
 import app.winters.octo.playback.betweenSongsEdit
 import app.winters.octo.playback.crossfadeMsOf
+import app.winters.octo.playback.effectiveResumeWindow
 import app.winters.octo.playback.firstReadBetweenSongsWrite
+import app.winters.octo.playback.needsResumeWindowReconcile
 import app.winters.octo.playback.paceOf
 import app.winters.octo.playback.readBetweenSongs
+import app.winters.octo.playback.resolveResumeWindow
 import app.winters.octo.playback.restoredBetweenSongs
 import app.winters.octo.playback.snapSpeed
 import app.winters.octo.playback.streamFormatOf
@@ -108,11 +112,12 @@ data class PlayerPrefs(
     val radioVariety: RadioVariety = RadioVariety.Normal,
     val radioFavorites: Boolean = false,
     // Carrying on when headphones come back: over a cable, over Bluetooth,
-    // and whether to play on connect even when the music was not paused by
-    // the headphones going.
+    // and how long after disconnecting it still resumes (or Resume anyway).
+    // `resumeAlways` is mirrored for older builds and backups.
     val resumeWired: Boolean = false,
     val resumeBluetooth: Boolean = false,
     val resumeAlways: Boolean = false,
+    val resumeWindow: ResumeWindow = ResumeWindow.Min10,
     // The artwork's colours glowing behind the rest of the app.
     val ambient: AmbientPrefs = AmbientPrefs(),
     // What moves only for show holds still: the lyrics' ripple and bloom,
@@ -205,7 +210,7 @@ sealed interface BetweenSongsChange {
 }
 
 // What the player's settings need done when they are first read.
-internal val playerMigrations: List<DataMigration<Preferences>> = listOf(BetweenSongsFirstRead, RadioDiscoveryReconcile)
+internal val playerMigrations: List<DataMigration<Preferences>> = listOf(BetweenSongsFirstRead, RadioDiscoveryReconcile, ResumeWindowReconcile)
 
 private val Context.playerPrefs by preferencesDataStore("player", produceMigrations = { playerMigrations })
 private val LIVE_BACKGROUND = booleanPreferencesKey("live_background")
@@ -236,6 +241,7 @@ private val RADIO_FAVORITES = booleanPreferencesKey("radio_favorites")
 private val RESUME_WIRED = booleanPreferencesKey("resume_wired")
 private val RESUME_BLUETOOTH = booleanPreferencesKey("resume_bluetooth")
 private val RESUME_ALWAYS = booleanPreferencesKey("resume_always")
+private val RESUME_WINDOW = stringPreferencesKey("resume_window")
 private val COPIES = stringPreferencesKey("copies")
 private val AMBIENT_STRENGTH = stringPreferencesKey("ambient_strength")
 private val AMBIENT_HOME = booleanPreferencesKey("ambient_home")
@@ -351,6 +357,24 @@ internal object RadioDiscoveryReconcile : DataMigration<Preferences> {
     override suspend fun cleanUp() = Unit
 }
 
+internal object ResumeWindowReconcile : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        needsResumeWindowReconcile(currentData[RESUME_WINDOW], currentData[RESUME_ALWAYS])
+
+    override suspend fun migrate(currentData: Preferences): Preferences {
+        val rawWindow = currentData[RESUME_WINDOW]
+        val rawLegacy = currentData[RESUME_ALWAYS]
+        if (!needsResumeWindowReconcile(rawWindow, rawLegacy)) return currentData
+        val resolved = resolveResumeWindow(rawWindow, rawLegacy)
+        return currentData.toMutablePreferences().apply {
+            this[RESUME_WINDOW] = resolved.name
+            this[RESUME_ALWAYS] = resolved == ResumeWindow.Always
+        }.toPreferences()
+    }
+
+    override suspend fun cleanUp() = Unit
+}
+
 @Singleton
 class PlayerSettings internal constructor(private val store: DataStore<Preferences>) {
     @Inject constructor(@ApplicationContext context: Context) : this(context.playerPrefs)
@@ -358,6 +382,7 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
     val prefs: Flow<PlayerPrefs> = store.data.map { stored ->
         val defaults = PlayerPrefs()
         val between = readBetweenSongs(storedBetweenSongs(stored))
+        val resolvedResumeWindow = resolveResumeWindow(stored[RESUME_WINDOW], stored[RESUME_ALWAYS])
         PlayerPrefs(
             liveBackground = stored[LIVE_BACKGROUND] ?: defaults.liveBackground,
             background = BackgroundPrefs(
@@ -391,7 +416,8 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
             radioFavorites = stored[RADIO_FAVORITES] ?: defaults.radioFavorites,
             resumeWired = stored[RESUME_WIRED] ?: defaults.resumeWired,
             resumeBluetooth = stored[RESUME_BLUETOOTH] ?: defaults.resumeBluetooth,
-            resumeAlways = stored[RESUME_ALWAYS] ?: defaults.resumeAlways,
+            resumeAlways = resolvedResumeWindow == ResumeWindow.Always,
+            resumeWindow = resolvedResumeWindow,
             ambient = AmbientPrefs(
                 strength = choice(stored[AMBIENT_STRENGTH], defaults.ambient.strength),
                 home = stored[AMBIENT_HOME] ?: defaults.ambient.home,
@@ -503,7 +529,14 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
     }
 
     suspend fun setResumeAlways(on: Boolean) {
-        store.edit { it[RESUME_ALWAYS] = on }
+        setResumeWindow(if (on) ResumeWindow.Always else ResumeWindow.Min10)
+    }
+
+    suspend fun setResumeWindow(window: ResumeWindow) {
+        store.edit {
+            it[RESUME_WINDOW] = window.name
+            it[RESUME_ALWAYS] = window == ResumeWindow.Always
+        }
     }
 
     suspend fun setAmbientStrength(strength: AmbientStrength) {
@@ -585,9 +618,11 @@ class PlayerSettings internal constructor(private val store: DataStore<Preferenc
             it[RADIO_ADVENTURE] = player.radioAdventure.name
             it[RADIO_VARIETY] = player.radioVariety.name
             it[RADIO_FAVORITES] = player.radioFavorites
+            val resolvedResumeWindow = effectiveResumeWindow(player)
             it[RESUME_WIRED] = player.resumeWired
             it[RESUME_BLUETOOTH] = player.resumeBluetooth
-            it[RESUME_ALWAYS] = player.resumeAlways
+            it[RESUME_ALWAYS] = resolvedResumeWindow == ResumeWindow.Always
+            it[RESUME_WINDOW] = resolvedResumeWindow.name
             it[AMBIENT_STRENGTH] = player.ambient.strength.name
             it[AMBIENT_HOME] = player.ambient.home
             it[AMBIENT_LIBRARY] = player.ambient.library

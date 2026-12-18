@@ -750,6 +750,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     public var resumeWired = false
     public var resumeBluetooth = false
     public var resumeAlways = false
+    public var resumeWindow: ResumeWindow = .min10
     public var ambient = AmbientPrefs()
     public var reduceMotion = false
     public var castRenderers = true
@@ -829,6 +830,9 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         held.pitchSemitones = pitchSemitones.clamped(to: -Pace.pitchRangeSemitones...Pace.pitchRangeSemitones)
         held.radioDiscoveryPercent = clampDiscoveryPercent(radioDiscoveryPercent)
         held.radioDiscovery = legacyRadioDiscoveryMirror(held.radioDiscoveryPercent)
+        let resolvedResume = effectiveResumeWindow(self)
+        held.resumeWindow = resolvedResume
+        held.resumeAlways = resolvedResume == .always
         held.themes = themeSettings(theme.storedName, themeLight.storedName, themeDark.storedName, themeMatch)
         held.language = AppLanguage.fromCode(language).code
         return held
@@ -839,7 +843,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     enum CodingKeys: String, CodingKey {
         case liveBackground, background, crossfadeSeconds, crossfadeCurve, filterSweeps, matchTempo, lyricsOnline,
              speed, keepPitch, pitchSemitones, skipSilence, autoplay, radioDiscoveryPercent, radioDiscovery, radioAdventure, radioVariety, radioFavorites,
-             resumeWired, resumeBluetooth, resumeAlways, ambient, reduceMotion, castRenderers, castKeepPlaying, swipeAction, accent, glassTint,
+             resumeWired, resumeBluetooth, resumeAlways, resumeWindow, ambient, reduceMotion, castRenderers, castKeepPlaying, swipeAction, accent, glassTint,
              animatedArt, theme, themeLight, themeDark, themeMatch, language, remoteControl, remotePauseElsewhere
         case libraryOnlyChoice = "libraryOnly"
     }
@@ -869,7 +873,11 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         radioFavorites = c.value(.radioFavorites, or: d.radioFavorites)
         resumeWired = c.value(.resumeWired, or: d.resumeWired)
         resumeBluetooth = c.value(.resumeBluetooth, or: d.resumeBluetooth)
-        resumeAlways = c.value(.resumeAlways, or: d.resumeAlways)
+        let rawResumeWindow: String? = (try? c.decodeIfPresent(String.self, forKey: .resumeWindow)) ?? nil
+        let rawResumeAlways: Bool? = (try? c.decodeIfPresent(Bool.self, forKey: .resumeAlways)) ?? nil
+        let resolvedResume = resolveResumeWindow(rawWindow: rawResumeWindow, rawLegacyAlways: rawResumeAlways)
+        resumeWindow = resolvedResume
+        resumeAlways = resolvedResume == .always
         ambient = c.value(.ambient, or: d.ambient)
         reduceMotion = c.value(.reduceMotion, or: d.reduceMotion)
         castRenderers = c.value(.castRenderers, or: d.castRenderers)

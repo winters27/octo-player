@@ -49,7 +49,7 @@ import Testing
         backup.player = PlayerBackup(PlayerPrefs())
         let text = BackupFile.encode(backup)
         for key in ["settingsVersion", "liveBackground", "crossfade", "crossfadeSeconds", "lyricsOnline", "speed", "keepPitch", "pitchSemitones",
-                    "skipSilence", "resumeWired", "resumeBluetooth", "resumeAlways", "smartTransitions", "filterSweeps", "matchTempo",
+                    "skipSilence", "resumeWired", "resumeBluetooth", "resumeAlways", "resumeWindow", "smartTransitions", "filterSweeps", "matchTempo",
                     "radioDiscoveryPercent", "radioDiscovery", "crossfadeCurve", "ambient", "background", "castRenderers", "castKeepPlaying",
                     "libraryOnly", "swipeAction", "reduceMotion", "remoteControl", "remotePauseElsewhere"] {
             #expect(text.contains("\"\(key)\""), "\(key) is missing")
@@ -94,6 +94,64 @@ import Testing
         guard case .read(let backup) = BackupFile.decode(#"{"kind": "octo-settings", "streaming": {"copies": "Nonsense", "wifi": "Kbps256"}}"#)
         else { Issue.record("not read"); return }
         #expect(backup.streaming == StreamPrefs(wifi: .mp3(kbps: 256)))
+    }
+
+    @Test func resumeWindowRoundTripsAndMigratesLegacyResumeAlways() {
+        for window in ResumeWindow.allCases {
+            var b = Backup()
+            var p = PlayerPrefs()
+            p.resumeBluetooth = true
+            p.resumeWindow = window
+            p.resumeAlways = window == .always
+            b.player = PlayerBackup(p)
+            let text = BackupFile.encode(b)
+            #expect(text.contains("\"resumeWindow\": \"\(window.storedName)\""))
+            #expect(text.contains("\"resumeAlways\": \(window == .always ? "true" : "false")"))
+            guard case .read(let back) = BackupFile.decode(text), let prefs = back.player?.prefs else {
+                Issue.record("backup did not decode for \(window)")
+                return
+            }
+            #expect(prefs.resumeWindow == window)
+            #expect(prefs.resumeAlways == (window == .always))
+        }
+        guard case .read(let legacyAlways) = BackupFile.decode(#"{"kind": "octo-settings", "player": {"resumeBluetooth": true, "resumeAlways": true}}"#) else {
+            Issue.record("legacy always backup did not decode"); return
+        }
+        #expect(legacyAlways.player?.prefs.resumeWindow == .always)
+        #expect(legacyAlways.player?.prefs.resumeAlways == true)
+
+        guard case .read(let legacyTimed) = BackupFile.decode(#"{"kind": "octo-settings", "player": {"resumeBluetooth": true, "resumeAlways": false}}"#) else {
+            Issue.record("legacy timed backup did not decode"); return
+        }
+        #expect(legacyTimed.player?.prefs.resumeWindow == .min10)
+        #expect(legacyTimed.player?.prefs.resumeAlways == false)
+
+        // Downgrade mismatch reconciliation on backup decode.
+        guard case .read(let mismatchOn) = BackupFile.decode(#"{"kind": "octo-settings", "player": {"resumeWindow": "Min30", "resumeAlways": true}}"#) else {
+            Issue.record("mismatch on backup did not decode"); return
+        }
+        #expect(mismatchOn.player?.prefs.resumeWindow == .always)
+        #expect(mismatchOn.player?.prefs.resumeAlways == true)
+
+        guard case .read(let mismatchOff) = BackupFile.decode(#"{"kind": "octo-settings", "player": {"resumeWindow": "Always", "resumeAlways": false}}"#) else {
+            Issue.record("mismatch off backup did not decode"); return
+        }
+        #expect(mismatchOff.player?.prefs.resumeWindow == .min10)
+        #expect(mismatchOff.player?.prefs.resumeAlways == false)
+
+        // PlayerPrefs.sane() keeps resumeAlways aligned with effectiveResumeWindow.
+        var legacyOnly = PlayerPrefs()
+        legacyOnly.resumeWired = true
+        legacyOnly.resumeAlways = true
+        let saned = legacyOnly.sane()
+        #expect(saned.resumeWindow == .always)
+        #expect(saned.resumeAlways == true)
+
+        guard case .read(let unknown) = BackupFile.decode(#"{"kind": "octo-settings", "player": {"resumeWindow": "FutureDays", "resumeAlways": false}}"#) else {
+            Issue.record("unknown resumeWindow backup did not decode"); return
+        }
+        #expect(unknown.player?.prefs.resumeWindow == .min10)
+        #expect(unknown.player?.prefs.resumeAlways == false)
     }
 
     @Test func theSwipeActionReadsBackAndAnUnknownOneIsPlayNext() {

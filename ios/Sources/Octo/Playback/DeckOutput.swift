@@ -105,8 +105,6 @@ final class DeckOutput {
     /// Starts the sound: the session for long playback, then the engine.
     @discardableResult
     func start() -> Start {
-        stopTask?.cancel()
-        stopTask = nil
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
@@ -115,6 +113,8 @@ final class DeckOutput {
             playbackLog.info("audio session refused: \(String(describing: error), privacy: .public)")
             return .refused
         }
+        stopTask?.cancel()
+        stopTask = nil
         wanted = true
         wire()
         if !engine.isRunning {

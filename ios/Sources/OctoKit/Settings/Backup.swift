@@ -381,7 +381,7 @@ public enum BackupFile {
             ("radioDiscovery", .string(legacyRadioDiscoveryMirror(p.radioDiscoveryPercent).storedName)),
             ("radioAdventure", .string(p.radioAdventure.storedName)), ("radioVariety", .string(p.radioVariety.storedName)),
             ("radioFavorites", .bool(p.radioFavorites)), ("resumeWired", .bool(p.resumeWired)), ("resumeBluetooth", .bool(p.resumeBluetooth)),
-            ("resumeAlways", .bool(p.resumeAlways)),
+            ("resumeAlways", .bool(effectiveResumeWindow(p) == .always)), ("resumeWindow", .string(effectiveResumeWindow(p).storedName)),
             ("ambient", .object([
                 ("strength", .string(a.strength.storedName)), ("home", .bool(a.home)), ("library", .bool(a.library)), ("search", .bool(a.search)),
                 ("settings", .bool(a.settings)), ("bar", .bool(a.bar)), ("pageArtwork", .bool(a.pageArtwork)),

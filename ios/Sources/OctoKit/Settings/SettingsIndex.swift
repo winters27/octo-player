@@ -104,9 +104,14 @@ public enum SettingsIndex {
     public static let resumeBluetooth = SettingEntry("resume_bluetooth", .playback, "Resume when Bluetooth connects", "Plays again when Bluetooth reconnects",
                                                      ["bluetooth", "speaker", "car", "headphones", "блютуз"],
                                                      section: "Headphones", titleKey: "settings.resume_bluetooth", sectionKey: "settings.headphones")
-    public static let resumeAlways = SettingEntry("resume_always", .playback, "Always play on connect", "Plays on connect however the music stopped",
-                                                  ["headphones", "bluetooth", "connect"],
-                                                  section: "Headphones", titleKey: "settings.resume_always", sectionKey: "settings.headphones")
+    public static let resumeWindow = SettingEntry("resume_window", .playback, "Resume window",
+                                                  "How long after disconnecting music still resumes, or resume anyway",
+                                                  ["headphones", "earbuds", "airpods", "bluetooth", "connect", "always", "always play",
+                                                   "resume anyway", "window", "minutes", "5 minutes", "10 minutes", "30 minutes", "1 hour",
+                                                   "наушники", "блютуз", "всегда", "все равно", "всё равно", "все равно продолжать",
+                                                   "минут", "час", "1 час", "окно", "возобновление"],
+                                                  section: "Headphones", titleKey: "settings.resume_window",
+                                                  summaryKey: "settings.resume_window_summary", sectionKey: "settings.headphones")
     public static let castKeepPlaying = SettingEntry("cast_keep_playing", .playback, "Keep playing on the phone when casting ends", "Otherwise the music pauses",
                                                      ["cast", "casting", "airplay", "chromecast", "tv", "speaker", "disconnect", "resume", "phone", "трансляция"],
                                                      section: "Casting", titleKey: "settings.cast_keep_playing", sectionKey: "settings.casting")
@@ -456,7 +461,7 @@ public enum SettingsIndex {
     /// Every setting, in the order written.
     public static let all: [SettingEntry] = [
         betweenSongs, crossfadeLength, crossfadeCurve, filterSweeps, matchTempo, speed, skipSilence, songSwipe, autoplay,
-        resumeWired, resumeBluetooth, resumeAlways, castKeepPlaying, remoteControl, remotePauseElsewhere, connectDeviceName, siriShortcuts,
+        resumeWired, resumeBluetooth, resumeWindow, castKeepPlaying, remoteControl, remotePauseElsewhere, connectDeviceName, siriShortcuts,
         radioDiscovery, radioAdventure, radioVariety, radioFavorites, liveRadioNear, radioStations,
     ] + sound + [
         theme, themeMatch, language, ambient, ambientHome, ambientLibrary, ambientSearch, ambientSettings, ambientBar, ambientPageArtwork, homeSections,
