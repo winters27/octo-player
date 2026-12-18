@@ -1530,7 +1530,7 @@ final class Player {
             if !playWhenReady {
                 self.saveQueue()
                 self.serverQueue.paused(self.queueSnapshot(), items: self.engine.queue.items)
-                self.engine.silentWaitSeconds = self.headset.anyOn ? 1_800 : 600
+                self.engine.silentWaitSeconds = self.headset.silentWaitSeconds
             }
             self.publishState()
             // The lock screen's Play or Stop follows at once, a station still connecting too.
@@ -1942,6 +1942,10 @@ final class Player {
         semitones = prefs.pitchSemitones
         engine.startAfterMs = AppSettings.shared.stream.startAfter.ms
         engine.automix = prefs.automix
+        let targetSilentWait = headset.silentWaitSeconds
+        if engine.silentWaitSeconds != targetSilentWait {
+            engine.updateSilentWait(seconds: targetSilentWait)
+        }
         shared.crossfadeOn.store(prefs.crossfadeMs > 0, ordering: .relaxed)
         let inUse = session.inUse
         let probed = session.active?.isOcto ?? false

@@ -32,5 +32,7 @@ class BetweenSongsRowsTest {
             assertEquals("speed", playbackHighlight("speed", choice))
             assertEquals(null, playbackHighlight(null, choice))
         }
+        // Resume window stays rendered (disabled when both switches are off), so search highlights it directly.
+        assertEquals(SettingsIndex.ResumeWindow.id, playbackHighlight(SettingsIndex.ResumeWindow.id, BetweenSongs.Automix))
     }
 }

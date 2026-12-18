@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import CallKit
 import OctoKit
 
 /// Brings the music back when headphones connect, as the listener asked: wired and Bluetooth
@@ -11,9 +12,11 @@ final class HeadsetWatch {
     private unowned let player: Player
     /// Outputs seen before, so only a new one counts.
     private var known: Set<String>
-    /// When the music stopped because the output went away, in ms since 1970.
+    /// When the music stopped because the output went away, in monotonic continuous ms.
     private(set) var lostOutputAt: Int?
     private var waiting: Task<Void, Never>?
+    private let callObserver = CXCallObserver()
+    private let clockStart = ContinuousClock.now
 
     init(player: Player) {
         self.player = player
@@ -24,6 +27,12 @@ final class HeadsetWatch {
     var anyOn: Bool {
         let prefs = AppSettings.shared.player
         return prefs.resumeWired || prefs.resumeBluetooth
+    }
+
+    /// How long the silent audio keepalive should hold the background session after a pause.
+    var silentWaitSeconds: Double {
+        let prefs = AppSettings.shared.player
+        return silentWaitSecondsForHeadset(anyOn: anyOn, window: effectiveResumeWindow(prefs))
     }
 
     func routeChanged(_ reason: AVAudioSession.RouteChangeReason, now: [AVAudioSessionPortDescription],
@@ -48,7 +57,7 @@ final class HeadsetWatch {
             }
             // Headphones pulled out: stop rather than play out loud.
             player.pause()
-            if wasPlaying { lostOutputAt = epochMs() }
+            if wasPlaying { lostOutputAt = uptimeMs() }
         case .newDeviceAvailable:
             for output in now where !known.contains(output.uid) {
                 guard let kind = headsetKind(portType: output.portType.rawValue) else { continue }
@@ -74,10 +83,13 @@ final class HeadsetWatch {
             guard AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.uid == uid }) else { return }
             if ConnectBridge.systemStartHolds() { return }
             let prefs = AppSettings.shared.player
-            let resume = ResumePrefs(resumeWired: prefs.resumeWired, resumeBluetooth: prefs.resumeBluetooth, resumeAlways: prefs.resumeAlways)
+            let resume = ResumePrefs(resumeWired: prefs.resumeWired, resumeBluetooth: prefs.resumeBluetooth,
+                                     resumeAlways: prefs.resumeAlways, resumeWindow: prefs.resumeWindow)
             let engine = self.player.engine
+            let inCall = self.callObserver.calls.contains { !$0.hasEnded }
+                || AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint
             if shouldResumeOnConnect(kind, prefs: resume, playing: engine.playWhenReady, hasQueue: !engine.queue.isEmpty,
-                                     lostOutputAt: self.lostOutputAt, now: self.epochMs()) {
+                                     lostOutputAt: self.lostOutputAt, now: self.uptimeMs(), inCall: inCall) {
                 playbackLog.info("headphones: \(kind == .bluetooth ? "bluetooth" : "wired", privacy: .public) connected, playing again")
                 ConnectBridge.systemStarted()
                 self.player.resume(byPerson: false)
@@ -85,7 +97,12 @@ final class HeadsetWatch {
         }
     }
 
-    private func epochMs() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
+    private func uptimeMs() -> Int {
+        let d = clockStart.duration(to: ContinuousClock.now)
+        let wholeMs = d.components.seconds * 1_000
+        let fracMs = d.components.attoseconds / 1_000_000_000_000_000
+        return Int(wholeMs + fracMs)
+    }
 }
 
 /// Whether the listener is picking an output in one of Octo's AirPlay pickers, so a move off an

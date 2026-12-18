@@ -156,6 +156,7 @@ extension BackupShape {
         BackupField("radioDiscoveryPercent", .int), BackupField("radioDiscovery", .choice),
         BackupField("radioAdventure", .choice), BackupField("radioVariety", .choice), BackupField("radioFavorites", .flag),
         BackupField("resumeWired", .flag), BackupField("resumeBluetooth", .flag), BackupField("resumeAlways", .flag),
+        BackupField("resumeWindow", .choice),
         BackupField("ambient", fields(
             BackupField("strength", .choice), BackupField("home", .flag), BackupField("library", .flag), BackupField("search", .flag),
             BackupField("settings", .flag), BackupField("bar", .flag), BackupField("pageArtwork", .flag)

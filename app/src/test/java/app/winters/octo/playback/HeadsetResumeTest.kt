@@ -48,8 +48,80 @@ class HeadsetResumeTest {
     @Test
     @OptIn(UnstableApi::class)
     fun theWindowIsMedia3sForegroundLimitAndTheWordsFollowIt() {
+        assertEquals(MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS, ResumeWindow.Min10.windowMs)
         assertTrue(RESUME_WINDOW_MS <= MediaSessionService.DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS)
+        assertEquals("in the last 5 minutes", resumeWindowWords(ResumeWindow.Min5))
         assertEquals("in the last 10 minutes", resumeWindowWords())
+        assertEquals("in the last 30 minutes", resumeWindowWords(ResumeWindow.Min30))
+        assertEquals("in the last hour", resumeWindowWords(ResumeWindow.Hour1))
+        assertEquals("Resume anyway", resumeWindowWords(ResumeWindow.Always))
+        assertFalse(ResumeWindow.Min5.exceedsForegroundLimit)
+        assertFalse(ResumeWindow.Min10.exceedsForegroundLimit)
+        assertTrue(ResumeWindow.Min30.exceedsForegroundLimit)
+        assertTrue(ResumeWindow.Hour1.exceedsForegroundLimit)
+        assertTrue(ResumeWindow.Always.exceedsForegroundLimit)
+    }
+
+    @Test
+    fun eachConfiguredResumeWindowEnforcesItsOwnCutoff() {
+        val five = both.copy(resumeWindow = ResumeWindow.Min5)
+        assertTrue(decide(prefs = five, lostOutputAt = now - 5 * 60_000L))
+        assertFalse(decide(prefs = five, lostOutputAt = now - 5 * 60_000L - 1))
+
+        val thirty = both.copy(resumeWindow = ResumeWindow.Min30)
+        assertTrue(decide(prefs = thirty, lostOutputAt = now - 30 * 60_000L))
+        assertFalse(decide(prefs = thirty, lostOutputAt = now - 30 * 60_000L - 1))
+
+        val hour = both.copy(resumeWindow = ResumeWindow.Hour1)
+        assertTrue(decide(prefs = hour, lostOutputAt = now - 60 * 60_000L))
+        assertFalse(decide(prefs = hour, lostOutputAt = now - 60 * 60_000L - 1))
+
+        val anyway = both.copy(resumeWindow = ResumeWindow.Always)
+        assertTrue(decide(prefs = anyway, lostOutputAt = null))
+        assertTrue(decide(prefs = anyway, lostOutputAt = now - 24 * 60 * 60_000L))
+        assertFalse(decide(prefs = PlayerPrefs(resumeWindow = ResumeWindow.Always), lostOutputAt = null))
+    }
+
+    @Test
+    fun resolveAndReconcileResumeWindowPreserveLegacyAlwaysAndDowngradeEdits() {
+        assertEquals(ResumeWindow.Min10, resolveResumeWindow(null, null))
+        assertEquals(ResumeWindow.Min10, resolveResumeWindow(null, false))
+        assertEquals(ResumeWindow.Always, resolveResumeWindow(null, true))
+        assertEquals(ResumeWindow.Min30, resolveResumeWindow("Min30", null))
+        assertEquals(ResumeWindow.Min30, resolveResumeWindow("Min30", false))
+        assertEquals(ResumeWindow.Always, resolveResumeWindow("Always", true))
+        assertEquals(ResumeWindow.Min10, resolveResumeWindow("UnknownFutureWindow", false))
+        assertEquals(ResumeWindow.Always, resolveResumeWindow("UnknownFutureWindow", true))
+
+        // Downgrade reconciliation: older app toggled resume_always away from mirror.
+        assertTrue(needsResumeWindowReconcile("Min30", true))
+        assertEquals(ResumeWindow.Always, resolveResumeWindow("Min30", true))
+        assertTrue(needsResumeWindowReconcile("Always", false))
+        assertEquals(ResumeWindow.Min10, resolveResumeWindow("Always", false))
+        assertFalse(needsResumeWindowReconcile("Min30", false))
+        assertFalse(needsResumeWindowReconcile("Min30", null))
+    }
+
+    @Test
+    fun activePhoneOrVoipCallSuppressesResumeAndMoveHereCue() {
+        assertFalse(isInCallAudioMode(android.media.AudioManager.MODE_NORMAL))
+        assertTrue(isInCallAudioMode(android.media.AudioManager.MODE_RINGTONE))
+        assertTrue(isInCallAudioMode(android.media.AudioManager.MODE_IN_CALL))
+        assertTrue(isInCallAudioMode(android.media.AudioManager.MODE_IN_COMMUNICATION))
+        assertTrue(isInCallAudioMode(4)) // MODE_CALL_SCREENING
+        assertTrue(isInCallAudioMode(5)) // MODE_CALL_REDIRECT
+        assertTrue(isInCallAudioMode(6)) // MODE_COMMUNICATION_REDIRECT
+
+        val anyway = both.copy(resumeWindow = ResumeWindow.Always, resumeAlways = true)
+        assertFalse(shouldResumeOnConnect(HeadsetKind.Bluetooth, anyway, false, true, now - 5_000, now, inCall = true))
+
+        val offer = MutableStateFlow<ConnectOffer>(playingOn(9, "call-test"))
+        val cue = Cue(offer)
+        var resumed = 0
+        dispatchHeadsetConnect(resume = false, playingHere = false, cue = cue.cues, inCall = true) { resumed += 1 }
+        assertEquals(0, resumed)
+        assertTrue("connecting earbuds during a call must not post Move here cue", cue.posted.isEmpty())
+        cue.scope.cancel()
     }
 
     @Test

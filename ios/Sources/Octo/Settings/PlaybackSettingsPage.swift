@@ -34,6 +34,58 @@ struct PlaybackSettingsPage: View {
         }
     }
 
+    /// Wired and Bluetooth auto-resume switches plus the configurable resume window underneath.
+    private func headphonesSection(_ prefs: PlayerPrefs) -> some View {
+        let resumeWindow = effectiveResumeWindow(prefs)
+        let resumeAnyOn = prefs.resumeWired || prefs.resumeBluetooth
+        let windowWords: String = switch resumeWindow {
+        case .min5: language.p("playback.resume_window", count: 5)
+        case .min10: language.p("playback.resume_window", count: 10)
+        case .min30: language.p("playback.resume_window", count: 30)
+        case .hour1: language.t("playback.resume_window_hour")
+        case .always: language.t("playback.resume_window_always")
+        }
+        let windowLabel: (ResumeWindow) -> String = { choice in
+            switch choice {
+            case .min5: language.t("playback.resume_window_5m")
+            case .min10: language.t("playback.resume_window_10m")
+            case .min30: language.t("playback.resume_window_30m")
+            case .hour1: language.t("playback.resume_window_1h")
+            case .always: language.t("playback.resume_window_always")
+            }
+        }
+        let windowDetail: (ResumeWindow) -> String = { choice in
+            switch choice {
+            case .min5: language.t("playback.resume_window_timed_detail", ["window": language.p("playback.resume_window", count: 5)])
+            case .min10: language.t("playback.resume_window_timed_detail", ["window": language.p("playback.resume_window", count: 10)])
+            case .min30: language.t("playback.resume_window_timed_detail", ["window": language.p("playback.resume_window", count: 30)])
+            case .hour1: language.t("playback.resume_window_timed_detail", ["window": language.t("playback.resume_window_hour")])
+            case .always: language.t("playback.resume_always_help")
+            }
+        }
+        return SettingsGroup(title: language.t("settings.headphones"), icon: SettingsIcon.headphones,
+                             footer: resumeAnyOn
+                                 ? language.t(resumeWindow == .always ? "playback.headphones_footer_always_ios" : "playback.headphones_footer")
+                                 : nil) {
+            ToggleRow(SettingsIndex.resumeWired, isOn: prefs.resumeWired,
+                      helper: resumeWindow == .always
+                          ? language.t("playback.resume_wired_always_help")
+                          : language.t("playback.resume_wired_help", ["window": windowWords]),
+                      onChange: settings.setResumeWired)
+            ToggleRow(SettingsIndex.resumeBluetooth, isOn: prefs.resumeBluetooth,
+                      helper: resumeWindow == .always
+                          ? language.t("playback.resume_bluetooth_always_help")
+                          : language.t("playback.resume_bluetooth_help", ["window": windowWords]),
+                      onChange: settings.setResumeBluetooth)
+            ChoiceRow(SettingsIndex.resumeWindow, value: windowLabel(resumeWindow),
+                      helper: resumeAnyOn ? windowDetail(resumeWindow) : language.t("playback.resume_window_off_help"),
+                      enabled: resumeAnyOn,
+                      question: SettingsQuestion(
+                          SettingsIndex.resumeWindow.title, ResumeWindow.allCases, current: resumeWindow,
+                          answer: { SettingsAnswer(windowLabel($0), windowDetail($0)) }, pick: settings.setResumeWindow))
+        }
+    }
+
     var body: some View {
         let prefs = settings.player
         // A search hit on a row the current choice hides lights Between songs instead.
@@ -87,17 +139,7 @@ struct PlaybackSettingsPage: View {
                           helper: "When the queue ends, similar songs keep playing, picked as Radio settings say.",
                           onChange: settings.setAutoplay)
             }
-            SettingsGroup(title: "Headphones", icon: SettingsIcon.headphones,
-                          footer: prefs.resumeWired || prefs.resumeBluetooth ? "Only while Octo is open or paused in the background." : nil) {
-                ToggleRow(SettingsIndex.resumeWired, isOn: prefs.resumeWired, helper: "If unplugging paused it in the last 30 minutes.",
-                          onChange: settings.setResumeWired)
-                ToggleRow(SettingsIndex.resumeBluetooth, isOn: prefs.resumeBluetooth, helper: "If losing them paused it in the last 30 minutes.",
-                          onChange: settings.setResumeBluetooth)
-                if prefs.resumeWired || prefs.resumeBluetooth {
-                    ToggleRow(SettingsIndex.resumeAlways, isOn: prefs.resumeAlways, helper: "However or whenever the music was paused.",
-                              onChange: settings.setResumeAlways)
-                }
-            }
+            headphonesSection(prefs)
             SettingsGroup(title: "Casting", icon: SettingsIcon.cast) {
                 ToggleRow(SettingsIndex.castKeepPlaying, isOn: prefs.castKeepPlaying,
                           helper: "When a TV or speaker drops out, the music carries on here.", onChange: settings.setCastKeepPlaying)

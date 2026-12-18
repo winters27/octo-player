@@ -184,6 +184,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         // A queue put in place to carry on from elsewhere waits paused; so does one asked to play
         // while the system will not give the sound (a call).
         let playing = play && startOutput()
+        if playing { pausedAt = nil }
         playWhenReady = playing
         if playing || queue.currentItem?.isRadioStation != true {
             loadCurrent(atMs: startMs)
@@ -240,6 +241,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         guard !queue.isEmpty else { return }
         // Playing asks for the sound first: refused (a call is on), the player stays paused.
         guard startOutput() else { return }
+        pausedAt = nil
         resumeWhenFocusReturns = false
         if ended {
             // The queue played out: it starts again from its first song.
@@ -296,6 +298,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
 
     /// Stops and empties the player.
     func stop() {
+        pausedAt = nil
         crossfader.interrupt()
         playWhenReady = false
         deck.clear()
@@ -715,8 +718,26 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     /// While paused the sound waits a while silent, so headphones and the lock screen can bring
     /// it back at once; then it is let go.
     var silentWaitSeconds: Double = 600
+    private var pausedAt: ContinuousClock.Instant?
+
+    func updateSilentWait(seconds: Double) {
+        silentWaitSeconds = seconds
+        guard !playWhenReady || ended, output.isRunning else { return }
+        let elapsed: Double = pausedAt.map { start in
+            let d = start.duration(to: ContinuousClock.now)
+            return max(0, Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18)
+        } ?? 0
+        let remaining = seconds - elapsed
+        if remaining <= 0 {
+            pausedAt = nil
+            output.stopNow()
+        } else {
+            output.stopLater(after: remaining)
+        }
+    }
 
     private func stopOutputLater() {
+        pausedAt = ContinuousClock.now
         output.stopLater(after: silentWaitSeconds)
     }
 
