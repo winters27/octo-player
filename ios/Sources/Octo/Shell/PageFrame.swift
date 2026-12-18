@@ -230,19 +230,19 @@ final class PageTop {
         self.titleBesideBack = titleBesideBack
     }
 
-    /// Applies a fresh window/bar reading, invalidating `headerGap` whenever bar geometry changes
-    /// (for example on Duo fold/unfold or rotation).
+    /// Applies a fresh window/bar reading, invalidating `headerGap` when the bar's visibility or
+    /// mode changes while at rest.
     func apply(_ reading: BarProbeReading) {
-        let geometryChanged = abs(reading.windowTop - status) > 0.5
-            || abs(reading.barHeight - barHeight) > 0.5
+        let barModeChanged = abs(reading.barHeight - barHeight) > 0.5
             || reading.barInSideColumn != barInSideColumn
+        let statusChanged = abs(reading.windowTop - status) > 0.5
         status = reading.windowTop
         cornerTop = reading.cornerTop
         barHeight = reading.barHeight
         barInSideColumn = reading.barInSideColumn
         backInBar = reading.backInBar
         windowMeasured = true
-        if geometryChanged {
+        if barModeChanged || (statusChanged && scrolled.magnitude < 0.5) {
             headerGap = nil
             headerSlot = nil
             headerSlotTop = nil
@@ -252,10 +252,10 @@ final class PageTop {
     }
 
     /// True while a horizontal top navigation bar holds the back button beside this page's title.
-    /// False on open Duo when the bar moves into the vertical side column (`barInSideColumn`) or
-    /// whenever the top bar has zero height.
+    /// False on open Duo when the bar moves into the vertical side column (`barInSideColumn`),
+    /// when the top bar has zero height, or when the header is inset clear of the back button.
     var showsBackRoom: Bool {
-        hasBack && titleBesideBack && !barInSideColumn && barHeight > 1
+        hasBack && titleBesideBack && !barInSideColumn && barHeight > 1 && headerLeft < backInBar.x + 22
     }
 
     /// A height read on screen, in the page's own points.
@@ -264,10 +264,11 @@ final class PageTop {
         return (y - page.screen.minY) * page.size.height / page.screen.height
     }
 
-    /// A left edge read on screen, in the page's own points.
-    func ownX(_ x: CGFloat) -> CGFloat {
-        guard let page, page.screen.width > 0, page.size.width > 0 else { return x }
-        return (x - page.screen.minX) * page.size.width / page.screen.width
+    /// A leading edge read on screen, in the page's own points (RTL-aware).
+    func ownLeading(_ rect: CGRect, isRTL: Bool) -> CGFloat {
+        guard let page, page.screen.width > 0, page.size.width > 0 else { return isRTL ? 0 : rect.minX }
+        let delta = isRTL ? (page.screen.maxX - rect.maxX) : (rect.minX - page.screen.minX)
+        return delta * page.size.width / page.screen.width
     }
 
     /// The system back button's middle inside the window.
@@ -290,11 +291,18 @@ final class PageTop {
         return back.y - lineInHeader + (headerHoldsHeight ? 0 : lineHeight ?? 0) - headerGap
     }
 
-    /// Whether the page can be shown where it belongs.
+    /// Whether the page can be shown where it belongs. When pushing an `ownBack` page from a
+    /// bar-hidden root (such as Search), waits until the navigation bar unhides (or the side
+    /// column is active) before settling so the title never flashes behind the back button.
     var settled: Bool {
-        waited || (windowMeasured && (!showsBackRoom
+        if waited { return true }
+        guard windowMeasured else { return false }
+        if hasBack && titleBesideBack && !barInSideColumn && barHeight <= 1 {
+            return false
+        }
+        return !showsBackRoom
             || (headerGap != nil && lineInHeader != nil
-                && (headerHoldsHeight || lineHeight != nil) && titleSize != nil)))
+                && (headerHoldsHeight || lineHeight != nil) && titleSize != nil)
     }
 
     /// The line the big title's capitals reach when the bar names the page: the top inset, or on
@@ -404,7 +412,7 @@ private struct PageBar: ViewModifier {
                     .ignoresSafeArea()
             }
             .background {
-                BarFrameProbe(showings: top.titleShowings, reselect: reselect, tabID: tabID) { reading in
+                BarFrameProbe(showings: top.titleShowings, needsBack: top.hasBack && top.titleBesideBack, reselect: reselect, tabID: tabID) { reading in
                     top.apply(reading)
                 } scrolled: { offset in
                     if top.scrolled != offset { top.scrolled = offset }
@@ -473,23 +481,31 @@ struct NavigationBackdrop: UIViewRepresentable {
 private struct BarFrameProbe: UIViewRepresentable {
     /// The big title's appearances: a new one may come with a new scroll view.
     var showings = 0
+    /// Whether this page needs a native top-bar back button measurement (`detailPage(ownBack: true)`).
+    var needsBack = false
     /// A tap on the tab already in use, and the tab this page belongs to.
     var reselect: TabReselect?
     var tabID: AppTab = .home
     let report: (BarProbeReading) -> Void
     let scrolled: (CGFloat) -> Void
 
-    func makeUIView(context: Context) -> ProbeView { ProbeView(report: report, scrolled: scrolled) }
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView(report: report, scrolled: scrolled)
+        view.needsBack = needsBack
+        view.lastReselect = reselect?.count ?? 0
+        return view
+    }
 
     func updateUIView(_ view: ProbeView, context: Context) {
         view.report = report
         view.scrolled = scrolled
+        view.needsBack = needsBack
         view.measure()
-        if let reselect {
-            if let last = view.lastReselect, last != reselect.count, reselect.tab == tabID {
+        if let reselect, reselect.count != view.lastReselect {
+            view.lastReselect = reselect.count
+            if reselect.tab == tabID {
                 view.scrollToTop()
             }
-            view.lastReselect = reselect.count
         }
         if view.showings != showings {
             view.showings = showings
@@ -502,11 +518,17 @@ private struct BarFrameProbe: UIViewRepresentable {
         var report: (BarProbeReading) -> Void
         var scrolled: (CGFloat) -> Void
         var showings = 0
-        var lastReselect: Int?
+        var needsBack = false
+        var lastReselect = 0
         private var last: BarProbeReading?
         private weak var scroll: UIScrollView?
         private var watch: NSKeyValueObservation?
+        private weak var observedBar: UINavigationBar?
+        private var barHiddenWatch: NSKeyValueObservation?
+        private var barBoundsWatch: NSKeyValueObservation?
         private var barTraitRegistration: (any UITraitChangeRegistration)?
+        private var backRetries = 0
+        private var backRetryPending = false
 
         init(report: @escaping (BarProbeReading) -> Void, scrolled: @escaping (CGFloat) -> Void) {
             self.report = report
@@ -524,7 +546,16 @@ private struct BarFrameProbe: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if window == nil {
+                barHiddenWatch = nil
+                barBoundsWatch = nil
+                observedBar = nil
+                backRetries = 0
+                backRetryPending = false
+                return
+            }
             measure()
+            DispatchQueue.main.async { [weak self] in self?.measure() }
         }
 
         override func layoutSubviews() {
@@ -535,6 +566,18 @@ private struct BarFrameProbe: UIViewRepresentable {
         override func safeAreaInsetsDidChange() {
             super.safeAreaInsetsDidChange()
             measure()
+        }
+
+        private func observeBar(_ bar: UINavigationBar) {
+            guard bar !== observedBar else { return }
+            observedBar = bar
+            backRetries = 0
+            barHiddenWatch = bar.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.measure() }
+            }
+            barBoundsWatch = bar.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.measure() }
+            }
         }
 
         func measure() {
@@ -549,8 +592,9 @@ private struct BarFrameProbe: UIViewRepresentable {
             var next: UIResponder? = self
             while let responder = next {
                 if let controller = responder as? UIViewController, let bar = controller.navigationController?.navigationBar {
+                    observeBar(bar)
                     let barHeight: CGFloat = (!bar.isHidden && !barInSideColumn && bar.bounds.height > 1) ? bar.bounds.height : 0
-                    let backPoint = Self.backCenter(in: bar)
+                    let (backPoint, measuredBack) = Self.backCenter(in: bar)
                     let reading = BarProbeReading(
                         windowTop: window.safeAreaInsets.top,
                         cornerTop: cornerTop,
@@ -559,6 +603,17 @@ private struct BarFrameProbe: UIViewRepresentable {
                         backInBar: backPoint
                     )
                     follow(pageScroll(in: controller.view))
+                    if measuredBack || barHeight <= 1 {
+                        backRetries = 0
+                    } else if needsBack && !backRetryPending && backRetries < 6 {
+                        backRetryPending = true
+                        backRetries += 1
+                        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+                            guard let self else { return }
+                            self.backRetryPending = false
+                            self.measure()
+                        }
+                    }
                     guard reading != last else { return }
                     last = reading
                     let report = report
@@ -569,9 +624,9 @@ private struct BarFrameProbe: UIViewRepresentable {
             }
         }
 
-        private static func backCenter(in bar: UINavigationBar) -> CGPoint {
+        private static func backCenter(in bar: UINavigationBar) -> (point: CGPoint, measured: Bool) {
             let fallback = CGPoint(x: 38, y: 21.7)
-            guard !bar.isHidden, bar.bounds.width > 0, bar.bounds.height > 1 else { return fallback }
+            guard !bar.isHidden, bar.bounds.width > 0, bar.bounds.height > 1 else { return (fallback, false) }
             let isRTL = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft
             var best: (lead: CGFloat, center: CGPoint)?
             var queue: [UIView] = bar.subviews
@@ -589,7 +644,8 @@ private struct BarFrameProbe: UIViewRepresentable {
                 }
                 queue.append(contentsOf: view.subviews)
             }
-            return best?.center ?? fallback
+            if let best { return (best.center, true) }
+            return (fallback, false)
         }
 
         /// The page's own scroll view: the first one that scrolls up and down and is at least half

@@ -39,6 +39,7 @@ struct FamilyScreen: View {
             }
             .padding(.top, pageTopGap)
         }
+        .scrollDismissesKeyboard(.interactively)
         .barClearance()
         .onAppear { model.watch() }
         .onDisappear { model.stop() }

@@ -147,7 +147,15 @@ struct SongsPage: View {
             .topOnNewOrder(shown?.order) { proxy.scrollTo("first", anchor: .top) }
         }
         .barClearance()
+        .scrollDismissesKeyboard(.interactively)
         .inlineTitle("Songs")
+        .toolbar {
+            if searching {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(OctoStrings.t("action.done")) { closeSearch() }
+                }
+            }
+        }
         .selectableSongs(state.pickables(list), tracks: list)
         .libraryRefreshable {}
         .onAppear {

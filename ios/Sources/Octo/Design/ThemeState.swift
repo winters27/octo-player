@@ -77,7 +77,7 @@ final class ThemeState {
     /// Follows the device's light or dark mode through each attached `scene`, and styles its windows.
     func attach(_ scene: UIWindowScene) {
         let key = ObjectIdentifier(scene)
-        if scenes[key]?.scene == nil {
+        if scenes[key]?.traitRegistration == nil {
             deviceChanged(scene.traitCollection.userInterfaceStyle != .light)
             let reg = scene.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (scene: UIWindowScene, _: UITraitCollection) in
                 MainActor.assumeIsolated {

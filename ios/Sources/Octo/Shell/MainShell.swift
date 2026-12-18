@@ -175,6 +175,7 @@ struct MainShell: View {
     @Environment(AmbientSettings.self) private var ambience
     @Environment(Overlays.self) private var overlays
     @Environment(Accounts.self) private var accounts
+    @Environment(SelectionBarState.self) private var selectionBar
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.motionScale) private var motion
     @SceneStorage("tab") private var tab: AppTab = .home
@@ -396,7 +397,7 @@ struct MainShell: View {
                 ShellTab(item: item, front: item == tab, leaves: item == leaving, covered: pagesCovered,
                          path: paths[item] ?? NavigationPath(),
                          setPath: { paths[item] = $0 },
-                         onLeaveEnd: { if leaving == item { leaving = nil } })
+                         onLeaveEnd: { Task { @MainActor in if leaving == item { leaving = nil } } })
                     .equatable()
             }
         }
@@ -435,6 +436,7 @@ struct MainShell: View {
                 reselect = TabReselect(tab: item, count: (reselect?.count ?? 0) + 1)
             }
         } else {
+            selectionBar.clearAll()
             leaving = tab
             tab = item
         }
@@ -443,6 +445,7 @@ struct MainShell: View {
     /// A tab reached by dragging the floating pill across the tray.
     private func dragSelect(_ item: AppTab) {
         guard item != tab else { return }
+        selectionBar.clearAll()
         bar.player = false
         leaving = tab
         tab = item
@@ -605,7 +608,7 @@ private struct ShellTab: View, Equatable {
     let covered: Bool
     let path: NavigationPath
     let setPath: (NavigationPath) -> Void
-    let onLeaveEnd: () -> Void
+    let onLeaveEnd: @Sendable () -> Void
 
     @State private var stackBox = TabStackBox()
     @State private var wake = TabWake()
@@ -702,7 +705,7 @@ struct TabChange: UIViewRepresentable {
     let leaves: Bool
     /// Called when the leaving layer's fade finishes, so the shell can clear `leaving` on the
     /// animation's own clock, including Reduce Motion's shorter fade.
-    let onLeaveEnd: () -> Void
+    let onLeaveEnd: @Sendable () -> Void
     @Environment(\.motionScale) private var motion
     @Environment(\.tabStackBox) private var stackBox
 
@@ -739,7 +742,7 @@ struct TabChange: UIViewRepresentable {
     }
 
     private static func run(on layer: CALayer, _ path: String, from: Float, to: Float, _ ms: Int, _ curve: EasingCurve,
-                            completion: (() -> Void)? = nil) {
+                            completion: (@Sendable () -> Void)? = nil) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.setValue(to, forKeyPath: path)
@@ -763,7 +766,7 @@ struct TabChange: UIViewRepresentable {
     final class Probe: UIView {
         var front = false
         var leaves = false
-        var onLeaveEnd: () -> Void = {}
+        var onLeaveEnd: @Sendable () -> Void = {}
         weak var stackBox: TabStackBox?
 
         var targetLayer: CALayer? { stackBox?.navigationLayer ?? stack?.layer }

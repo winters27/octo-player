@@ -99,15 +99,21 @@ public enum DuoFold: Equatable, Sendable {
     }
 
     /// Shifts a root-space fold into safe-area-inset usable coordinates.
-    public func inset(by insets: LayoutInsets, usable: LayoutSize) -> DuoFold {
+    public func inset(by insets: LayoutInsets, usable: LayoutSize, isRTL: Bool = false) -> DuoFold {
         guard usable.width > 1, usable.height > 1 else { return .none }
         switch self {
         case .none:
             return .none
         case .vertical(let minX, let maxX):
-            let shiftedMin = minX - insets.leading
-            let shiftedMax = maxX - insets.leading
+            // In RTL, SwiftUI's `insets.leading` is the physical RIGHT edge while `reservedRegions`
+            // reports physical left-to-right X; convert to leading-to-trailing usable coordinates.
+            let physicalLeftInset = isRTL ? insets.trailing : insets.leading
+            let shiftedMin = minX - physicalLeftInset
+            let shiftedMax = maxX - physicalLeftInset
             guard shiftedMin > 40, shiftedMax < usable.width - 40 else { return .none }
+            if isRTL {
+                return .vertical(minX: usable.width - shiftedMax, maxX: usable.width - shiftedMin)
+            }
             return .vertical(minX: shiftedMin, maxX: shiftedMax)
         case .horizontal(let minY, let maxY):
             let shiftedMin = minY - insets.top
@@ -196,42 +202,53 @@ public struct PlayerSplitLayout: Equatable, Sendable {
         insets: LayoutInsets,
         fold: DuoFold,
         horizontalPadding: Double = 24,
-        topChromeHeight: Double = 44
+        topChromeHeight: Double = 44,
+        isRTL: Bool = false
     ) -> PlayerSplitLayout {
         let usable = LayoutSize(
             width: max(0, size.width - insets.leading - insets.trailing),
             height: max(0, size.height - insets.top - insets.bottom)
         )
-        let localFold = fold.inset(by: insets, usable: usable)
+        let localFold = fold.inset(by: insets, usable: usable, isRTL: isRTL)
         let contentWidth = max(0, usable.width - horizontalPadding * 2)
 
         switch localFold {
         case .vertical(let minX, let maxX) where usable.width >= 560 && usable.height >= 320:
             let creaseW = max(0, maxX - minX)
-            let gutter = max(24, creaseW + 24)
+            let margin = 12.0
+            let gutter = creaseW + margin * 2
             let leftEdge = horizontalPadding
             let rightEdge = usable.width - horizontalPadding
-            let leftSpace = max(180, (minX - gutter / 2) - leftEdge)
-            let rightSpace = max(180, rightEdge - (maxX + gutter / 2))
-            let total = leftSpace + rightSpace + gutter
-            let scale = total > contentWidth && contentWidth > 0 ? contentWidth / total : 1
-            let leadingW = leftSpace * scale
-            let trailingW = rightSpace * scale
+            let rawLeft = max(0, (minX - margin) - leftEdge)
+            let rawRight = max(0, rightEdge - (maxX + margin))
+            let availPanes = max(0, contentWidth - gutter)
+            let leadingW: Double
+            let trailingW: Double
+            if rawLeft >= 180 && rawRight >= 180 {
+                leadingW = rawLeft
+                trailingW = rawRight
+            } else {
+                let sum = max(1, rawLeft + rawRight)
+                leadingW = availPanes * (rawLeft / sum)
+                trailingW = availPanes - leadingW
+            }
             let artCap = min(440, min(leadingW, max(160, usable.height - 24)))
             return PlayerSplitLayout(
                 arrangement: .sideBySide,
                 roomy: usable.height >= 360,
                 leadingPaneWidth: leadingW,
                 trailingPaneWidth: trailingW,
-                horizontalGap: gutter * scale,
+                horizontalGap: gutter,
                 artMaxSide: artCap,
                 stackedArtMaxHeight: nil,
                 verticalFoldGap: 0
             )
         case .horizontal(let minY, let maxY) where usable.height >= 520:
             let creaseH = max(0, maxY - minY)
-            let foldGap = max(16, creaseH + 16)
-            let artBudget = max(160, minY - topChromeHeight - foldGap / 2)
+            let margin = 8.0
+            let foldGap = creaseH + margin * 2
+            let topPaneHeight = max(160 + topChromeHeight, minY - margin)
+            let artBudget = max(160, topPaneHeight - topChromeHeight)
             let artCap = min(contentWidth, artBudget)
             return PlayerSplitLayout(
                 arrangement: .stacked,
@@ -240,7 +257,7 @@ public struct PlayerSplitLayout: Equatable, Sendable {
                 trailingPaneWidth: nil,
                 horizontalGap: 0,
                 artMaxSide: artCap,
-                stackedArtMaxHeight: artBudget,
+                stackedArtMaxHeight: topPaneHeight,
                 verticalFoldGap: foldGap
             )
         default:
@@ -266,7 +283,7 @@ public struct PlayerSplitLayout: Equatable, Sendable {
                 leadingPaneWidth: nil,
                 trailingPaneWidth: nil,
                 horizontalGap: 0,
-                artMaxSide: min(max(240, contentWidth), 520),
+                artMaxSide: min(max(120, contentWidth), 520),
                 stackedArtMaxHeight: nil,
                 verticalFoldGap: 0
             )

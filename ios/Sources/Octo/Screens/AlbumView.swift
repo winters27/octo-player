@@ -1300,6 +1300,13 @@ struct PlaylistPage: View {
         .environment(\.editMode, $editMode)
         .barClearance()
         .inlineTitle(summary?.name ?? "")
+        .toolbar {
+            if reordering {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(OctoStrings.t("action.done")) { withAnimation { editMode = .inactive } }
+                }
+            }
+        }
         .selectableSongs(state.pickables(rows), tracks: rows.map(\.track), onRemove: summary.map(takesOut) == true ? { picked in
             guard let summary else { return }
             actions.remove(picked.compactMap { Int64($0.key) }, from: summary)

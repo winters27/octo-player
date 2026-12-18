@@ -65,9 +65,10 @@ import Testing
         #expect(ipadLarge.columns == 6)
     }
 
-    @Test func playerSplitRespectsLeftAndRightSideColumnsOnOpenWideDuo() {
+    @Test func playerSplitRespectsLeftAndRightSideColumnsAndRtlOnOpenWideDuo() {
         let wide = LayoutSize(width: 951, height: 669)
         let bentFold = DuoFold.vertical(minX: 455.5, maxX: 495.5)
+        let contentWidth = 951.0 - 84.0 - 48.0
 
         // Side column on trailing edge (right).
         let rightColumn = PlayerSplitLayout.resolve(
@@ -76,10 +77,12 @@ import Testing
             fold: bentFold
         )
         #expect(rightColumn.isSideBySide)
-        #expect(rightColumn.horizontalGap >= 64)
+        #expect(rightColumn.horizontalGap == 64)
         let rightLead = try! #require(rightColumn.leadingPaneWidth)
         let rightTrail = try! #require(rightColumn.trailingPaneWidth)
-        #expect(rightLead + rightTrail + rightColumn.horizontalGap <= (951 - 84 - 48) + 0.5)
+        // Panes + hinge gutter must exactly fill contentWidth with zero off-center drift.
+        #expect(abs((rightLead + rightTrail + rightColumn.horizontalGap) - contentWidth) < 0.5)
+        #expect(abs((24 + rightLead) - (455.5 - 12)) < 0.5)
 
         // Side column on leading edge (left, rotated right / Split View Left):
         // fold shifts by insets.leading = 84 so leading pane shrinks cleanly and never crosses the crease.
@@ -89,13 +92,27 @@ import Testing
             fold: bentFold
         )
         #expect(leftColumn.isSideBySide)
+        #expect(leftColumn.horizontalGap == 64)
         let leftLead = try! #require(leftColumn.leadingPaneWidth)
         let leftTrail = try! #require(leftColumn.trailingPaneWidth)
         #expect(leftLead < rightLead)
         #expect(leftTrail > rightTrail)
-        #expect(leftLead + leftTrail + leftColumn.horizontalGap <= (951 - 84 - 48) + 0.5)
-        // Leading pane must end before the bent crease in usable-area coordinates (455.5 - 84 = 371.5).
-        #expect(24 + leftLead <= 371.5)
+        #expect(abs((leftLead + leftTrail + leftColumn.horizontalGap) - contentWidth) < 0.5)
+        // Leading pane ends exactly 12 pt clear of the bent crease in usable-area coordinates (455.5 - 84 = 371.5).
+        #expect(abs((24 + leftLead) - (371.5 - 12)) < 0.5)
+
+        // RTL with side column on physical right (insets.leading = 84 in RTL):
+        // physical right side is narrower, so leading pane (placed on the right by HStackLayout) must match rightTrail.
+        let rtlRightColumn = PlayerSplitLayout.resolve(
+            size: wide,
+            insets: LayoutInsets(top: 0, leading: 84, bottom: 0, trailing: 0),
+            fold: bentFold,
+            isRTL: true
+        )
+        let rtlLead = try! #require(rtlRightColumn.leadingPaneWidth)
+        let rtlTrail = try! #require(rtlRightColumn.trailingPaneWidth)
+        #expect(abs(rtlLead - rightTrail) < 0.5)
+        #expect(abs(rtlTrail - rightLead) < 0.5)
     }
 
     @Test func playerSplitStacksCleanlyAboveHorizontalFoldOnTallDuo() {
@@ -106,10 +123,12 @@ import Testing
             fold: .horizontal(minY: 455.5, maxY: 495.5)
         )
         #expect(!split.isSideBySide)
-        #expect(split.verticalFoldGap >= 56)
-        let artHeight = try! #require(split.stackedArtMaxHeight)
-        // Artwork + top chrome must stay above the crease in usable coordinates (455.5 - 54 = 401.5).
-        #expect(artHeight + 44 <= 401.5)
+        // Local fold is [401.5, 441.5], crease = 40, margin = 8 -> gap = 56, topPane = 393.5, bottomStart = 449.5.
+        #expect(split.verticalFoldGap == 56)
+        let topPaneHeight = try! #require(split.stackedArtMaxHeight)
+        #expect(abs(topPaneHeight - (401.5 - 8)) < 0.5)
+        #expect(abs((topPaneHeight + split.verticalFoldGap) - (441.5 + 8)) < 0.5)
+        #expect(split.artMaxSide <= topPaneHeight - 44 + 0.5)
     }
 
     @Test func playerSplitAdaptsBetweenCoverIpadFullAndIpadSplitView() {

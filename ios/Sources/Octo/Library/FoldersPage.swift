@@ -128,6 +128,16 @@ struct FoldersPage: View {
         return VStack(alignment: .leading, spacing: 0) {
             PageHeader(shown.last ?? "Folders", count: levelCount)
             ControlLine(overflow: crumbsOverflow(shown)) {
+                if !trail.isEmpty, shown.count > 1 {
+                    Button {
+                        note = nil
+                        trail.removeLast()
+                    } label: {
+                        ChoiceChip(text: shown[shown.count - 2], systemImage: OctoIcon.back.symbol)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } actions: {
                 switch path.last {
                 case .phone, .phoneFolder:
                     let node = phone?.root.at(phoneNames)
@@ -165,7 +175,7 @@ struct FoldersPage: View {
     /// The places above, first on the line; on a phone with no room for them, "In <place>" in
     /// More holds the same places.
     private func crumbsOverflow(_ shown: [String]) -> [LineOverflow] {
-        guard shown.count > 1 else { return [] }
+        guard shown.count > 2 else { return [] }
         return [LineOverflow("path", priority: 1) {
             crumbs(shown)
         } row: {

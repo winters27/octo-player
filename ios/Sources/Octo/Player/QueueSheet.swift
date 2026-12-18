@@ -25,6 +25,8 @@ struct QueueEntry: Identifiable, Equatable {
 enum QueuePlace { case played, now, coming }
 
 private let queueRowHeight: CGFloat = 56
+private let queueRowVerticalPadding: CGFloat = 4
+private let queueRowStride: CGFloat = queueRowHeight + queueRowVerticalPadding * 2
 private let queueRowShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
 /// Up next, in a sheet: the songs already played, the song on now in its own card, and the songs
@@ -38,6 +40,7 @@ struct QueueSheet: View {
     @Environment(\.octoPalette) private var palette
     @State private var removed: Set<String> = []
     @State private var drag: QueueDrag?
+    @GestureState private var draggingRow = false
     @State private var saving = false
     @State private var showsRadioMix = false
     @State private var ticks = 0
@@ -111,6 +114,9 @@ struct QueueSheet: View {
                     Color.clear.onChange(of: frame.date) { last, now in edgeScroll(now.timeIntervalSince(last)) }
                 }
             }
+        }
+        .onChange(of: draggingRow) { _, active in
+            if !active && drag != nil { drag = nil }
         }
         .onChange(of: player.upNextSlots) { _, _ in removed = [] }
         .onChange(of: player.playedSlots) { _, _ in removed = [] }
@@ -240,7 +246,7 @@ struct QueueSheet: View {
         .onTapGesture { player.jump(toKey: entry.id) }
         .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.vertical, queueRowVerticalPadding)
         .accessibilityAction(named: "Play") { player.jump(toKey: entry.id) }
         .id(entry.id)
     }
@@ -251,7 +257,7 @@ struct QueueSheet: View {
         }
         .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.vertical, queueRowVerticalPadding)
         .id(entry.id)
     }
 
@@ -273,7 +279,7 @@ struct QueueSheet: View {
             .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.vertical, queueRowVerticalPadding)
         .elevation3Shape(moving)
         .offset(y: moving ? (drag?.lift ?? 0) : 0)
         .zIndex(moving ? 1 : 0)
@@ -297,6 +303,7 @@ struct QueueSheet: View {
     /// passes them; the queue changes only on the drop.
     private func reorder(_ entry: QueueEntry, offset: Int, count: Int) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($draggingRow) { _, active, _ in active = true }
             .onChanged { value in
                 if drag == nil {
                     let from = player.upNextSlots.dropFirst().firstIndex { $0.key == entry.id }.map { $0 - 1 } ?? offset
@@ -321,8 +328,8 @@ struct QueueSheet: View {
     private func place(_ given: QueueDrag) {
         var moving = given
         let travelled = moving.travel + (scrollOffset - moving.startOffset)
-        let target = min(max(moving.from + Int((travelled / queueRowHeight).rounded()), 0), max(moving.count - 1, 0))
-        moving.lift = travelled - CGFloat(target - moving.from) * queueRowHeight
+        let target = min(max(moving.from + Int((travelled / queueRowStride).rounded()), 0), max(moving.count - 1, 0))
+        moving.lift = travelled - CGFloat(target - moving.from) * queueRowStride
         if target != moving.target {
             moving.target = target
             ticks += 1
@@ -523,6 +530,8 @@ private struct SwipeAway<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var offset: CGFloat = 0
     @State private var axis: DragAxis = .undecided
+    @State private var removing = false
+    @GestureState private var swiping = false
 
     var body: some View {
         content
@@ -539,6 +548,7 @@ private struct SwipeAway<Content: View>: View {
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)
+                    .updating($swiping) { _, active, _ in active = true }
                     .onChanged { value in
                         guard enabled else { return }
                         if axis == .undecided { axis = dragAxis(value.translation.width, value.translation.height, slop: 12) }
@@ -550,6 +560,7 @@ private struct SwipeAway<Content: View>: View {
                         axis = .undecided
                         guard taken == .horizontal, enabled else { return }
                         if value.translation.width <= -56 || value.velocity.width <= -125 {
+                            removing = true
                             withAnimation(.octoTween(fixed: 160)) { offset = -600 }
                             onRemove()
                         } else {
@@ -557,6 +568,12 @@ private struct SwipeAway<Content: View>: View {
                         }
                     }
             )
+            .onChange(of: swiping) { _, active in
+                if !active && !removing && (offset != 0 || axis != .undecided) {
+                    axis = .undecided
+                    withAnimation(.octoSpring(0.8, 400)) { offset = 0 }
+                }
+            }
     }
 }
 

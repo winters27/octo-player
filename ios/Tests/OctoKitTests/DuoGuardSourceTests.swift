@@ -107,6 +107,25 @@ import Testing
 
         let components = try MemorySourceTests.code("Octo/Screens/Components.swift")
         #expect(components.contains(".clipped()"))
+
+        let queue = try MemorySourceTests.code("Octo/Player/QueueSheet.swift")
+        #expect(queue.contains("queueRowStride"))
+
+        let theme = try MemorySourceTests.code("Octo/Design/ThemeState.swift")
+        #expect(theme.contains("scenes[key]?.traitRegistration == nil"))
+
+        let rowSwipe = try MemorySourceTests.code("Octo/Library/RowSwipe.swift")
+        #expect(rowSwipe.contains("UIScreenEdgePanGestureRecognizer"))
+
+        let qr = try MemorySourceTests.code("Octo/Family/QrScanner.swift")
+        #expect(qr.contains("AVCaptureSession.didStartRunningNotification"))
+
+        let pageFrame = try MemorySourceTests.code("Octo/Shell/PageFrame.swift")
+        #expect(pageFrame.contains("view.lastReselect = reselect?.count ?? 0"))
+        #expect(pageFrame.contains("needsBack && !backRetryPending && backRetries < 6"))
+
+        let toasts = try MemorySourceTests.code("Octo/Shell/Toasts.swift")
+        #expect(!toasts.contains(".padding(.leading, box.safeAreaInsets.leading)"))
     }
 
     @Test func manifestsAndReleaseScriptsTargetIphoneAndIpadMultitasking() throws {

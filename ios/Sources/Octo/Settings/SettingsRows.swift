@@ -128,6 +128,7 @@ struct SettingsPageFrame<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .barClearance()
             .environment(\.settingsHighlight, SettingsHighlight(
                 id: shown ? nil : highlight,

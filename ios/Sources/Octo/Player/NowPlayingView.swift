@@ -22,6 +22,7 @@ struct NowPlayingView: View {
     @Environment(\.octoReduceMotion) private var calm
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.octoPalette) private var palette
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var settings = AppSettings.shared
     @State private var look = PlayerLook.shared
     @State private var facts = PlayerSongFacts()
@@ -132,7 +133,8 @@ struct NowPlayingView: View {
                     insets: layoutInsets,
                     fold: screenFold,
                     horizontalPadding: 24,
-                    topChromeHeight: Double(Self.topLineHeight)
+                    topChromeHeight: Double(Self.topLineHeight),
+                    isRTL: layoutDirection == .rightToLeft
                 )
                 let sideways = split.isSideBySide
                 let cap = size.height * Self.pullShare
@@ -269,6 +271,7 @@ struct NowPlayingView: View {
     /// Duo folds so folding or resizing never tears down artwork, controls, sheets or playback state.
     private func playerStage(insets: EdgeInsets, split: PlayerSplitLayout, sideways: Bool) -> some View {
         let open = lyrics.open
+        let horizontalFold = !sideways && split.stackedArtMaxHeight != nil
         let stageLayout: AnyLayout = sideways
             ? AnyLayout(HStackLayout(alignment: .center, spacing: CGFloat(split.horizontalGap)))
             : AnyLayout(VStackLayout(spacing: CGFloat(split.verticalFoldGap)))
@@ -282,28 +285,26 @@ struct NowPlayingView: View {
             .frame(
                 minWidth: sideways ? split.leadingPaneWidth.map { CGFloat($0) } : nil,
                 maxWidth: sideways ? (split.leadingPaneWidth.map { CGFloat($0) } ?? .infinity) : nil,
-                maxHeight: !sideways ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil
+                minHeight: horizontalFold ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil,
+                maxHeight: horizontalFold ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil
             )
 
             // Permanent child 2: controls / lyrics bar (plus sideways lyrics pane).
+            // Keep one single `LyricsBar` instance across upright and sideways so open popovers
+            // (such as Lyrics Timing) survive fold/unfold and iPad Split View resizes.
             ZStack(alignment: sideways ? .center : .bottom) {
                 if open {
-                    if sideways {
-                        VStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        if sideways {
                             topLine
                             LyricsPane(edgeBleed: 0, ink: ink)
                                 .padding(.vertical, 4)
-                            LyricsBar(ink: ink, close: toggleLyrics, timing: $showsTiming) { showsChooser = true }
-                                .padding(.horizontal, -12)
-                                .padding(.bottom, 8)
                         }
-                        .transition(swap)
-                    } else {
                         LyricsBar(ink: ink, close: toggleLyrics, timing: $showsTiming) { showsChooser = true }
                             .padding(.horizontal, -12)
-                            .padding(.bottom, 12)
-                            .transition(swap)
+                            .padding(.bottom, sideways ? 8 : 12)
                     }
+                    .transition(swap)
                 } else {
                     VStack(spacing: 0) {
                         if sideways {
@@ -312,11 +313,11 @@ struct NowPlayingView: View {
                         }
                         controls(roomy: split.roomy)
                             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minY } action: { top in
-                                if !sideways, abs((backdropFit.top ?? -1) - top) > 0.5 { backdropFit.top = top }
+                                if abs((backdropFit.top ?? -1) - top) > 0.5 { backdropFit.top = top }
                             }
                             .padding(.bottom, sideways ? 0 : 16)
                             .modifier(Rising(entrance: entrance))
-                        if sideways {
+                        if sideways || horizontalFold {
                             Spacer(minLength: 0)
                         }
                     }
@@ -326,7 +327,8 @@ struct NowPlayingView: View {
             .frame(
                 minWidth: sideways ? split.trailingPaneWidth.map { CGFloat($0) } : nil,
                 maxWidth: sideways ? (split.trailingPaneWidth.map { CGFloat($0) } ?? .infinity) : .infinity,
-                maxHeight: sideways ? .infinity : nil
+                maxHeight: (sideways || horizontalFold) ? .infinity : nil,
+                alignment: horizontalFold && open ? .bottom : (sideways ? .center : .top)
             )
         }
         .padding(.horizontal, 24)
@@ -334,13 +336,17 @@ struct NowPlayingView: View {
         .padding(.bottom, insets.bottom)
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)
-        .overlay {
+        .overlay(alignment: .top) {
             if !sideways && lyricsLayer {
                 LyricsPane(edgeBleed: 24, ink: ink)
                     .padding(.top, insets.top + Self.topLineHeight + 8)
-                    .padding(.bottom, insets.bottom + 76 + 8)
+                    .padding(.bottom, horizontalFold ? 0 : (insets.bottom + 76 + 8))
                     .padding(.leading, insets.leading + 24)
                     .padding(.trailing, insets.trailing + 24)
+                    .frame(
+                        maxHeight: horizontalFold ? split.stackedArtMaxHeight.map { insets.top + CGFloat($0) } : .infinity,
+                        alignment: .top
+                    )
                     .opacity(lyricsAlpha)
                     .allowsHitTesting(lyrics.open)
             }

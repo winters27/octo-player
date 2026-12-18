@@ -32,6 +32,7 @@ struct LiveRadioPage: View {
             .animation(.easeInOut(duration: 0.2), value: radio.found)
             .animation(.easeInOut(duration: 0.2), value: radio.sort)
         }
+        .scrollDismissesKeyboard(.interactively)
         .barClearance()
         .refreshable { await radio.refresh() }
         .onAppear { radio.shownAgain() }

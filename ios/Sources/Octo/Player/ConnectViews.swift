@@ -693,6 +693,7 @@ struct ControllingStrip: View {
 /// and Next acting there.
 struct RemoteMiniPill: View {
     let remote: RemotePlayback
+    var shown: Bool = true
     let open: () -> Void
     @Environment(ConnectBridge.self) private var connect
     @State private var language = LanguageState.shared
@@ -743,6 +744,9 @@ struct RemoteMiniPill: View {
         .padding(.trailing, MiniPillInsets.trailing)
         .contentShape(Capsule())
         .onTapGesture(perform: open)
+        .focusable(shown)
+        .onKeyPress(.return) { open(); return .handled }
+        .onKeyPress(.space) { open(); return .handled }
         .accessibilityAction(named: words.get("player.open"), open)
     }
 
@@ -763,9 +767,11 @@ struct RemotePlayerView: View {
     let dismiss: () -> Void
     var openDevices: () -> Void = {}
     @Environment(ConnectBridge.self) private var connect
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var language = LanguageState.shared
     @State private var scrub: Double?
     @State private var pull: CGFloat = 0
+    @GestureState private var pulling = false
 
     var body: some View {
         let words = OctoStrings.shared.forLocale(language.locale)
@@ -786,8 +792,16 @@ struct RemotePlayerView: View {
                         trailing: Double(insets.trailing)
                     )
                     let fold = FoldReader.read(from: box, size: layoutSize)
-                    let split = PlayerSplitLayout.resolve(size: layoutSize, insets: layoutInsets, fold: fold, horizontalPadding: 24)
+                    let split = PlayerSplitLayout.resolve(
+                        size: layoutSize,
+                        insets: layoutInsets,
+                        fold: fold,
+                        horizontalPadding: 24,
+                        topChromeHeight: 64,
+                        isRTL: layoutDirection == .rightToLeft
+                    )
                     let sideways = split.isSideBySide
+                    let horizontalFold = !sideways && split.stackedArtMaxHeight != nil
                     let usableHeight = max(1, box.size.height - insets.top - insets.bottom)
                     let side = sideways
                         ? min(CGFloat(split.artMaxSide), max(160, usableHeight - 48))
@@ -818,7 +832,8 @@ struct RemotePlayerView: View {
                         .frame(
                             minWidth: sideways ? split.leadingPaneWidth.map { CGFloat($0) } : nil,
                             maxWidth: sideways ? (split.leadingPaneWidth.map { CGFloat($0) } ?? .infinity) : nil,
-                            maxHeight: !sideways ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil
+                            minHeight: horizontalFold ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil,
+                            maxHeight: horizontalFold ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil
                         )
 
                         VStack(spacing: 0) {
@@ -864,7 +879,8 @@ struct RemotePlayerView: View {
                         }
                         .frame(
                             minWidth: sideways ? split.trailingPaneWidth.map { CGFloat($0) } : nil,
-                            maxWidth: sideways ? (split.trailingPaneWidth.map { CGFloat($0) } ?? .infinity) : .infinity
+                            maxWidth: sideways ? (split.trailingPaneWidth.map { CGFloat($0) } ?? .infinity) : .infinity,
+                            maxHeight: horizontalFold ? .infinity : nil
                         )
                     }
                     .padding(.horizontal, 24)
@@ -879,10 +895,26 @@ struct RemotePlayerView: View {
         }
         .background { Rectangle().fill(OctoColor.background).ignoresSafeArea() }
         .offset(y: max(0, pull))
-        .gesture(DragGesture(minimumDistance: 12).onChanged { pull = $0.translation.height }.onEnded { drag in
-            if drag.translation.height > 120 || drag.predictedEndTranslation.height > 260 { dismiss() }
-            withAnimation(.octoSpring(0.8, 400)) { pull = 0 }
-        })
+        .gesture(
+            DragGesture(minimumDistance: 12)
+                .updating($pulling) { _, active, _ in active = true }
+                .onChanged { value in
+                    guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                    pull = max(0, value.translation.height)
+                }
+                .onEnded { drag in
+                    if abs(drag.translation.height) > abs(drag.translation.width),
+                       drag.translation.height > 120 || drag.predictedEndTranslation.height > 260 {
+                        dismiss()
+                    }
+                    withAnimation(.octoSpring(0.8, 400)) { pull = 0 }
+                }
+        )
+        .onChange(of: pulling) { _, active in
+            if !active && pull != 0 {
+                withAnimation(.octoSpring(0.8, 400)) { pull = 0 }
+            }
+        }
         .accessibilityAction(.escape, dismiss)
     }
 

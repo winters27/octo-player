@@ -25,7 +25,7 @@ struct ImportScreen: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     PageHeader(shownList?.name ?? ImportText.bringYourMusic, count: shownList.map { $0.countsLine(web: webPlays($0)) })
                     if let model {
-                        VStack(alignment: .leading, spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
                             content(model, scroller)
                         }
                         .readableColumn()
@@ -36,6 +36,13 @@ struct ImportScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .barClearance()
+        .toolbar {
+            if let model, shownList != nil {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(OctoStrings.t("action.done")) { model.close() }
+                }
+            }
+        }
         .onAppear {
             let model = model ?? makeModel()
             self.model = model
@@ -361,7 +368,7 @@ struct ImportScreen: View {
                     .foregroundStyle(OctoColor.textSecondary)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            .frame(minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())

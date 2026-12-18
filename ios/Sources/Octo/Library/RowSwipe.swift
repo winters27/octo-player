@@ -172,7 +172,23 @@ private struct SidePan: UIGestureRecognizerRepresentable {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: pan.view)
             guard abs(velocity.x) > abs(velocity.y) * 1.5 else { return false }
-            return velocity.x > 0 ? allowRight : allowLeft
+            if velocity.x > 0 {
+                guard allowRight else { return false }
+                // Leave the leading edge strip to UIKit's native interactive pop gesture.
+                if let view = pan.view, let window = view.window {
+                    let point = pan.location(in: window)
+                    let isRTL = window.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                    let leadingDistance = isRTL ? window.bounds.width - point.x : point.x
+                    if leadingDistance < 32 { return false }
+                }
+                return true
+            }
+            return allowLeft
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer is UIScreenEdgePanGestureRecognizer
         }
     }
 }

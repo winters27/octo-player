@@ -81,13 +81,11 @@ private struct BarFrame: View {
                     .background { BarShadow() }
                     .overlay {
                         if folded {
-                            Color.clear
-                                .contentShape(Capsule())
-                                .onTapGesture(perform: showTabs)
-                                .accessibilityElement()
-                                .accessibilityLabel(OctoStrings.shared.forLocale(locale).get("player.show_tabs"))
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAction { showTabs() }
+                            Button(action: showTabs) {
+                                Color.clear.contentShape(Capsule())
+                            }
+                            .buttonStyle(NoHighlight())
+                            .accessibilityLabel(OctoStrings.shared.forLocale(locale).get("player.show_tabs"))
                         }
                     }
                 NowPlayingGlass(fullWidth: full, shown: folded, hasSong: hasSong,
@@ -145,10 +143,13 @@ private struct TabTray: View, Equatable {
     @Environment(\.layoutDirection) private var layoutDirection
 
     private struct Drag: Equatable {
+        let originTab: AppTab
         let startTab: AppTab
         let startCenter: CGFloat
         var translation: CGFloat = 0
         var moved = false
+        var didLeaveStart = false
+        var cancelled = false
     }
 
     private static let iconSize: CGFloat = 23
@@ -189,15 +190,16 @@ private struct TabTray: View, Equatable {
         let height = ShellMeasures.barHeight
         let gliding = folded || unfolding
         let column = slotWidth(fullWidth)
-        let restingX = Self.inset + column * CGFloat(tab.index) + (column - Self.pillWidth) / 2
+        let activePillWidth = min(Self.pillWidth, max(44, column - 2))
+        let restingX = Self.inset + column * CGFloat(tab.index) + (column - activePillWidth) / 2
         let dragCenter = drag.flatMap { state -> CGFloat? in
-            guard state.moved else { return nil }
+            guard state.moved, !state.cancelled else { return nil }
             return clampedCenter(state.startCenter + state.translation, column: column)
         }
         let dragging = dragCenter != nil && !folded
-        let pillX = folded ? 0 : (dragCenter.map { $0 - Self.pillWidth / 2 } ?? restingX)
-        let pillW = folded ? height : Self.pillWidth
-        let iconX = dragCenter.map { $0 - Self.iconSize / 2 } ?? (restingX + (Self.pillWidth - Self.iconSize) / 2)
+        let pillX = folded ? 0 : (dragCenter.map { $0 - activePillWidth / 2 } ?? restingX)
+        let pillW = folded ? height : activePillWidth
+        let iconX = dragCenter.map { $0 - Self.iconSize / 2 } ?? (restingX + (activePillWidth - Self.iconSize) / 2)
         ZStack(alignment: .leading) {
             TabSelectionFill()
                 .frame(width: pillW, height: folded ? height : Self.pillHeight)
@@ -206,7 +208,8 @@ private struct TabTray: View, Equatable {
             HStack(spacing: 0) {
                 ForEach(AppTab.allCases, id: \.self) { item in
                     TabSlot(item: item, selected: item == tab, gliding: gliding,
-                            marked: item == .settings && item != tab && updates.showsDot) {
+                            marked: item == .settings && item != tab && updates.showsDot,
+                            canFocus: !folded) {
                         select(item)
                     }
                     .frame(width: column, height: height)
@@ -227,7 +230,13 @@ private struct TabTray: View, Equatable {
         .sensoryFeedback(.selection, trigger: tick)
         .animation(dragging ? nil : Animation.octoSpring(0.8, 350), value: tab)
         .onChange(of: isDragging) { _, active in
-            if !active && drag != nil { drag = nil }
+            if !active, let state = drag {
+                // System cancelled the gesture (e.g. Home Indicator swipe): restore origin tab.
+                drag = nil
+                if state.moved && tab != state.originTab {
+                    dragSelect(state.originTab)
+                }
+            }
         }
         .onChange(of: folded, initial: true) { _, now in
             if now {
@@ -259,15 +268,29 @@ private struct TabTray: View, Equatable {
                     state = current
                 } else {
                     let pressed = tab(at: leadingX(from: value.startLocation.x), column: column)
-                    state = Drag(startTab: pressed, startCenter: slotCenter(pressed, column: column))
+                    state = Drag(originTab: tab, startTab: pressed, startCenter: slotCenter(pressed, column: column))
                 }
-                if !state.moved,
-                   value.translation.width * value.translation.width + value.translation.height * value.translation.height > 36 {
-                    state.moved = true
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // Sliding vertically off the bar cancels the press/scrub (standard iOS escape and
+                // Home Indicator protection).
+                if abs(dy) > 48 {
+                    state.cancelled = true
+                    if tab != state.originTab { dragSelect(state.originTab) }
+                    drag = state
+                    return
                 }
-                state.translation = state.moved ? leadingDelta(from: value.translation.width) : 0
+                if state.cancelled { return }
+                if !state.moved {
+                    let distanceSq = dx * dx + dy * dy
+                    if distanceSq > 100 && abs(dx) > abs(dy) * 1.2 {
+                        state.moved = true
+                    }
+                }
+                state.translation = state.moved ? leadingDelta(from: dx) : 0
                 if state.moved {
                     let hovered = tab(at: clampedCenter(state.startCenter + state.translation, column: column), column: column)
+                    if hovered != state.startTab { state.didLeaveStart = true }
                     if hovered != tab {
                         tick += 1
                         dragSelect(hovered)
@@ -277,6 +300,12 @@ private struct TabTray: View, Equatable {
             }
             .onEnded { value in
                 guard !folded, column > 0, let state = drag else { return }
+                let cancelled = state.cancelled || abs(value.translation.height) > 48
+                if cancelled {
+                    drag = nil
+                    if tab != state.originTab { dragSelect(state.originTab) }
+                    return
+                }
                 if !state.moved {
                     drag = nil
                     tick += 1
@@ -284,14 +313,20 @@ private struct TabTray: View, Equatable {
                 } else {
                     let hovered = tab(at: clampedCenter(state.startCenter + leadingDelta(from: value.translation.width), column: column),
                                       column: column)
-                    if hovered != tab {
-                        tick += 1
-                        dragSelect(hovered)
-                    }
-                    if calm {
+                    if !state.didLeaveStart && hovered == state.startTab {
                         drag = nil
+                        tick += 1
+                        select(state.startTab)
                     } else {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { drag = nil }
+                        if hovered != tab {
+                            tick += 1
+                            dragSelect(hovered)
+                        }
+                        if calm {
+                            drag = nil
+                        } else {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { drag = nil }
+                        }
                     }
                 }
             }
@@ -340,6 +375,7 @@ private struct TabSlot: View {
     let gliding: Bool
     /// Something waits on the tab: a small dot on the icon's corner.
     var marked = false
+    var canFocus = true
     let action: () -> Void
     @State private var language = LanguageState.shared
 
@@ -360,7 +396,7 @@ private struct TabSlot: View {
             .animation(.octo(OctoSprings.state), value: selected)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .focusable()
+            .focusable(canFocus)
             .onKeyPress(.return) {
                 action()
                 return .handled
@@ -626,7 +662,7 @@ struct MiniPlayerPill: View {
 
     var body: some View {
         if let remote = connect.shown {
-            RemoteMiniPill(remote: remote, open: open)
+            RemoteMiniPill(remote: remote, shown: shown, open: open)
         } else {
             local
         }
@@ -685,6 +721,9 @@ struct MiniPlayerPill: View {
         .padding(.trailing, MiniPillInsets.trailing)
         .contentShape(Capsule())
         .onTapGesture(perform: open)
+        .focusable(shown)
+        .onKeyPress(.return) { open(); return .handled }
+        .onKeyPress(.space) { open(); return .handled }
         .task(id: shown ? flightKey(player.current) : nil) {
             guard shown else { return }
             // The player's card is at most the phone's width less its margins, under 430 points;

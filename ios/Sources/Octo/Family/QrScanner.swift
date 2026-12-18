@@ -235,6 +235,7 @@ private struct CameraPreview: UIViewRepresentable {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
         private var rotationObservation: NSKeyValueObservation?
+        private var startObserver: NSObjectProtocol?
 
         var preview: AVCaptureVideoPreviewLayer {
             // The layer class above makes this layer a preview layer.
@@ -246,6 +247,10 @@ private struct CameraPreview: UIViewRepresentable {
             if window == nil {
                 rotationObservation = nil
                 rotationCoordinator = nil
+                if let startObserver {
+                    NotificationCenter.default.removeObserver(startObserver)
+                    self.startObserver = nil
+                }
             } else {
                 attachRotation()
             }
@@ -258,6 +263,19 @@ private struct CameraPreview: UIViewRepresentable {
         }
 
         private func attachRotation() {
+            guard window != nil else { return }
+            if startObserver == nil, let session = preview.session {
+                startObserver = NotificationCenter.default.addObserver(
+                    forName: AVCaptureSession.didStartRunningNotification,
+                    object: session,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.attachRotation()
+                        self?.applyRotation()
+                    }
+                }
+            }
             guard rotationCoordinator == nil,
                   let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else { return }
             let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: preview)
@@ -267,6 +285,7 @@ private struct CameraPreview: UIViewRepresentable {
                     self?.applyRotation()
                 }
             }
+            applyRotation()
         }
 
         private func applyRotation() {
