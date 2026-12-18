@@ -367,6 +367,11 @@ class AndroidConnect internal constructor(
             }
         }
         scope.launch {
+            settings.prefs.map { it.pauseWhenElsewhere }.distinctUntilChanged().drop(1).collect { pause ->
+                if (!pause) release()
+            }
+        }
+        scope.launch {
             settings.prefs.map { it.deviceName.trim() }.distinctUntilChanged().drop(1).collectLatest { name ->
                 delay(RENAME_SETTLE_MS)
                 hooks.renamed(name)
@@ -617,6 +622,7 @@ class AndroidConnect internal constructor(
 
     fun control(deviceId: String) {
         if (hooks.casting()) hooks.stopCasting()
+        if (phone.value?.now?.value?.playing == true) scope.launch(main) { phone.value?.pauseQuietly() }
         remote.control(deviceId)
         refreshRemote()
     }
@@ -669,8 +675,13 @@ class AndroidConnect internal constructor(
     }
 
     fun moveHere() {
-        val self = controller.view.value.selfDeviceId.takeIf { it.isNotEmpty() } ?: return
-        moveTo(self)
+        val v = controller.view.value
+        val self = v.selfDeviceId.takeIf { it.isNotEmpty() } ?: return
+        val from = remote.targetId
+            ?: v.activeDeviceId?.takeIf { it != self }
+            ?: v.others.firstOrNull { it.online && it.playing }?.deviceId
+            ?: return
+        moveTo(self, fromId = from)
     }
 
     fun togglePlay() = send { togglePlay() }
@@ -773,12 +784,14 @@ class AndroidConnect internal constructor(
     }
 
     /**
-     * Whether a start nobody asked for here (a car connecting, earbuds going in) waits: music
-     * plays on another install as this phone last heard (live, or held or cached under a minute
-     * old), or another device is controlled. Answered at once, never waiting for Connect.
+     * Whether a start nobody asked for here (a car connecting, earbuds going in) waits: another
+     * device is controlled, or Play separately is off while music plays on another install as this
+     * phone last heard (live, or held or cached under a minute old). Answered at once, never
+     * waiting for Connect.
      */
     fun holdsSystemStart(): Boolean {
         if (routesControls) return true
+        if (!prefs.pauseWhenElsewhere) return false
         val input = offerInput ?: return false
         return musicPlaysElsewhere(input.copy(nowMs = wallNow()))
     }

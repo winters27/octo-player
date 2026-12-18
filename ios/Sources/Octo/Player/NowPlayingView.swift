@@ -8,6 +8,8 @@ import UIKit
 /// and the controls into a bar; sideways, the artwork stays and the lyrics take the other half.
 struct NowPlayingView: View {
     let dismiss: () -> Void
+    var devicesOpen: Bool = false
+    var openDevices: () -> Void = {}
     @Environment(Player.self) private var player
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
@@ -63,7 +65,6 @@ struct NowPlayingView: View {
     @State private var showsChooser = false
     @State private var showsVersions = false
     @State private var showsRadioMix = false
-    @State private var showsDevices = false
     /// While a live station plays: its details, and the stations it was started from.
     @State private var showsStationInfo = false
     @State private var showsStations = false
@@ -242,19 +243,12 @@ struct NowPlayingView: View {
                 .preferredColorScheme(.dark)
                 .octoOverArt()
         }
-        .sheet(isPresented: $showsDevices) {
-            DevicesSheet()
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .preferredColorScheme(.dark)
-                .octoOverArt()
-        }
     }
 
     /// The wash slows to 10 frames a second while a card is open over it or the app is not in
     /// front.
     private var focused: Bool {
-        scenePhase == .active && libraryActions.songFix == nil && !(showsQueue || showsSleep || showsSpeed || showsTiming || showsChooser || showsStationInfo || showsStations || showsVersions || showsRadioMix || showsDevices)
+        scenePhase == .active && libraryActions.songFix == nil && !(showsQueue || showsSleep || showsSpeed || showsTiming || showsChooser || showsStationInfo || showsStations || showsVersions || showsRadioMix || devicesOpen)
     }
 
     // MARK: Layouts
@@ -455,7 +449,7 @@ struct NowPlayingView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, roomy ? 10 : 6)
                 }
-                DevicesPill(ink: ink) { showsDevices = true }
+                DevicesPill(ink: ink, open: openDevices)
                     .frame(maxWidth: .infinity)
                     .padding(.top, roomy ? 10 : 6)
                 switches
@@ -505,7 +499,7 @@ struct NowPlayingView: View {
                     LiveMenuItems(trackId: item.trackId, onAir: live.onAir, showInfo: { showsStationInfo = true }, openSearch: openSearch)
                 }
                 Section {
-                    PlayerMenuExtras(airPlay: airPlay, openDevices: { showsDevices = true }) { route in close { router.go(route) } }
+                    PlayerMenuExtras(airPlay: airPlay, openDevices: openDevices) { route in close { router.go(route) } }
                 }
             }
             .preferredColorScheme(.dark)
@@ -596,7 +590,7 @@ struct NowPlayingView: View {
                                 Label(StreamVersionWords.menuRow, systemImage: "arrow.left.arrow.right")
                             }
                         }
-                        PlayerMenuExtras(airPlay: airPlay, openDevices: { showsDevices = true }) { route in close { router.go(route) } }
+                        PlayerMenuExtras(airPlay: airPlay, openDevices: openDevices) { route in close { router.go(route) } }
                     }
                 }
             }

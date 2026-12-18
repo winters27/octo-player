@@ -23,8 +23,8 @@ struct PlaybackSettingsPage: View {
             ToggleRow(SettingsIndex.remoteControl, title: words.get("connect.setting_title"), isOn: prefs.remoteControl,
                       helper: words.get("connect.setting_note"), onChange: settings.setRemoteControl)
             if prefs.remoteControl {
-                ToggleRow(SettingsIndex.remotePauseElsewhere, title: words.get("connect.setting_pause"), isOn: prefs.remotePauseElsewhere,
-                          helper: words.get("connect.setting_pause_note"), onChange: settings.setRemotePauseElsewhere)
+                ToggleRow(SettingsIndex.remotePauseElsewhere, title: words.get("connect.play_separately"), isOn: !prefs.remotePauseElsewhere,
+                          helper: words.get("connect.play_separately_note")) { settings.setRemotePauseElsewhere(!$0) }
                 ActionRow(SettingsIndex.connectDeviceName, title: words.get("connect.setting_name"),
                           helper: words.get("connect.setting_name_note_iphone"), trailing: settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName) {
                     nameDraft = settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName

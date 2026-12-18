@@ -87,6 +87,7 @@ class DesktopConnectTest {
         val acks = CopyOnWriteArrayList<List<Any?>>()
         val reports = CopyOnWriteArrayList<ConnectReport>()
         val transfers = CopyOnWriteArrayList<String>()
+        val transferPairs = CopyOnWriteArrayList<Pair<String, String?>>()
         val resumes = CopyOnWriteArrayList<Pair<String, String?>>()
         @Volatile var left = 0
         @Volatile var ackError: String? = null
@@ -120,6 +121,7 @@ class DesktopConnectTest {
 
         override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult {
             transfers += toDeviceId
+            transferPairs += toDeviceId to fromDeviceId
             onTransfer(toDeviceId)
             return transferReply
         }
@@ -936,6 +938,36 @@ class DesktopConnectTest {
         waitFor { r.connect.target.value == "phone" }
         waitFor { !r.player.state.value.playing }
         assertTrue(r.connect.routesControls)
+    }
+
+    @Test
+    fun playSeparatelyReleasesControlAndSendsNonExplicitPlay() {
+        val r = rig()
+        r.connect.control("phone")
+        assertEquals("phone", r.connect.target.value)
+        assertTrue(r.connect.routesControls)
+
+        // Turning Play separately on releases remote control.
+        r.settings.update { it.copy(playback = it.playback.copy(connect = it.playback.connect.copy(pauseWhenElsewhere = false))) }
+        waitFor { r.connect.target.value == null }
+        assertFalse(r.connect.routesControls)
+
+        // Starting playback here never sends explicitPlay while Play separately is on.
+        r.player.play(songs, 0)
+        waitFor { r.transport.reports.any { it.playing } }
+        assertFalse(r.transport.reports.last { it.playing }.explicitPlay)
+
+        // Moving playback here while both Phone (active) and this desktop play pulls from Phone, never self.
+        r.transport.frames.trySend(ConnectEvent.Snapshot(ConnectDevices(1_500, "desk", "phone", 2, listOf(ConnectDevice("desk", "Desk", platform = "desktop", playing = true), phone))))
+        waitFor { r.connect.view.value.activeDeviceId == "phone" }
+        r.connect.moveHere()
+        waitFor { r.transport.transferPairs.isNotEmpty() }
+        assertEquals("desk" to "phone", r.transport.transferPairs.last())
+
+        // Explicitly choosing Control while Play separately is on steers Phone and pauses local playback quietly.
+        r.connect.control("phone")
+        assertEquals("phone", r.connect.target.value)
+        assertFalse(r.player.state.value.playing)
     }
 
     @Test

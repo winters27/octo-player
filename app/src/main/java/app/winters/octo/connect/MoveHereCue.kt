@@ -33,6 +33,7 @@ class MoveHereCues(
     scope: CoroutineScope,
     private val post: (ConnectOffer.Playing) -> Unit,
     private val cancel: () -> Unit,
+    private val pauseWhenElsewhere: () -> Boolean = { true },
 ) : HeadsetCue {
     @Volatile private var shown: String? = null
 
@@ -49,7 +50,7 @@ class MoveHereCues(
     }
 
     override fun earbudsIn(playingHere: Boolean) {
-        if (playingHere) return
+        if (playingHere || !pauseWhenElsewhere()) return
         val now = offer.value as? ConnectOffer.Playing ?: return
         shown = placeKey(now.place)
         post(now)

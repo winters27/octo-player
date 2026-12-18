@@ -326,6 +326,8 @@ public final class ConnectState {
     public private(set) var moving: String?
     /// Whether the server in use speaks Octo Connect.
     public private(set) var supported = false
+    /// Whether this device's own player is playing now (updated at once, before any SSE echo).
+    public private(set) var localPlaying = false
 
     @ObservationIgnored public let controller: ConnectController
     @ObservationIgnored public private(set) var remote: ConnectRemote!
@@ -350,6 +352,8 @@ public final class ConnectState {
     @ObservationIgnored private var wasPlaying = false
     @ObservationIgnored private var localWaiters: [LocalWait] = []
     @ObservationIgnored private var lastEnabled: Bool
+    @ObservationIgnored private var lastPauseWhenElsewhere: Bool
+    @ObservationIgnored private var lastDeviceName: String
     @ObservationIgnored private var filling: Task<Void, Never>?
     @ObservationIgnored private var car = false
     /// Raised by every start here and every play the person starts, so a start only goes on while it is the latest.
@@ -383,10 +387,14 @@ public final class ConnectState {
         self.hooks = hooks
         self.appVersion = appVersion
         self.leaveGraceMs = leaveGraceMs
-        lastEnabled = prefs().enabled
+        let initialPrefs = prefs()
+        lastEnabled = initialPrefs.enabled
+        lastPauseWhenElsewhere = initialPrefs.pauseWhenElsewhere
+        lastDeviceName = initialPrefs.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         let controller = ConnectController(transport: { nil }, onCommand: { _ in .failed("failed") }, time: time, random: random)
         self.controller = controller
         wasPlaying = player.now.playing
+        localPlaying = wasPlaying
         remote = ConnectRemote(controller: controller, onChange: { [weak self] in self?.remoteChanged($0) },
                                onFailed: { [weak self] in self?.remoteFailed($0) })
         publisher = ConnectPublisher(
@@ -493,9 +501,9 @@ public final class ConnectState {
     }
 
     /// Whether an automatic start should hold: music plays on another install as far as this
-    /// device knows (live places, or held or cached ones under a minute old).
+    /// device knows (live places, or held or cached ones under a minute old), unless Play separately is on.
     public func systemStartHolds() -> Bool {
-        offers.musicPlaysElsewhere()
+        prefs().pauseWhenElsewhere && offers.musicPlaysElsewhere()
     }
 
     /// A route the person chose without a strip, with nothing loaded here: takes a place that is
@@ -534,6 +542,7 @@ public final class ConnectState {
         let changedPlaying = now.playing != wasPlaying
         if wasPlaying && !now.playing { log("sound-stop", trackId: now.current?.trackId, positionMs: now.positionMs) }
         wasPlaying = now.playing
+        if localPlaying != now.playing { localPlaying = now.playing }
         offers.setSelfPlaying(now.playing)
         publisher.changed(snapshot())
         syncTicker()
@@ -547,16 +556,28 @@ public final class ConnectState {
         publisher.changed()
     }
 
-    /// Remote control was turned on or off, or the device renamed.
+    /// Remote control, Play separately, or the device name changed.
     public func settingsChanged() {
-        let on = prefs().enabled
+        let current = prefs()
+        let on = current.enabled
+        let pause = current.pauseWhenElsewhere
+        let name = current.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         if on != lastEnabled {
             lastEnabled = on
+            lastPauseWhenElsewhere = pause
+            lastDeviceName = name
             if !on { release() }
             syncOffers()
             sync()
-        } else if controller.isOnline {
-            publisher.connected()
+            return
+        }
+        if pause != lastPauseWhenElsewhere {
+            lastPauseWhenElsewhere = pause
+            if !pause { release() }
+        }
+        if name != lastDeviceName {
+            lastDeviceName = name
+            if controller.isOnline { publisher.connected() }
         }
     }
 
@@ -714,11 +735,11 @@ public final class ConnectState {
         return v.activeDeviceId != nil && v.activeDeviceId != v.selfDeviceId && v.active?.playing == true
     }
 
-    /// Whether headphones connecting leave the music here alone: another device plays (as the
-    /// live view or the places held or cached under a minute say), or this one steers another,
-    /// even one that is paused.
+    /// Whether headphones connecting leave the music here alone: this device steers another
+    /// (even one that is paused), or Play separately is off while another device plays (as the
+    /// live view or the places held or cached under a minute say).
     public func holdsHeadsetResume() -> Bool {
-        routesControls || anotherDevicePlays() || systemStartHolds()
+        routesControls || (prefs().pauseWhenElsewhere && (anotherDevicePlays() || systemStartHolds()))
     }
 
     func run(_ command: ConnectCommand) async -> ConnectResult {
@@ -1288,6 +1309,7 @@ public final class ConnectState {
     }
 
     public func control(_ deviceId: String) {
+        if player.now.playing || player.now.buffering { player.pauseQuietly() }
         remote.control(deviceId)
         refreshRemote()
     }
@@ -1349,9 +1371,12 @@ public final class ConnectState {
     }
 
     public func moveHere() {
-        let me = controller.view.selfDeviceId
+        let v = controller.view
+        let me = v.selfDeviceId
         guard !me.isEmpty else { return }
-        moveTo(me)
+        let from = remote.target ?? (v.activeDeviceId != me ? v.activeDeviceId : nil) ?? v.others.first(where: { $0.online && $0.playing })?.deviceId
+        guard let from else { return }
+        moveTo(me, from: from)
     }
 
     private func send(_ block: @escaping @MainActor (ConnectRemote) async -> ConnectResult) {

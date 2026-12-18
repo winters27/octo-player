@@ -259,14 +259,14 @@ class RemoteControlViewModel @Inject constructor(private val settings: ConnectSe
     fun setDeviceName(name: String) = settings.setDeviceName(name)
 }
 
-// Remote control (Octo Connect): on or off, whether music here stops when
-// another device starts playing, and the name the other devices see. The
+// Remote control (Octo Connect): on or off, whether playback here stays
+// independent of other devices, and the name the other devices see. The
 // two under it show only while it is on.
 @Composable
 private fun RemoteControlGroup(vm: RemoteControlViewModel = hiltViewModel()) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val strings = LocalOctoStrings.current
-    SettingsGroup(title = strings["connect.setting_group"]) {
+    SettingsGroup(title = strings["connect.setting_group"], icon = OctoIcons.SpeakerGroup) {
         SwitchRow(
             SettingsIndex.RemoteControl,
             checked = prefs.enabled,
@@ -276,9 +276,9 @@ private fun RemoteControlGroup(vm: RemoteControlViewModel = hiltViewModel()) {
         if (prefs.enabled) {
             SwitchRow(
                 SettingsIndex.RemotePauseElsewhere,
-                checked = prefs.pauseWhenElsewhere,
-                onChange = vm::setPauseWhenElsewhere,
-                helper = strings["connect.setting_pause_note"],
+                checked = !prefs.pauseWhenElsewhere,
+                onChange = { vm.setPauseWhenElsewhere(!it) },
+                helper = strings["connect.play_separately_note"],
             )
             DeviceNameRow(prefs.deviceName, vm.phoneName, vm::setDeviceName)
         }

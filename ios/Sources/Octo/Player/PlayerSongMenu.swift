@@ -19,7 +19,8 @@ struct PlayerMenuExtras: View {
         if let openDevices, connect.state.supported {
             let words = OctoStrings.shared.forLocale(LanguageState.shared.locale)
             let view = connect.state.view
-            let elsewhere = view.active.flatMap { $0.deviceId != view.selfDeviceId && $0.playing ? $0.name : nil }
+            let activeOther = view.active.flatMap { $0.deviceId != view.selfDeviceId && $0.online && $0.playing ? $0 : nil }
+            let elsewhere = (activeOther ?? view.others.first(where: { $0.online && $0.playing }))?.name
             Button(action: openDevices) {
                 Label {
                     Text(words.get("connect.devices"))

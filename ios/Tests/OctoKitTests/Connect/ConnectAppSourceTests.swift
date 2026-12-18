@@ -191,4 +191,31 @@ import Testing
         let take = try SourceText.slice(sync, from: "func take(_ saved: SavedQueueOffer) async -> ResumeQueue? {", to: "\n    }\n")
         #expect(try SourceText.at("guard let resume else { return nil }", in: take) < SourceText.at("offers?.setSaved(nil)", in: take))
     }
+
+    @Test func playSeparatelyToggleAndStatusStayAlignedAcrossDevicesSheetAndSettings() throws {
+        let views = try Self.code("Octo/Player/ConnectViews.swift")
+        let sheet = try SourceText.slice(views, from: "struct DevicesSheet: View {", to: "private func chip(")
+        #expect(sheet.contains("playSeparatelyRow(words)"))
+        #expect(sheet.contains("words.get(\"connect.play_separately\")"))
+        #expect(sheet.contains("words.get(\"connect.play_separately_note\")"))
+        #expect(sheet.contains("words.get(\"connect.playing_separately\")"))
+        #expect(sheet.contains("let separate = !settings.player.remotePauseElsewhere"))
+        #expect(sheet.contains("settings.setRemotePauseElsewhere(!$0)"))
+        #expect(!views.contains("PlaySeparatelyToggleStyle"))
+        #expect(sheet.contains("let sounding = isMe ? connect.state.localPlaying : (device.online && device.playing)"))
+        #expect(sheet.contains("let separateMoveHere = choice.tap == .moveHere && separatePlaying"))
+        #expect(sheet.contains(".accessibilityRepresentation {\n            Toggle(isOn: binding) { label }\n        }"))
+
+        let shell = try Self.code("Octo/Shell/MainShell.swift")
+        #expect(shell.contains("PlayerHost(dismiss: closePlayer, devicesOpen: showsDevices, openDevices: { showsDevices = true })"))
+        #expect(shell.contains(".sheet(isPresented: $showsDevices)"))
+        #expect(shell.contains("DevicesSheet()"))
+
+        let settings = try Self.code("Octo/Settings/PlaybackSettingsPage.swift")
+        let group = try SourceText.slice(settings, from: "private func remoteControl(_ prefs: PlayerPrefs) -> some View {", to: "\n    }\n")
+        #expect(group.contains("words.get(\"connect.play_separately\")"))
+        #expect(group.contains("words.get(\"connect.play_separately_note\")"))
+        #expect(group.contains("isOn: !prefs.remotePauseElsewhere"))
+        #expect(group.contains("settings.setRemotePauseElsewhere(!$0)"))
+    }
 }

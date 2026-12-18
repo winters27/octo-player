@@ -115,6 +115,10 @@ class ConnectPublisher(
      * answer the server no longer knew): reports say so until one saying playing is accepted.
      */
     fun claimPlayback() {
+        if (!pauseWhenElsewhere()) {
+            claim = false
+            return
+        }
         claim = true
         val snap = snapshot()
         if (snap.playing) send(snap, false)
@@ -128,7 +132,7 @@ class ConnectPublisher(
     fun changed(snap: LocalPlayback = snapshot()) {
         notePlayedOffline(snap)
         if (snap.playing != lastPlaying) {
-            val explicit = snap.playing && !remoteStart
+            val explicit = snap.playing && !remoteStart && pauseWhenElsewhere()
             lastPlaying = snap.playing
             if (snap.playing) {
                 remoteStart = false
@@ -167,7 +171,7 @@ class ConnectPublisher(
         carryQueue = true
         lastKey = ""
         val snap = snapshot()
-        val explicit = pendingExplicit && snap.playing
+        val explicit = pendingExplicit && snap.playing && pauseWhenElsewhere()
         pendingExplicit = false
         send(snap, explicit)
         syncHeartbeat(snap.playing)
@@ -185,6 +189,10 @@ class ConnectPublisher(
         if (view.selfDeviceId.isEmpty()) return
         if (view.activeDeviceId == view.selfDeviceId) {
             selfActiveRevision = maxOf(selfActiveRevision, view.activeRevision)
+            return
+        }
+        if (!pauseWhenElsewhere()) {
+            if (view.activeDeviceId != null) selfActiveRevision = maxOf(selfActiveRevision, view.activeRevision)
             return
         }
         if (!view.full || selfActiveRevision == 0L || view.activeDeviceId == null || pendingExplicit) return
@@ -216,10 +224,12 @@ class ConnectPublisher(
         if (!enabled() || !controller.isOnline) return null
         lastPositionMs = snap.positionMs
         lastPositionAt = wallNow()
-        val claimed = claim
+        val allowTakeover = pauseWhenElsewhere()
+        if (!allowTakeover) claim = false
+        val claimed = claim && allowTakeover
         val offline = playedOffline
         val offlineWall = playedOfflineAtWall
-        val report = report(snap, explicit || claimed).let {
+        val report = report(snap, (explicit && allowTakeover) || claimed).let {
             if (offline) it.copy(playedOffline = true, playedOfflineAtServerMs = offlineWall + serverOffsetMs) else it
         }
         return Outgoing(report, claimed, offline, offlineWall)

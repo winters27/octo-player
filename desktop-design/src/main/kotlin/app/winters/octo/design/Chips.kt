@@ -44,10 +44,9 @@ fun GlazeChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Mo
     val onAccent = OctoColors.OnAccent
     Row(
         modifier
-            .clip(CircleShape)
-            .background(if (selected) OctoColors.Accent else OctoColors.TextPrimary.copy(alpha = 0.08f))
+            .background(if (selected) OctoColors.Accent else OctoColors.TextPrimary.copy(alpha = 0.08f), CircleShape)
             .semantics { this.selected = selected }
-            .clickable(role = Role.Tab, onClick = onClick)
+            .clickable(interactionSource = null, indication = FocusRing(CircleShape), role = Role.Tab, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -1,6 +1,6 @@
-// The part of a backup Settings > Playback > Remote control gives: its two switches (Remote
-// control, and Pause when another device plays). The device name belongs to this phone and never
-// goes into a backup; a backup without the switches leaves them as they are.
+// The part of a backup Settings > Playback > Devices gives: its two switches (Remote control,
+// and Play separately, stored under pauseWhenElsewhere). The device name belongs to this phone
+// and never goes into a backup; a backup without the switches leaves them as they are.
 package app.winters.octo.backup
 
 import app.winters.octo.connect.ConnectSettings

@@ -341,9 +341,11 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     val offering = app.winters.octo.ui.connect.offerShows(connectModel)
     val stripShows = controlling != null || offering
     val stripSpace = if (stripShows) app.winters.octo.ui.connect.stripSpace(stripHeight) else 0.dp
+    var playerDevicesOpen by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(
         app.winters.octo.ui.connect.LocalRemoteStripSpace provides stripSpace,
+        app.winters.octo.ui.connect.LocalOpenDevices provides { playerDevicesOpen = true },
         LocalHaze provides haze,
         LocalPressSpot provides pressSpot,
         LocalSongMenu provides songMenu,
@@ -488,6 +490,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     app.winters.octo.ui.downloads.ServerDownloadsHost()
                     app.winters.octo.player.SongFixHost(songMenu)
                     app.winters.octo.ui.signin.CertificateChangeHost()
+                    app.winters.octo.ui.connect.DevicesPopup(playerDevicesOpen, onDismiss = { playerDevicesOpen = false })
                     app.winters.octo.ui.connect.RemoteVolumeHud(haze, connectModel)
                     // Above the sheets, so an undo stays reachable while one is open.
                     FeedbackHost(

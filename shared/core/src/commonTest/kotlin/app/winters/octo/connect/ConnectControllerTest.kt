@@ -1141,6 +1141,106 @@ class ConnectControllerTest {
     }
 
     @Test
+    fun playSeparatelyNeverSendsExplicitPlayOrClaimsPlayback() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc, active = "pc", revision = 4))
+        runCurrent()
+        var snap = LocalPlayback(queue = listOf(LocalQueueItem("a0")), index = 0)
+        var pauseElsewhere = false
+        val paused = mutableListOf<String>()
+        val publisher = ConnectPublisher(
+            r.controller, backgroundScope, { snap }, { DeviceAbout("Phone", "android", "1.18") },
+            { ConnectCapabilities(canReceivePlayback = true) }, { true }, { pauseElsewhere }, { paused += it },
+            heartbeatMs = ConnectPublisher.HEARTBEAT_PHONE_MS,
+        )
+
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertTrue(r.transport.reports.last().playing)
+        assertFalse(r.transport.reports.last().explicitPlay)
+
+        publisher.claimPlayback()
+        runCurrent()
+        assertTrue("claimPlayback stays silent while Play separately is on", r.transport.reports.none { it.explicitPlay })
+
+        // Playing offline then reconnecting with Play separately on never sends explicitPlay.
+        r.transport.frames.trySend(End)
+        runCurrent()
+        assertFalse(r.controller.isOnline)
+        snap = snap.copy(playing = false)
+        publisher.changed(snap)
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        advanceTimeBy(2_000)
+        runCurrent()
+        r.transport.send(snapshot(pc, active = "pc", revision = 5))
+        runCurrent()
+        assertTrue(r.controller.isOnline)
+        publisher.connected()
+        runCurrent()
+        assertTrue(r.transport.reports.last().playing)
+        assertTrue(r.transport.reports.none { it.explicitPlay })
+
+        // A pending claim created before enabling Play separately is dropped rather than sent.
+        pauseElsewhere = true
+        r.transport.frames.trySend(End)
+        runCurrent()
+        assertFalse(r.controller.isOnline)
+        publisher.claimPlayback()
+        pauseElsewhere = false
+        advanceTimeBy(2_000)
+        runCurrent()
+        r.transport.send(snapshot(pc, active = "pc", revision = 6))
+        runCurrent()
+        assertTrue(r.controller.isOnline)
+        publisher.connected()
+        runCurrent()
+        assertTrue(r.transport.reports.none { it.explicitPlay })
+
+        // Turning Play separately off restores explicitPlay on the next play press.
+        pauseElsewhere = true
+        snap = snap.copy(playing = false)
+        publisher.changed(snap)
+        snap = snap.copy(playing = true)
+        publisher.changed(snap)
+        runCurrent()
+        assertTrue(r.transport.reports.last().explicitPlay)
+        assertTrue(paused.isEmpty())
+    }
+
+    @Test
+    fun playSeparatelyAdvancesRevisionOnDeltaSoTurningOffLaterNeverCausesPhantomPause() = runTest {
+        val r = rig()
+        r.controller.start()
+        var pauseElsewhere = true
+        val paused = mutableListOf<String>()
+        ConnectPublisher(
+            r.controller, backgroundScope, { LocalPlayback(playing = true) }, { DeviceAbout("Phone", "android", "1.18") },
+            { ConnectCapabilities() }, { true }, { pauseElsewhere }, { paused += it },
+            heartbeatMs = ConnectPublisher.HEARTBEAT_PHONE_MS,
+        )
+
+        // Active here at rev 5 while Play separately is off.
+        r.transport.send(snapshot(pc, active = "me", revision = 5))
+        runCurrent()
+        assertTrue(paused.isEmpty())
+
+        // Turn Play separately on; PC takes over on a delta frame (rev 6).
+        pauseElsewhere = false
+        r.transport.send(ConnectEvent.Devices(ConnectDevices(2_000, null, "pc", 6, listOf(pc))))
+        runCurrent()
+        assertTrue(paused.isEmpty())
+
+        // Turn Play separately back off and receive a full reconnect snapshot at rev 6: no phantom pause.
+        pauseElsewhere = true
+        r.transport.send(snapshot(pc, active = "pc", revision = 6))
+        runCurrent()
+        assertTrue(paused.isEmpty())
+    }
+
+    @Test
     fun songsLeftBehindReadRightInEnglishAndRussian() {
         val en = OctoStrings.forLocale(OctoLocale.En)
         val ru = OctoStrings.forLocale(OctoLocale.Ru)

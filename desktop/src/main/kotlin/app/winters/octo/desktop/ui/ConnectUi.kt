@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -51,9 +53,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
 import app.winters.octo.connect.ConnectChoice
 import app.winters.octo.connect.ConnectHint
 import app.winters.octo.connect.ConnectListState
@@ -86,6 +90,7 @@ import app.winters.octo.design.MenuTitle
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoInk
+import app.winters.octo.design.OctoSwitch
 import app.winters.octo.design.Scrubber
 import app.winters.octo.design.ScrubberState
 import app.winters.octo.design.scrubberBarHeight
@@ -150,6 +155,12 @@ fun ColumnScope.DevicesMenu(app: AppState, close: () -> Unit) {
     val strings = LocalOctoStrings.current
     val focus = LocalFocusManager.current
     val state = ConnectChoice.listState(view, settings.playback.connect.enabled, status, connect.controller.stopReason)
+    val playSeparately = !settings.playback.connect.pauseWhenElsewhere
+    val toggleSeparate: (Boolean) -> Unit = { separate ->
+        app.settings.update {
+            it.copy(playback = it.playback.copy(connect = it.playback.connect.copy(pauseWhenElsewhere = !separate)))
+        }
+    }
     Column(
         Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -165,28 +176,40 @@ fun ColumnScope.DevicesMenu(app: AppState, close: () -> Unit) {
     ) {
         when (state) {
             ConnectListState.Disabled -> DevicesNote(strings["connect.off_title"], strings["connect.off_detail"], strings["connect.turn_on"]) { connect.turnOn() }
-            is ConnectListState.Offline -> when {
-                state.stopReason == ConnectStopReason.SignedOut -> DevicesNote(strings["connect.signed_out_title"], strings["connect.signed_out_detail"])
-                state.stopReason == ConnectStopReason.Revoked -> DevicesNote(strings["connect.removed_title"], strings["connect.removed_detail"])
-                state.connecting -> DevicesNote(strings["connect.connecting_title"], strings["connect.connecting_detail"], waiting = true)
-                else -> DevicesNote(strings["connect.offline_title"], strings["connect.offline_detail"], strings["connect.retry"]) { connect.reconnect() }
+            is ConnectListState.Offline -> {
+                val blocked = state.stopReason == ConnectStopReason.SignedOut || state.stopReason == ConnectStopReason.Revoked
+                when {
+                    state.stopReason == ConnectStopReason.SignedOut -> DevicesNote(strings["connect.signed_out_title"], strings["connect.signed_out_detail"])
+                    state.stopReason == ConnectStopReason.Revoked -> DevicesNote(strings["connect.removed_title"], strings["connect.removed_detail"])
+                    state.connecting -> DevicesNote(strings["connect.connecting_title"], strings["connect.connecting_detail"], waiting = true)
+                    else -> DevicesNote(strings["connect.offline_title"], strings["connect.offline_detail"], strings["connect.retry"]) { connect.reconnect() }
+                }
+                if (!blocked) {
+                    MenuSeparator()
+                    PlaySeparatelyMenuRow(checked = playSeparately, onChange = toggleSeparate)
+                }
             }
             is ConnectListState.Devices -> {
-                val active = state.active
-                val heading = if (active != null && active.deviceId != view.selfDeviceId) {
-                    strings["connect.playing_on", "device" to active.name]
-                } else {
-                    strings["connect.ready_here"]
+                val activeOther = state.active?.takeIf { it.deviceId != view.selfDeviceId && it.online }
+                val playingOther = activeOther?.takeIf { it.playing } ?: state.others.firstOrNull { it.online && it.playing }
+                val heading = when {
+                    local.playing && playSeparately -> strings["connect.playing_separately"]
+                    local.playing -> strings["connect.playing_here"]
+                    playingOther != null -> strings["connect.playing_on", "device" to playingOther.name]
+                    activeOther?.current != null -> strings["connect.paused_on", "device" to activeOther.name]
+                    else -> strings["connect.ready_here"]
                 }
                 DevicesHeading(strings["connect.octo_devices"], heading)
                 MenuSeparator()
                 listOfNotNull(state.self).plus(state.others).forEach { device ->
                     val choice = ConnectChoice.forRow(device, view.selfDeviceId, view.activeDeviceId, local.playing, target)
-                    DeviceRow(app, device, view.selfDeviceId, choice.tap, choice.hint, close)
+                    DeviceRow(app, device, view.selfDeviceId, choice.tap, choice.hint, local.playing, playSeparately, close)
                 }
                 if (state.alone && earlier.isEmpty()) {
                     Txt(strings["connect.alone"], DesktopType.meta, OctoColors.TextMuted, Modifier.padding(horizontal = Space.Xl, vertical = Space.M), maxLines = Int.MAX_VALUE)
                 }
+                MenuSeparator()
+                PlaySeparatelyMenuRow(checked = playSeparately, onChange = toggleSeparate)
                 if (earlier.isNotEmpty()) {
                     MenuSeparator()
                     Txt(strings["connect.earlier"], DesktopType.label, OctoColors.TextMuted, Modifier.padding(horizontal = Space.Xl, vertical = Space.S).semantics { heading() })
@@ -198,6 +221,28 @@ fun ColumnScope.DevicesMenu(app: AppState, close: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlaySeparatelyMenuRow(checked: Boolean, onChange: (Boolean) -> Unit) {
+    val strings = LocalOctoStrings.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.S)
+            .heightIn(min = ControlHeight.L)
+            .hoverLift(Corner.RowShape)
+            .toggleable(value = checked, interactionSource = null, indication = FocusRing(Corner.RowShape), role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 10.dp, vertical = Space.M),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.L),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
+            Txt(strings["connect.play_separately"], DesktopType.tableTitle, OctoColors.TextPrimary, maxLines = Int.MAX_VALUE)
+            Txt(strings["connect.play_separately_note"], DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+        }
+        OctoSwitch(checked, onChange, Modifier.focusProperties { canFocus = false }.semantics { hideFromAccessibility() })
     }
 }
 
@@ -233,7 +278,16 @@ private fun platformIcon(platform: String): ImageVector = when (platform) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeviceRow(app: AppState, device: ConnectDevice, selfId: String, tap: ConnectTap, hint: ConnectHint, close: () -> Unit) {
+private fun DeviceRow(
+    app: AppState,
+    device: ConnectDevice,
+    selfId: String,
+    tap: ConnectTap,
+    hint: ConnectHint,
+    localPlaying: Boolean,
+    playSeparately: Boolean,
+    close: () -> Unit,
+) {
     val self = device.deviceId == selfId
     val strings = LocalOctoStrings.current
     val connect = app.connect
@@ -255,15 +309,16 @@ private fun DeviceRow(app: AppState, device: ConnectDevice, selfId: String, tap:
     val subtitle = ConnectWords.subtitle(strings, device)
     val dim = !device.online && !self
     val lit = hint == ConnectHint.Controlling || hint == ConnectHint.PlayingHere
-    val sounding = device.online && device.playing
-    val litWords = hintWords?.takeIf { lit }
+    val sounding = if (self) localPlaying else (device.online && device.playing)
+    val separatePlaying = self && playSeparately && sounding
+    val litWords = if (separatePlaying) strings["connect.playing_separately"] else hintWords?.takeIf { lit }
     val spoken = listOfNotNull(name, strings["connect.this_device"].takeIf { self }, subtitle, litWords).joinToString(". ")
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = Space.S)
             .heightIn(min = ControlHeight.L)
-            .padding(horizontal = Space.L, vertical = Space.M),
+            .padding(horizontal = 10.dp, vertical = Space.M),
         verticalArrangement = Arrangement.spacedBy(Space.S),
     ) {
         Row(
@@ -283,12 +338,10 @@ private fun DeviceRow(app: AppState, device: ConnectDevice, selfId: String, tap:
                     if (self) ThisDeviceBadge(strings["connect.this_device"])
                 }
                 Txt(subtitle, DesktopType.meta, OctoColors.TextMuted, maxLines = Int.MAX_VALUE)
+                if (litWords != null) Txt(litWords, DesktopType.meta, OctoColors.AccentWords, maxLines = Int.MAX_VALUE)
             }
             if (lit || sounding) {
-                Row(Modifier.padding(top = Space.Xxs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
-                    Glyph(OctoIcons.Check, size = IconSize.Inline, tint = OctoColors.AccentWords)
-                    if (litWords != null) Txt(litWords, DesktopType.meta, OctoColors.AccentWords)
-                }
+                Glyph(OctoIcons.Check, Modifier.padding(top = Space.Xxs), size = IconSize.Inline, tint = OctoColors.AccentWords)
             }
         }
         val chips: List<Pair<String, () -> Unit>> = when (tap) {
@@ -327,7 +380,7 @@ private fun EarlierRow(app: AppState, place: ConnectPlace, close: () -> Unit) {
     val age = ConnectWords.age(strings, app.connect.serverNow() - place.playedAtServerMs)
     val detail = listOf(song, ConnectWords.place(place.positionMs), age).filter { it.isNotBlank() }.joinToString(" · ")
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = Space.S).heightIn(min = ControlHeight.L).padding(horizontal = Space.L, vertical = Space.M),
+        Modifier.fillMaxWidth().padding(horizontal = Space.S).heightIn(min = ControlHeight.L).padding(horizontal = 10.dp, vertical = Space.M),
         verticalArrangement = Arrangement.spacedBy(Space.S),
     ) {
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "$name. $detail" }, verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.L)) {

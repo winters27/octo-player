@@ -112,15 +112,26 @@ public enum ConnectStripWords {
         return StripLines(title: named(place.name, words), detail: [song, when].compactMap { $0 }.joined(separator: " · "))
     }
 
-    /// The Devices pill: the controlled device; a move on its way; lit "Playing on" while another
-    /// live device plays; "Paused on" while another device holds the music paused; else this device.
-    /// `starting` says the move has taken 3 s.
-    public static func pill(_ view: ConnectView, controlled: String?, movingTo: String?, starting: Bool = false, _ words: OctoCatalog) -> PillLook {
+    /// The Devices pill: the controlled device; a move on its way; this device playing separately;
+    /// lit "Playing on" while another live device plays; "Paused on" while another device holds the
+    /// music paused; else this device. `starting` says the move has taken 3 s.
+    public static func pill(_ view: ConnectView, controlled: String?, movingTo: String?, starting: Bool = false,
+                            localPlaying: Bool = false, playSeparately: Bool = false, _ words: OctoCatalog) -> PillLook {
         if let controlled { return PillLook(text: named(controlled, words), lit: true) }
         if let movingTo { return PillLook(text: moving(movingTo, starting: starting, words), lit: false) }
-        if let active = view.active, active.deviceId != view.selfDeviceId, active.online {
-            if active.playing { return PillLook(text: words.get("connect.playing_on", ["device": named(active.name, words)]), lit: true) }
-            if active.current != nil { return PillLook(text: words.get("connect.paused_on", ["device": named(active.name, words)]), lit: false) }
+        let activeOther = view.active.flatMap { $0.deviceId != view.selfDeviceId && $0.online ? $0 : nil }
+        let playingOther = (activeOther?.playing == true ? activeOther : nil) ?? view.others.first(where: { $0.online && $0.playing })
+        if localPlaying {
+            if playSeparately {
+                return PillLook(text: words.get("connect.playing_separately"), lit: playingOther != nil)
+            }
+            return PillLook(text: words.get("connect.this_device"), lit: false)
+        }
+        if let playingOther {
+            return PillLook(text: words.get("connect.playing_on", ["device": named(playingOther.name, words)]), lit: true)
+        }
+        if let activeOther, activeOther.current != nil {
+            return PillLook(text: words.get("connect.paused_on", ["device": named(activeOther.name, words)]), lit: false)
         }
         return PillLook(text: words.get("connect.this_device"), lit: false)
     }
