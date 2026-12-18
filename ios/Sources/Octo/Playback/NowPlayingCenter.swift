@@ -10,6 +10,12 @@ import UIKit
 final class NowPlayingCenter {
     private unowned let player: Player
     private var artwork: MPMediaItemArtwork?
+    /// The server connection and album the animated artwork belongs to. Keeps the artwork from being recreated on every playback update
+    private var animatedArtworkIdentity: String?
+    /// The album's animated art last used, so changes to its clips can be picked up even when the album stays the same
+    private var animatedArtworkSource: AnimatedArt?
+    /// The animated artwork offered to the system, by its supported shape (square or tall)
+    private var animatedArtwork: [String: MPMediaItemAnimatedArtwork] = [:]
     private var artworkFor: String?
     /// The queue entry the picture shown belongs to.
     private var artworkEntry: String?
@@ -66,7 +72,16 @@ final class NowPlayingCenter {
         if let track = item.trackNo { info[MPMediaItemPropertyAlbumTrackNumber] = track }
         if let disc = item.discNo { info[MPMediaItemPropertyDiscNumber] = disc }
         if item.explicit { info[MPMediaItemPropertyIsExplicit] = true }
-        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        if let artwork {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
+
+        updateAnimatedArtwork()
+
+        for (key, value) in animatedArtwork {
+            info[key] = value
+        }
+
         center.nowPlayingInfo = info
         center.playbackState = playing ? .playing : .paused
         applyButtons(buttons)
@@ -151,6 +166,116 @@ final class NowPlayingCenter {
             artwork = Self.artwork(image)
             publish()
         }
+    }
+
+    // MARK: Animated artwork
+    /// Updates the lock screen's animated artwork when the album
+    /// or its clips change, keeping the still artwork as a fallback.
+    private func updateAnimatedArtwork() {
+        let store = AnimatedArtStore.shared
+
+        guard AppSettings.shared.animatedArt != .off,
+              let albumId = store.albumId(of: player.current),
+              let art = store.known(albumId) else {
+            animatedArtwork.removeAll()
+            animatedArtworkIdentity = nil
+            animatedArtworkSource = nil
+            return
+        }
+
+        let identity = "\(player.session.generation)|\(albumId)"
+
+        guard animatedArtworkIdentity != identity ||
+              animatedArtworkSource != art else {
+            return
+        }
+
+        animatedArtworkIdentity = identity
+        animatedArtworkSource = art
+        animatedArtwork.removeAll()
+
+        let supportedKeys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+
+        let variants: [(String, LoopShape, AnimatedClip?)] = [
+            (MPNowPlayingInfoProperty1x1AnimatedArtwork, .square, art.square),
+            (MPNowPlayingInfoProperty3x4AnimatedArtwork, .tall, art.tall)
+        ]
+
+        for (key, shape, candidate) in variants {
+            guard supportedKeys.contains(key),
+                  let clip = candidate,
+                  clip.playable else {
+                continue
+            }
+
+            let fetcher = loopFetcher(
+                for: clip,
+                client: player.session.client
+            )
+
+            animatedArtwork[key] = Self.makeAnimatedArtwork(
+                clip: clip,
+                albumId: albumId,
+                shape: shape,
+                fetcher: fetcher
+            )
+        }
+
+        print("Animated lock screen artwork: \(animatedArtwork.count) variants")
+    }
+    /// Gives the system the still image and local video file for
+    /// an animated cover, loading each only when requested.
+    nonisolated private static func makeAnimatedArtwork(
+        clip: AnimatedClip,
+        albumId: String,
+        shape: LoopShape,
+        fetcher: LoopFetcher
+    ) -> MPMediaItemAnimatedArtwork {
+
+        MPMediaItemAnimatedArtwork(
+            artworkID: UUID().uuidString,
+
+            previewImageRequestHandler: { size in
+                if let poster = await LoopSource.shared.poster(
+                    clip,
+                    albumId: albumId,
+                    shape: shape,
+                    fetcher: fetcher
+                ) {
+                    return poster
+                }
+
+                guard let file = await LoopSource.shared.file(
+                    clip,
+                    albumId: albumId,
+                    shape: shape,
+                    pixels: size,
+                    fetcher: fetcher
+                ),
+                file.isFileURL,
+                let frame = await LoopSource.shared.firstFrame(file)
+                else {
+                    return nil
+                }
+
+                return UIImage(cgImage: frame)
+            },
+
+            videoAssetFileURLRequestHandler: { size in
+                guard let file = await LoopSource.shared.file(
+                    clip,
+                    albumId: albumId,
+                    shape: shape,
+                    pixels: size,
+                    fetcher: fetcher
+                ),
+                file.isFileURL else {
+                    return nil
+                }
+
+                return file
+            }
+        )
     }
 
     // MARK: The heart
