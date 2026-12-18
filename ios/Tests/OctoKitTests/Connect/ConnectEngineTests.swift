@@ -515,6 +515,120 @@ import Testing
         #expect(en.get("connect.controlling_device", ["device": "PC"]) == "Controlling PC")
     }
 
+    @Test func playSeparatelyNeverSendsExplicitPlayOrClaimsPlayback() async {
+        let r = Rig()
+        r.controller.start()
+        r.transport.send(snapshot(pc, active: "pc", revision: 4))
+        await drainMain()
+        let box = Box(LocalPlayback(queue: [LocalQueueItem("a0")], index: 0))
+        let pauseElsewhere = Box(false)
+        let paused = Box<[String]>([])
+        let publisher = ConnectPublisher(
+            controller: r.controller, snapshot: { box.value }, about: { DeviceAbout(name: "Phone", platform: "ios", appVersion: "1.18") },
+            capabilities: { ConnectCapabilities(canReceivePlayback: true) }, enabled: { true }, pauseWhenElsewhere: { pauseElsewhere.value },
+            onPausedElsewhere: { paused.value.append($0) })
+
+        box.value.playing = true
+        publisher.changed(box.value)
+        await drainMain()
+        #expect(r.transport.reports.last?.playing == true)
+        #expect(r.transport.reports.last?.explicitPlay == false)
+
+        publisher.claimPlayback()
+        await drainMain()
+        #expect(r.transport.reports.allSatisfy { !$0.explicitPlay })
+
+        // Playing while offline then reconnecting with Play separately on never sends explicitPlay.
+        r.transport.end()
+        await drainMain()
+        #expect(!r.controller.isOnline)
+        box.value.playing = false
+        publisher.changed(box.value)
+        box.value.playing = true
+        publisher.changed(box.value)
+        await r.time.advance(1_100)
+        r.transport.send(snapshot(pc, active: "pc", revision: 5))
+        await drainMain()
+        #expect(r.controller.isOnline)
+        publisher.connected()
+        await drainMain()
+        #expect(r.transport.reports.last?.playing == true)
+        #expect(r.transport.reports.allSatisfy { !$0.explicitPlay })
+
+        // A pending claim set before turning Play separately on is cleared rather than sent.
+        pauseElsewhere.value = true
+        r.transport.end()
+        await drainMain()
+        #expect(!r.controller.isOnline)
+        publisher.claimPlayback()
+        pauseElsewhere.value = false
+        await r.time.advance(1_100)
+        r.transport.send(snapshot(pc, active: "pc", revision: 6))
+        await drainMain()
+        #expect(r.controller.isOnline)
+        publisher.connected()
+        await drainMain()
+        #expect(r.transport.reports.allSatisfy { !$0.explicitPlay })
+
+        // Turning Play separately off restores explicitPlay on the next play press.
+        pauseElsewhere.value = true
+        box.value.playing = false
+        publisher.changed(box.value)
+        box.value.playing = true
+        publisher.changed(box.value)
+        await drainMain()
+        #expect(r.transport.reports.last?.explicitPlay == true)
+        #expect(paused.value.isEmpty)
+        publisher.stop()
+    }
+
+    @Test func playSeparatelyAdvancesRevisionOnDeltaSoTurningOffLaterNeverCausesPhantomPause() async {
+        let r = Rig()
+        r.controller.start()
+        let pauseElsewhere = Box(true)
+        let paused = Box<[String]>([])
+        let publisher = ConnectPublisher(
+            controller: r.controller, snapshot: { LocalPlayback(playing: true) }, about: { DeviceAbout(name: "Phone", platform: "ios", appVersion: "1.18") },
+            capabilities: { ConnectCapabilities() }, enabled: { true }, pauseWhenElsewhere: { pauseElsewhere.value },
+            onPausedElsewhere: { paused.value.append($0) })
+
+        // Active here at rev 5 while Play separately is off.
+        r.transport.send(snapshot(pc, active: "me", revision: 5))
+        await drainMain()
+        #expect(paused.value.isEmpty)
+
+        // Turn Play separately on; PC takes over on a delta frame (rev 6).
+        pauseElsewhere.value = false
+        r.transport.send(.devices(ConnectDevices(serverNowMs: 2_000, activeDeviceId: "pc", activeRevision: 6, devices: [pc])))
+        await drainMain()
+        #expect(paused.value.isEmpty)
+
+        // Turn Play separately back off and reconnect with a full snapshot still at rev 6: no phantom pause.
+        pauseElsewhere.value = true
+        r.transport.send(snapshot(pc, active: "pc", revision: 6))
+        await drainMain()
+        #expect(paused.value.isEmpty)
+        publisher.stop()
+    }
+
+    @Test func pillShowsPlayingSeparatelyWhileLocalPlaysWithOtherDeviceActive() {
+        let en = OctoStrings.shared.forLocale(.en)
+        let view = ConnectView(selfDeviceId: "me", activeDeviceId: "pc", devices: [ConnectDevice("me"), pc])
+        let separateWithPc = ConnectStripWords.pill(view, controlled: nil, movingTo: nil, localPlaying: true, playSeparately: true, en)
+        #expect(separateWithPc == PillLook(text: "Playing separately", lit: true))
+        let normalWithPc = ConnectStripWords.pill(view, controlled: nil, movingTo: nil, localPlaying: true, playSeparately: false, en)
+        #expect(normalWithPc == PillLook(text: "This device", lit: false))
+        let idleWithPc = ConnectStripWords.pill(view, controlled: nil, movingTo: nil, localPlaying: false, playSeparately: true, en)
+        #expect(idleWithPc == PillLook(text: "Playing on PC", lit: true))
+
+        // Another device playing separately keeps activeDeviceId on self; pill still detects it.
+        let pcSeparate = ConnectView(selfDeviceId: "me", activeDeviceId: "me", devices: [ConnectDevice("me"), pc])
+        let idlePeerSeparate = ConnectStripWords.pill(pcSeparate, controlled: nil, movingTo: nil, localPlaying: false, playSeparately: false, en)
+        #expect(idlePeerSeparate == PillLook(text: "Playing on PC", lit: true))
+        let bothSeparate = ConnectStripWords.pill(pcSeparate, controlled: nil, movingTo: nil, localPlaying: true, playSeparately: true, en)
+        #expect(bothSeparate == PillLook(text: "Playing separately", lit: true))
+    }
+
     @Test func theVolumeKeepsMuteApartFromItsLevel() {
         let muted = VolumeLevel(0.6).set(0)
         #expect(muted.muted && muted.comeBackTo == 0.6)

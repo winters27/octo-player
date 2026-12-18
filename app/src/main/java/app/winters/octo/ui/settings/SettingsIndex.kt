@@ -167,9 +167,9 @@ object SettingsIndex {
         section = "Devices", titleKey = "connect.setting_title", summaryKey = "connect.setting_note", sectionKey = "connect.setting_group",
     )
     val RemotePauseElsewhere = add(
-        "remote_pause_elsewhere", SettingsPage.Playback, "Pause when another device plays", "Music stops here when you press play on another device.",
-        listOf("connect", "devices", "pause", "another device", "elsewhere", "пауза"),
-        section = "Devices", titleKey = "connect.setting_pause", summaryKey = "connect.setting_pause_note", sectionKey = "connect.setting_group",
+        "remote_pause_elsewhere", SettingsPage.Playback, "Play separately", "Play here without pausing other devices or being paused by them.",
+        listOf("play separately", "separate", "independent", "connect", "devices", "remote", "pause", "another device", "other device", "elsewhere", "single", "one device", "stop here", "отдельно", "пауза", "устройство"),
+        section = "Devices", titleKey = "connect.play_separately", summaryKey = "connect.play_separately_note", sectionKey = "connect.setting_group",
     )
     val RemoteDeviceName = add(
         "remote_device_name", SettingsPage.Playback, "Device name", "How this phone shows on your other devices.",

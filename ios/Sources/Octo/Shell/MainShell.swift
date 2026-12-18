@@ -185,6 +185,9 @@ struct MainShell: View {
     @State private var takeDown: Task<Void, Never>?
     /// The player opening a frame after its cover took off.
     @State private var openingSoon: Task<Void, Never>?
+    /// The full player's Devices sheet, hosted at shell level so releasing remote control with
+    /// an empty local queue never dismisses it mid-toggle.
+    @State private var showsDevices = false
     @Namespace private var art
 
     private var hasTrack: Bool { player.current != nil || connect.shown != nil }
@@ -229,7 +232,7 @@ struct MainShell: View {
                 .zIndex(OctoLayer.selectionBar.rawValue)
 
             if playerMounted && hasTrack {
-                PlayerHost(dismiss: closePlayer)
+                PlayerHost(dismiss: closePlayer, devicesOpen: showsDevices, openDevices: { showsDevices = true })
                     .equatable()
                     .id(playerOpening)
                     .opacity(playerOpen ? 1 : 0)
@@ -258,6 +261,13 @@ struct MainShell: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: session.certificateChange)
+        .sheet(isPresented: $showsDevices) {
+            DevicesSheet()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
+                .octoOverArt()
+        }
         .background(ToastWindowProbe(router: router))
         .environment(\.nowPlayingArt, art)
         .environment(drift)
@@ -740,16 +750,20 @@ struct PageBackdrop: View {
 /// changes, since laying the whole player out takes several frames.
 private struct PlayerHost: View, Equatable {
     let dismiss: () -> Void
+    let devicesOpen: Bool
+    let openDevices: () -> Void
 
-    nonisolated static func == (lhs: PlayerHost, rhs: PlayerHost) -> Bool { true }
+    nonisolated static func == (lhs: PlayerHost, rhs: PlayerHost) -> Bool {
+        lhs.devicesOpen == rhs.devicesOpen
+    }
 
     @Environment(ConnectBridge.self) private var connect
 
     var body: some View {
         if connect.shown != nil {
-            RemotePlayerView(dismiss: dismiss)
+            RemotePlayerView(dismiss: dismiss, openDevices: openDevices)
         } else {
-            NowPlayingView(dismiss: dismiss)
+            NowPlayingView(dismiss: dismiss, devicesOpen: devicesOpen, openDevices: openDevices)
         }
     }
 }

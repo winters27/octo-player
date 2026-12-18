@@ -85,6 +85,14 @@ fun lostOutputAfter(wasPlaying: Boolean, playWhenReady: Boolean, reason: Int, lo
 private const val WIRED_SETTLE_MS = 500L
 private const val BLUETOOTH_SETTLE_MS = 1_500L
 
+internal fun dispatchHeadsetConnect(resume: Boolean, playingHere: Boolean, cue: HeadsetCue?, onResume: () -> Unit) {
+    if (!resume) {
+        cue?.earbudsIn(playingHere = playingHere)
+        return
+    }
+    onResume()
+}
+
 // Starts the music again when headphones connect, as the settings say. It
 // lives inside the playback service, so it works with the app in the
 // background for as long as the service is alive. Nothing starts the service
@@ -150,7 +158,6 @@ class HeadsetResume(
     }
 
     private fun connected(kind: HeadsetKind) {
-        cue?.earbudsIn(playingHere = player.playWhenReady)
         val resume = shouldResumeOnConnect(
             kind = kind,
             prefs = prefs(),
@@ -160,11 +167,12 @@ class HeadsetResume(
             now = SystemClock.elapsedRealtime(),
             playingElsewhere = playingElsewhere(),
         )
-        if (!resume) return
-        Log.i("Octo", "headphones: ${kind.name.lowercase()} connected, playing again")
-        lostOutputAt = null
-        passiveStart()
-        if (player.playbackState == Player.STATE_IDLE) player.prepare()
-        player.play()
+        dispatchHeadsetConnect(resume, player.playWhenReady, cue) {
+            Log.i("Octo", "headphones: ${kind.name.lowercase()} connected, playing again")
+            lostOutputAt = null
+            passiveStart()
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
+        }
     }
 }

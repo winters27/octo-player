@@ -20,14 +20,18 @@ struct DevicesPill: View {
     let ink: Color
     let open: () -> Void
     @Environment(ConnectBridge.self) private var connect
+    @State private var settings = AppSettings.shared
     @State private var language = LanguageState.shared
 
     var body: some View {
         if connect.state.supported {
             let words = OctoStrings.shared.forLocale(language.locale)
             let controlled = connect.shown?.device
+            let separateOn = settings.player.remoteControl && !settings.player.remotePauseElsewhere
+                && connect.state.stopReason != .signedOut && connect.state.stopReason != .revoked
             let look = ConnectStripWords.pill(connect.state.view, controlled: controlled?.name, movingTo: connect.state.moving,
-                                              starting: connect.state.offers.starting, words)
+                                              starting: connect.state.offers.starting, localPlaying: connect.state.localPlaying,
+                                              playSeparately: separateOn, words)
             Button(action: open) {
                 HStack(spacing: 5) {
                     Image(systemName: (look.lit ? OctoIcon.castConnected : OctoIcon.cast).symbol)
@@ -260,6 +264,8 @@ struct ConnectOfferStrip: View {
 struct DevicesSheet: View {
     @Environment(ConnectBridge.self) private var connect
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var settings = AppSettings.shared
     @State private var language = LanguageState.shared
     @State private var airPlay = AirPlayTrigger()
     @State private var route = AudioRoute()
@@ -289,7 +295,7 @@ struct DevicesSheet: View {
                         row(icon: .cast, name: "AirPlay", detail: route.elsewhere.map { words.get("connect.playing_on", ["device": $0]) }
                                 ?? words.get("connect.playing_on_this_iphone"),
                             badge: nil)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(OctoColor.surfaceRaised))
                     }
                     .buttonStyle(PressScale())
                 }
@@ -297,6 +303,54 @@ struct DevicesSheet: View {
             .padding(20)
         }
         .background(HiddenRoutePicker(trigger: airPlay).frame(width: 1, height: 1).accessibilityHidden(true))
+    }
+
+    private func playSeparatelyRow(_ words: OctoCatalog) -> some View {
+        let separate = !settings.player.remotePauseElsewhere
+        let binding = Binding(get: { separate }, set: { settings.setRemotePauseElsewhere(!$0) })
+        let label = VStack(alignment: .leading, spacing: 2) {
+            Text(words.get("connect.play_separately"))
+                .font(.octoBodySmall.weight(.semibold))
+                .foregroundStyle(OctoColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(words.get("connect.play_separately_note"))
+                .font(.octoCaption)
+                .foregroundStyle(OctoColor.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        let toggle = Toggle("", isOn: binding)
+            .labelsHidden()
+            .tint(OctoColor.accent)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        return Group {
+            if textSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    label.frame(maxWidth: .infinity, alignment: .leading)
+                    toggle
+                }
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    label.frame(maxWidth: .infinity, alignment: .leading)
+                    toggle
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(OctoColor.surfaceRaised))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture { settings.setRemotePauseElsewhere(separate) }
+        .sensoryFeedback(.selection, trigger: separate)
+        .accessibilityRepresentation {
+            Toggle(isOn: binding) { label }
+        }
+    }
+
+    private func divider() -> some View {
+        Rectangle()
+            .fill(OctoColor.hairline)
+            .frame(height: 1)
+            .padding(.vertical, 4)
     }
 
     /// Where each other device last had the music and stopped, newest first, each with Resume here.
@@ -312,7 +366,7 @@ struct DevicesSheet: View {
                 } label: {
                     row(icon: platformIcon(place.platform), name: lines.title, detail: lines.detail ?? "", action: words.get("connect.resume_here"),
                         badge: nil)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(OctoColor.surfaceRaised))
                 }
                 .buttonStyle(PressScale())
             }
@@ -320,9 +374,18 @@ struct DevicesSheet: View {
     }
 
     private func statusLine(_ words: OctoCatalog) -> String {
+        let separateOn = settings.player.remoteControl && !settings.player.remotePauseElsewhere
+            && connect.state.stopReason != .signedOut && connect.state.stopReason != .revoked
+        if connect.state.localPlaying {
+            return words.get(separateOn ? "connect.playing_separately" : "connect.playing_here")
+        }
         let view = connect.state.view
-        if let active = view.active, active.deviceId != view.selfDeviceId, active.playing {
-            return words.get("connect.playing_on", ["device": active.name])
+        let activeOther = view.active.flatMap { $0.deviceId != view.selfDeviceId && $0.online ? $0 : nil }
+        if let playing = (activeOther?.playing == true ? activeOther : nil) ?? view.others.first(where: { $0.online && $0.playing }) {
+            return words.get("connect.playing_on", ["device": playing.name])
+        }
+        if let activeOther, activeOther.current != nil {
+            return words.get("connect.paused_on", ["device": activeOther.name])
         }
         return words.get("connect.ready_here")
     }
@@ -339,11 +402,17 @@ struct DevicesSheet: View {
                 notice(words.get("connect.signed_out_title"), words.get("connect.signed_out_detail"))
             } else if reason == .revoked {
                 notice(words.get("connect.removed_title"), words.get("connect.removed_detail"))
-            } else if connecting {
-                notice(words.get("connect.connecting_title"), words.get("connect.connecting_detail"))
             } else {
-                notice(words.get("connect.offline_title"), words.get("connect.offline_detail"), action: words.get("connect.retry")) {
-                    connect.state.reconnect()
+                VStack(spacing: 8) {
+                    if connecting {
+                        notice(words.get("connect.connecting_title"), words.get("connect.connecting_detail"))
+                    } else {
+                        notice(words.get("connect.offline_title"), words.get("connect.offline_detail"), action: words.get("connect.retry")) {
+                            connect.state.reconnect()
+                        }
+                    }
+                    divider()
+                    playSeparatelyRow(words)
                 }
             }
         case .devices(let me, let others, _):
@@ -358,6 +427,8 @@ struct DevicesSheet: View {
                         .padding(.horizontal, 4)
                 }
                 ForEach(others) { deviceRow($0, words: words, isMe: false) }
+                divider()
+                playSeparatelyRow(words)
                 if connect.state.target != nil {
                     Button {
                         connect.state.stopControlling()
@@ -379,33 +450,56 @@ struct DevicesSheet: View {
     @ViewBuilder
     private func deviceRow(_ device: ConnectDevice, words: OctoCatalog, isMe: Bool) -> some View {
         let choice = connect.state.choice(for: device)
-        let action: String? = switch choice.hint {
-        case .control: words.get("connect.control")
-        case .moveHere: words.get("connect.move_here")
-        case .moveTo: words.get("connect.move_to", ["device": device.name])
-        case .none, .controlling, .playingHere: nil
+        let sounding = isMe ? connect.state.localPlaying : (device.online && device.playing)
+        let separatePlaying = isMe && !settings.player.remotePauseElsewhere && sounding
+        let separateMoveHere = choice.tap == .moveHere && separatePlaying
+        let action: String? = if separateMoveHere {
+            nil
+        } else {
+            switch choice.hint {
+            case .control: words.get("connect.control")
+            case .moveHere: words.get("connect.move_here")
+            case .moveTo: words.get("connect.move_to", ["device": device.name])
+            case .none, .controlling, .playingHere: nil
+            }
         }
-        let status: String? = switch choice.hint {
-        case .controlling: words.get("connect.controlling")
-        case .playingHere: words.get("connect.playing_here")
-        case .none, .control, .moveHere, .moveTo: nil
+        let status: String? = if separatePlaying {
+            words.get("connect.playing_separately")
+        } else {
+            switch choice.hint {
+            case .controlling: words.get("connect.controlling")
+            case .playingHere: words.get("connect.playing_here")
+            case .none, .control, .moveHere, .moveTo: nil
+            }
         }
+        let highlighted = choice.hint == .controlling || choice.hint == .playingHere || separatePlaying
+        let cardFill = highlighted ? OctoColor.accentSelected : OctoColor.surfaceRaised
+        let externalChips = choice.tap == .choose || separateMoveHere
         let face = row(icon: platformIcon(device.platform), name: device.name, detail: ConnectWords.subtitle(words, device), status: status,
-                       action: action, badge: isMe ? words.get("connect.this_device") : nil, lit: choice.hint == .controlling,
-                       playing: device.online && device.playing, busy: connect.state.moving == device.name)
+                       action: action, badge: isMe ? words.get("connect.this_device") : nil, lit: choice.hint == .controlling || separatePlaying,
+                       playing: sounding, busy: connect.state.moving == device.name, bottomPadding: externalChips ? 8 : 12)
         if choice.tap == .choose {
             VStack(alignment: .leading, spacing: 0) {
                 face
                 HStack(spacing: 8) {
                     Button { connect.state.control(device.deviceId); dismiss() } label: { chip(words.get("connect.control"), strong: true) }
                         .buttonStyle(PressScale())
-                    Button { connect.state.moveTo(device.deviceId); dismiss() } label: { chip(words.get("connect.move_there"), strong: false) }
+                    Button { connect.state.moveTo(device.deviceId, from: connect.state.view.selfDeviceId); dismiss() } label: { chip(words.get("connect.move_there"), strong: false) }
                         .buttonStyle(PressScale())
                 }
                 .padding(.leading, 52)
                 .padding(.bottom, 12)
             }
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(cardFill))
+        } else if separateMoveHere {
+            VStack(alignment: .leading, spacing: 0) {
+                face
+                Button { connect.state.moveHere(); dismiss() } label: { chip(words.get("connect.move_here"), strong: true) }
+                    .buttonStyle(PressScale())
+                    .padding(.leading, 52)
+                    .padding(.bottom, 12)
+            }
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(cardFill))
         } else {
             Button {
                 switch choice.tap {
@@ -416,7 +510,7 @@ struct DevicesSheet: View {
                 }
                 dismiss()
             } label: {
-                face.background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+                face.background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(cardFill))
             }
             .buttonStyle(PressScale())
             .disabled(choice.tap == .none)
@@ -432,16 +526,16 @@ struct DevicesSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Capsule().fill(.white.opacity(strong ? 0.14 : 0.07)))
+            .background(Capsule().fill(strong ? OctoColor.chipStrong : OctoColor.chip))
     }
 
     private func row(icon: OctoIcon, name: String, detail: String, status: String? = nil, action: String? = nil, badge: String?,
-                     lit: Bool = false, playing: Bool = false, busy: Bool = false) -> some View {
+                     lit: Bool = false, playing: Bool = false, busy: Bool = false, bottomPadding: CGFloat = 12) -> some View {
         HStack(alignment: .top, spacing: 12) {
             IconView(icon, size: 20, color: lit || playing ? OctoColor.accent : OctoColor.textPrimary)
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                FlowRow(spacing: 6) {
                     Text(name)
                         .font(.octoBodySmall.weight(.semibold))
                         .foregroundStyle(OctoColor.textPrimary)
@@ -449,10 +543,10 @@ struct DevicesSheet: View {
                     if let badge {
                         Text(badge)
                             .font(.octo(11, .semibold, .caption2))
-                            .foregroundStyle(OctoColor.textSecondary)
+                            .foregroundStyle(OctoColor.tagWords)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(.white.opacity(0.10)))
+                            .background(Capsule().fill(OctoColor.tagFill))
                     }
                 }
                 Text(detail)
@@ -472,14 +566,16 @@ struct DevicesSheet: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if busy {
-                ProgressView().tint(.white)
+                ProgressView().tint(OctoColor.textSecondary)
                     .frame(width: 28, height: 28)
             } else if playing {
                 IconView(.check, size: 16, color: OctoColor.accent)
                     .frame(width: 28, height: 28)
             }
         }
-        .padding(12)
+        .padding(.top, 12)
+        .padding(.horizontal, 12)
+        .padding(.bottom, bottomPadding)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -518,7 +614,7 @@ struct DevicesSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(OctoColor.surfaceRaised))
     }
 }
 
@@ -665,9 +761,9 @@ struct RemoteMiniPill: View {
 /// volume, shuffle and repeat, and Devices. Pull down to close it, as the player closes.
 struct RemotePlayerView: View {
     let dismiss: () -> Void
+    var openDevices: () -> Void = {}
     @Environment(ConnectBridge.self) private var connect
     @State private var language = LanguageState.shared
-    @State private var showsDevices = false
     @State private var scrub: Double?
     @State private var pull: CGFloat = 0
 
@@ -714,7 +810,7 @@ struct RemotePlayerView: View {
                         .padding(.top, 14)
                     PlayerVolume(ink: ink, muted: muted)
                         .padding(.top, 10)
-                    DevicesPill(ink: ink) { showsDevices = true }
+                    DevicesPill(ink: ink, open: openDevices)
                         .padding(.top, 18)
                     if !live {
                         HStack(spacing: 20) {
@@ -737,11 +833,6 @@ struct RemotePlayerView: View {
             withAnimation(.octoSpring(0.8, 400)) { pull = 0 }
         })
         .accessibilityAction(.escape, dismiss)
-        .sheet(isPresented: $showsDevices) {
-            DevicesSheet()
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
     }
 
     private func progress(_ remote: RemotePlayback, ink: Color, muted: Color) -> some View {

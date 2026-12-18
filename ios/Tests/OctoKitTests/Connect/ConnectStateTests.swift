@@ -664,6 +664,58 @@ import Testing
         #expect(r.state.offers.offer.kind == "playing")
     }
 
+    @Test func playSeparatelyReleasesControlAndSkipsHeadsetHoldsWithoutSpuriousRepublish() async {
+        let r = Rig()
+        await r.state.follow(ConnectAccount(key: "a", supported: true, hasPlaces: true, transport: r.transport))
+        let pc = ConnectDevice("pc", name: "PC", playing: true, current: ConnectNowPlaying(trackId: "t", title: "Song"))
+        let pcPlace = ConnectPlace(baseDeviceId: "x_pc", deviceId: "pc", name: "PC", live: true, playing: true, session: 1, playedAtServerMs: 50_000,
+                                   current: ConnectNowPlaying(trackId: "t"))
+        r.transport.send(.snapshot(ConnectDevices(serverNowMs: 50_000, selfDeviceId: "me", activeDeviceId: "pc", devices: [ConnectDevice("me"), pc],
+                                                  selfBaseDeviceId: "x_me", places: [pcPlace])))
+        #expect(await eventually { r.state.status == .online })
+        #expect(r.state.systemStartHolds())
+        #expect(r.state.holdsHeadsetResume())
+
+        r.state.control("pc")
+        #expect(r.state.routesControls)
+        let reportsBefore = r.transport.reports.count
+
+        // Turning Play separately on releases remote control without sending a spurious full-queue report.
+        r.prefs.pauseWhenElsewhere = false
+        r.state.settingsChanged()
+        await drainMain()
+        #expect(!r.state.routesControls)
+        #expect(r.transport.reports.count == reportsBefore)
+        #expect(!r.state.systemStartHolds())
+        #expect(!r.state.holdsHeadsetResume())
+
+        // Playing locally with Play separately on never sends explicitPlay.
+        r.player.play()
+        await drainMain()
+        #expect(r.state.localPlaying)
+        #expect(r.transport.reports.last?.playing == true)
+        #expect(r.transport.reports.last?.explicitPlay == false)
+
+        // Moving playback here while both PC (active) and this phone play pulls from PC, never self.
+        r.state.moveHere()
+        #expect(await eventually { !r.transport.transfers.isEmpty && r.state.moving == nil })
+        #expect(r.transport.transfers.last?.to == "me")
+        #expect(r.transport.transfers.last?.from == "pc")
+
+        // Explicitly choosing Control while Play separately is on steers PC and pauses local audio quietly.
+        r.state.control("pc")
+        #expect(r.state.routesControls)
+        #expect(!r.player.now.playing)
+        #expect(r.player.quietPauses == 1)
+        #expect(r.state.holdsHeadsetResume())
+
+        // Renaming the device still republishes the new name.
+        r.prefs.deviceName = "Desk Phone"
+        r.state.settingsChanged()
+        await drainMain()
+        #expect(r.transport.reports.last?.name == "Desk Phone")
+    }
+
     @Test func signingOutLeavesAtOnceAndForgetsControl() async {
         let r = Rig()
         await r.online(ConnectDevice("pc", name: "PC", playing: true, current: ConnectNowPlaying(trackId: "t", title: "Song")), active: "pc")

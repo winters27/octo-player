@@ -1022,8 +1022,9 @@ private fun SwitchRow(
     val libraryOnly by model.libraryOnly.collectAsStateWithLifecycle()
     val session = activeRadio
     val devices = devicesPillWords()
+    val shellOpenDevices = app.winters.octo.ui.connect.LocalOpenDevices.current
     var devicesOpen by remember { mutableStateOf(false) }
-    DevicesPopup(devicesOpen, onDismiss = { devicesOpen = false })
+    if (shellOpenDevices == null) DevicesPopup(devicesOpen, onDismiss = { devicesOpen = false })
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1035,7 +1036,7 @@ private fun SwitchRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (devices != null) DevicesPill(devices) { devicesOpen = true }
+                if (devices != null) DevicesPill(devices) { shellOpenDevices?.invoke() ?: run { devicesOpen = true } }
                 if (radioMix && session != null) {
                     val effective = effectiveDiscoveryPercent(globalDiscoveryPercent, session.overridePercent, libraryOnly)
                     RadioMixPill(

@@ -161,9 +161,9 @@ private fun PlaybackCards(app: AppState, settings: AppSettings) {
     RemoteControlCard(app, settings)
 }
 
-// Remote control: this computer among the person's devices. Pausing when
-// another device plays and the name the others see belong to it, so they
-// show only while it is on.
+// Remote control: this computer among the person's devices. Playing
+// separately and the name the others see belong to it, so they show only
+// while it is on.
 @Composable
 private fun RemoteControlCard(app: AppState, settings: AppSettings) {
     val strings = LocalOctoStrings.current
@@ -172,8 +172,8 @@ private fun RemoteControlCard(app: AppState, settings: AppSettings) {
     SettingsCard(strings["connect.setting_group"], OctoIcons.Devices, id = REMOTE_CONTROL_CARD) {
         SwitchRow(strings["connect.setting_title"], strings["connect.setting_note"], prefs.enabled, id = REMOTE_CONTROL_ROW) { on -> change { it.copy(enabled = on) } }
         if (prefs.enabled) {
-            SwitchRow(strings["connect.setting_pause"], strings["connect.setting_pause_note"], prefs.pauseWhenElsewhere, id = PAUSE_ELSEWHERE_ROW) { on ->
-                change { it.copy(pauseWhenElsewhere = on) }
+            SwitchRow(strings["connect.play_separately"], strings["connect.play_separately_note"], !prefs.pauseWhenElsewhere, id = PAUSE_ELSEWHERE_ROW) { on ->
+                change { it.copy(pauseWhenElsewhere = !on) }
             }
             SettingRow(strings["connect.setting_name"], strings["connect.setting_name_note_computer"], id = DEVICE_NAME_ROW) {
                 GlassField(

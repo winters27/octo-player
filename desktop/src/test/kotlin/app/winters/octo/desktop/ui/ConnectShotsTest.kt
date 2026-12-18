@@ -26,6 +26,7 @@ import app.winters.octo.subsonic.ConnectResumeReply
 import app.winters.octo.subsonic.ConnectStateReply
 import app.winters.octo.subsonic.ConnectTransferResult
 import app.winters.octo.subsonic.ConnectTransport
+import app.winters.octo.subsonic.Song
 import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.awaitCancellation
 import org.junit.After
@@ -137,6 +138,16 @@ class ConnectShotsTest {
             scene(Pretend(listOf(desk)), enabled = false).use { s ->
                 s.openDevices()
                 s.shot("connect/$tag-4-off", 1_500)
+            }
+            val playingDesk = desk.copy(playing = true, current = ConnectNowPlaying(trackId = "s1", title = "Airbag", artist = "Radiohead", durationMs = 284_000))
+            scene(Pretend(listOf(phone, playingDesk, browser))).use { s ->
+                s.waitFor { s.app.connect.controller.isOnline }
+                s.onUi {
+                    s.player.play(listOf(Song(id = "s1", title = "Airbag", artist = "Radiohead", album = "OK Computer", duration = 284)), 0)
+                    s.app.settings.update { it.copy(playback = it.playback.copy(connect = it.playback.connect.copy(pauseWhenElsewhere = false))) }
+                }
+                s.openDevices()
+                s.shot("connect/$tag-8-play-separately", 1_500)
             }
         }
     }

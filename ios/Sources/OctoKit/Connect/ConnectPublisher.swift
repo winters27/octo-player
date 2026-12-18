@@ -149,6 +149,10 @@ public final class ConnectPublisher {
     /// A start here takes the music for this device (a take-here planned here, or a move whose
     /// answer the server no longer knew): reports say so until one saying playing is accepted.
     public func claimPlayback() {
+        guard pauseWhenElsewhere() else {
+            claim = false
+            return
+        }
         claim = true
         let snap = snapshot()
         if snap.playing { send(snap, explicit: false) }
@@ -164,7 +168,7 @@ public final class ConnectPublisher {
     public func changed(_ snap: LocalPlayback) {
         notePlayedOffline(snap)
         if snap.playing != lastPlaying {
-            let explicit = snap.playing && !remoteStart
+            let explicit = snap.playing && !remoteStart && pauseWhenElsewhere()
             lastPlaying = snap.playing
             if snap.playing {
                 remoteStart = false
@@ -205,7 +209,7 @@ public final class ConnectPublisher {
         carryQueue = true
         lastKey = ""
         let snap = snapshot()
-        let explicit = pendingExplicit && snap.playing
+        let explicit = pendingExplicit && snap.playing && pauseWhenElsewhere()
         pendingExplicit = false
         send(snap, explicit: explicit)
         syncHeartbeat(snap.playing)
@@ -226,6 +230,10 @@ public final class ConnectPublisher {
             selfActiveRevision = max(selfActiveRevision, view.activeRevision)
             return
         }
+        if !pauseWhenElsewhere() {
+            if view.activeDeviceId != nil { selfActiveRevision = max(selfActiveRevision, view.activeRevision) }
+            return
+        }
         guard view.full, selfActiveRevision != 0, view.activeDeviceId != nil, !pendingExplicit else { return }
         guard view.activeRevision > selfActiveRevision else { return }
         selfActiveRevision = view.activeRevision
@@ -239,10 +247,12 @@ public final class ConnectPublisher {
         guard enabled(), controller.isOnline else { return }
         lastPositionMs = snap.positionMs
         lastPositionAt = time.wallMs()
-        let claimed = claim
+        let allowTakeover = pauseWhenElsewhere()
+        if !allowTakeover { claim = false }
+        let claimed = claim && allowTakeover
         let offline = playedOffline
         let offlineWall = playedOfflineAtWall
-        var report = report(snap, explicit: explicit || claimed)
+        var report = report(snap, explicit: (explicit && allowTakeover) || claimed)
         if offline {
             report.playedOffline = true
             report.playedOfflineAtServerMs = offlineWall + serverOffsetMs

@@ -257,6 +257,11 @@ class DesktopConnect(
             }
         }
         scope.launch {
+            settings.state.map { it.playback.connect.pauseWhenElsewhere }.distinctUntilChanged().drop(1).collect { pause ->
+                if (!pause) remote.release()
+            }
+        }
+        scope.launch {
             settings.state.map { it.playback.connect.deviceName.trim() }.distinctUntilChanged().drop(1).collectLatest {
                 delay(RENAME_SETTLE_MS)
                 renamed()
@@ -505,6 +510,10 @@ class DesktopConnect(
     }
 
     fun control(deviceId: String) {
+        if (player.state.value.let { it.playing || it.buffering }) {
+            queueSync.skipNextPauseSave()
+            player.personStarts.unprompted { player.pause() }
+        }
         remote.control(deviceId)
         refreshRemote()
     }
@@ -555,8 +564,13 @@ class DesktopConnect(
     }
 
     fun moveHere() {
-        val self = controller.view.value.selfDeviceId.takeIf { it.isNotEmpty() } ?: return
-        moveTo(self)
+        val v = controller.view.value
+        val self = v.selfDeviceId.takeIf { it.isNotEmpty() } ?: return
+        val from = remote.targetId
+            ?: v.activeDeviceId?.takeIf { it != self }
+            ?: v.others.firstOrNull { it.online && it.playing }?.deviceId
+            ?: return
+        moveTo(self, fromId = from)
     }
 
     fun togglePlay() = send { togglePlay() }

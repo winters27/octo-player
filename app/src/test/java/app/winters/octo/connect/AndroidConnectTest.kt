@@ -77,6 +77,7 @@ class AndroidConnectTest {
 
         @Volatile var ackReply = ConnectAckReply(ok = true)
         val resumes = CopyOnWriteArrayList<Pair<String, String?>>()
+        val transfers = CopyOnWriteArrayList<Pair<String, String?>>()
         @Volatile var resumeReply: suspend () -> ConnectResumeReply = { ConnectResumeReply(ok = true, mode = ConnectResumeReply.MOVED) }
         @Volatile var transferReply: suspend () -> ConnectTransferResult = { ConnectTransferResult(ok = true) }
 
@@ -93,7 +94,10 @@ class AndroidConnectTest {
             return progressReply
         }
 
-        override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean) = transferReply()
+        override suspend fun transfer(toDeviceId: String, fromDeviceId: String?, play: Boolean): ConnectTransferResult {
+            transfers += toDeviceId to fromDeviceId
+            return transferReply()
+        }
 
         override suspend fun resume(fromBaseDeviceId: String, expectTrackId: String?, capabilities: ConnectCapabilities): ConnectResumeReply {
             resumes += fromBaseDeviceId to expectTrackId
@@ -870,6 +874,37 @@ class AndroidConnectTest {
         eventually { rig.connect.offer.value is ConnectOffer.Playing }
         assertFalse(runBlocking { rig.connect.systemResume() })
         assertTrue(rig.transport.resumes.isEmpty())
+    }
+
+    @Test
+    fun playSeparatelyReleasesControlSkipsSystemStartHoldAndNeverClaimsPlayback() {
+        val rig = rig(active = "pc", places = listOf(place("pc-base", live = true, playing = true)))
+        eventually { rig.connect.holdsSystemStart() }
+
+        rig.connect.control("pc")
+        assertTrue(rig.connect.routesControls)
+
+        // Turning Play separately on releases remote control and stops holding automatic starts.
+        rig.connect.settings.setPauseWhenElsewhere(false)
+        eventually { !rig.connect.routesControls }
+        assertFalse(rig.connect.holdsSystemStart())
+
+        // Playing locally with Play separately on never sends explicitPlay.
+        rig.phone.play()
+        eventually { rig.transport.reports.any { it.playing } }
+        assertFalse(rig.transport.reports.last { it.playing }.explicitPlay)
+
+        // Moving playback here while both PC (active) and this phone play pulls from PC, never self.
+        rig.connect.moveHere()
+        eventually { rig.transport.transfers.isNotEmpty() && rig.connect.moving.value == null }
+        assertEquals("me" to "pc", rig.transport.transfers.last())
+
+        // Explicitly choosing Control while Play separately is on steers PC and pauses local audio quietly.
+        rig.connect.control("pc")
+        assertTrue(rig.connect.routesControls)
+        eventually { !rig.phone.now.value.playing }
+        assertEquals(1, rig.phone.quietPauses)
+        assertTrue(rig.connect.holdsSystemStart())
     }
 
     @Test

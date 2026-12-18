@@ -604,7 +604,9 @@ class OctoPlaybackService : MediaLibraryService() {
         // Android stops it soon after once nothing else holds it. It is the
         // phone's player that headphones bring back, never a TV.
         val moveHereNotice = MoveHereNotice(this, OctoPlaybackService::class.java)
-        moveHere = MoveHereCues(connect.offer, scope, moveHereNotice::post, moveHereNotice::cancel)
+        moveHere = MoveHereCues(connect.offer, scope, moveHereNotice::post, moveHereNotice::cancel) {
+            connect.settings.prefs.value.pauseWhenElsewhere
+        }
         headsets = HeadsetResume(
             this,
             local,

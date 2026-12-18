@@ -167,4 +167,30 @@ class HeadsetResumeTest {
         assertFalse(cue.cues.stillOffered())
         cue.scope.cancel()
     }
+
+    @Test
+    fun cueOnlyPostsWhenLocalResumeDoesNotProceed() {
+        val offer = MutableStateFlow<ConnectOffer>(playingOn(5, "a"))
+        val cue = Cue(offer)
+        var resumed = 0
+        dispatchHeadsetConnect(resume = true, playingHere = false, cue = cue.cues) { resumed += 1 }
+        assertEquals(1, resumed)
+        assertTrue("resuming locally must not post a phantom Move here cue", cue.posted.isEmpty())
+
+        dispatchHeadsetConnect(resume = false, playingHere = false, cue = cue.cues) { resumed += 1 }
+        assertEquals(1, resumed)
+        assertEquals(listOf("Desk PC"), cue.posted.map { it.place.name })
+        cue.scope.cancel()
+    }
+
+    @Test
+    fun moveHereCueSuppressesEarbudNotificationWhenPlaySeparatelyIsOn() {
+        val offer = MutableStateFlow<ConnectOffer>(playingOn(5, "a"))
+        val posted = mutableListOf<ConnectOffer.Playing>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val cues = MoveHereCues(offer, scope, { posted += it }, {}, pauseWhenElsewhere = { false })
+        cues.earbudsIn(playingHere = false)
+        assertTrue("Play separately suppresses the earbud Move here notification", posted.isEmpty())
+        scope.cancel()
+    }
 }

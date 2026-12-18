@@ -130,7 +130,7 @@ class SettingsGoldenRowsTest {
             "Crash reports" to "About's Problems card: the list of crash reports kept on this computer",
             "Octo license" to "About's Licenses card: PolyForm Noncommercial 1.0.0 license text and trademark notice",
             "Remote control" to "Playback's Devices card: Octo Connect, controlling playback across the person's devices",
-            "Pause when another device plays" to "Playback's Devices card: stop here when another device starts playing, shown while Remote control is on",
+            "Play separately" to "Playback's Devices card: play here without pausing other devices or being paused by them, shown while Remote control is on",
             "Device name" to "Playback's Devices card: the name the person's other devices see for this computer, shown while Remote control is on",
         )
     }

@@ -121,12 +121,13 @@ public enum SettingsIndex {
                                                     "устройства", "управление"],
                                                    section: "Devices", titleKey: "connect.setting_title", summaryKey: "connect.setting_note",
                                                    sectionKey: "connect.setting_group")
-    public static let remotePauseElsewhere = SettingEntry("connect_pause_elsewhere", .playback, "Pause when another device plays",
-                                                          "Music stops here when you press play on another device.",
-                                                          ["pause", "another device", "other device", "remote", "devices", "connect", "пауза",
-                                                           "устройство"],
-                                                          section: "Devices", titleKey: "connect.setting_pause",
-                                                          summaryKey: "connect.setting_pause_note", sectionKey: "connect.setting_group")
+    public static let remotePauseElsewhere = SettingEntry("connect_pause_elsewhere", .playback, "Play separately",
+                                                          "Play here without pausing other devices or being paused by them.",
+                                                          ["play separately", "separate", "independent", "pause", "another device", "other device",
+                                                           "elsewhere", "single", "one device", "stop here", "remote", "devices", "connect",
+                                                           "отдельно", "пауза", "устройство"],
+                                                          section: "Devices", titleKey: "connect.play_separately",
+                                                          summaryKey: "connect.play_separately_note", sectionKey: "connect.setting_group")
     public static let connectDeviceName = SettingEntry("connect_device_name", .playback, "Device name",
                                                        "How this iPhone shows on your other devices.",
                                                        ["device name", "name", "rename", "devices", "remote", "connect", "имя", "название"],
