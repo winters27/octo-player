@@ -53,14 +53,15 @@ import Testing
     /// words for every frame; the system fades and scales the finished page instead.
     @Test func aChangeOfTabIsRunByTheSystem() throws {
         let shell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
-        let tab = try Self.part(shell, from: "private struct ShellTab", to: "struct AboveBarTrailing")
-        #expect(tab.contains("TabChange(front: front, leaves: leaves)"))
+        let tab = try Self.part(shell, from: "private struct ShellTab", to: "private struct TabStack")
+        #expect(tab.contains("TabChange(front: front, leaves: leaves, onLeaveEnd: onLeaveEnd)"))
         #expect(tab.contains(".opacity(front || leaves ? 1 : 0)"))
         #expect(!tab.contains(".scaleEffect("))
         #expect(!tab.contains(".animation("))
-        let motion = try MemorySourceTests.code("Octo/Shell/PageMotion.swift")
-        #expect(motion.contains("from: Float(motion.scale(0.97)), to: 1, motion.ms(260), OctoEasing.spring)"))
-        #expect(motion.contains("motion.ms(220), OctoEasing.standard, delay: motion.ms(40))"))
+        let change = try Self.part(shell, from: "struct TabChange", to: "private struct WakeSetter")
+        #expect(change.contains("from: Float(motion.scale(0.97)), to: 1, motion.ms(240), OctoEasing.spring"))
+        #expect(change.contains("motion.ms(200), OctoEasing.standard"))
+        #expect(change.contains("CATransaction.setCompletionBlock(completion)"))
     }
 
     /// Red when a system list has to make every row of a library to count them again, which held the
@@ -188,8 +189,9 @@ import Testing
         let shell = try MemorySourceTests.code("Octo/Shell/MainShell.swift")
         #expect(shell.contains("private struct TabStack: View, Equatable"))
         #expect(shell.contains("@Observable\nfinal class TabWake"))
-        let stack = try Self.part(shell, from: "private struct TabStack", to: "struct AboveBarTrailing")
-        #expect(stack.contains("a.item == b.item && a.reselects == b.reselects && a.path == b.path"))
+        let stack = try Self.part(shell, from: "private struct TabStack", to: "private struct TabStackProbe")
+        #expect(stack.contains("a.item == b.item && a.path == b.path"))
+        #expect(stack.contains("NavigationBackdrop()"))
         #expect(stack.contains("TabStackProbe(box: stackBox)"))
     }
 

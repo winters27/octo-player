@@ -25,7 +25,10 @@ struct ImportScreen: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     PageHeader(shownList?.name ?? ImportText.bringYourMusic, count: shownList.map { $0.countsLine(web: webPlays($0)) })
                     if let model {
-                        content(model, scroller)
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            content(model, scroller)
+                        }
+                        .readableColumn()
                     }
                 }
                 .padding(.top, pageTopGap)
@@ -33,7 +36,13 @@ struct ImportScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .barClearance()
-        .backAction(shownList == nil ? nil : { if let model { model.close() } })
+        .toolbar {
+            if let model, shownList != nil {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(OctoStrings.t("action.done")) { model.close() }
+                }
+            }
+        }
         .onAppear {
             let model = model ?? makeModel()
             self.model = model
@@ -351,6 +360,18 @@ struct ImportScreen: View {
     private func openedList(_ model: ImportModel, _ list: ImportListSummary) -> some View {
         let web = webPlays(list)
         let mode = session.outsideMusic
+        Button { model.close() } label: {
+            HStack(spacing: 4) {
+                IconView(.back, size: 14, color: OctoColor.textSecondary)
+                Text(ImportText.bringYourMusic)
+                    .font(.octoLabel)
+                    .foregroundStyle(OctoColor.textSecondary)
+            }
+            .padding(.horizontal, 20)
+            .frame(minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
         if !list.originLine().isEmpty {
             line(list.originLine())
         }

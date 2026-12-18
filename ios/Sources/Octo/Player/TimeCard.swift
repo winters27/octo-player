@@ -15,6 +15,7 @@ struct TimeCard: View {
     @State private var page: TimePage
     @State private var deeper = true
     @State private var height: CGFloat = 0
+    @State private var windowHeight: CGFloat = 800
     @Environment(\.octoReduceMotion) private var calm
 
     init(start: TimePage, opening: TimePage? = nil, dismiss: @escaping () -> Void) {
@@ -23,11 +24,8 @@ struct TimeCard: View {
         _page = State(initialValue: opening ?? start)
     }
 
-    /// The card is at most 60% of the screen's height; a taller page scrolls inside it.
-    private var room: CGFloat {
-        let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 800
-        return screen * 0.6
-    }
+    /// The card is at most 60% of its window's height; a taller page scrolls inside it.
+    private var room: CGFloat { windowHeight * 0.6 }
 
     var body: some View {
         let room = room
@@ -48,6 +46,7 @@ struct TimeCard: View {
         .scrollDisabled(height <= room)
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: 320, height: height > 0 ? min(height, room) : nil)
+        .background { WindowHeightProbe { windowHeight = $0 }.allowsHitTesting(false).accessibilityHidden(true) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sleep timer and speed")
         .accessibilityAction(.escape) { back() }

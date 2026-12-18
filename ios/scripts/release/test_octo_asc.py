@@ -221,12 +221,22 @@ def make_ipa(path: Path, tree: Path, sideload=False, edit=None) -> Path:
     for b in asc.BUNDLES:
         root = app + (b["path"] + "/" if b["path"] else "")
         info = {"CFBundleIdentifier": b["id"], "CFBundleExecutable": b["exe"], "CFBundleShortVersionString": "1.11.0",
-                "CFBundleVersion": "7", "UIDeviceFamily": [1], **DT}
+                "CFBundleVersion": "7", "UIDeviceFamily": [1, 2], **DT}
         if b["path"]:
             info["UIRequiredDeviceCapabilities"] = ["arm64"]
             info["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
         else:
-            info.update({"CFBundleIconName": "AppIcon", "ITSAppUsesNonExemptEncryption": False})
+            info.update({
+                "CFBundleIconName": "AppIcon",
+                "ITSAppUsesNonExemptEncryption": False,
+                "UIRequiresFullScreen": False,
+                "UISupportedInterfaceOrientations~ipad": [
+                    "UIInterfaceOrientationPortrait",
+                    "UIInterfaceOrientationPortraitUpsideDown",
+                    "UIInterfaceOrientationLandscapeLeft",
+                    "UIInterfaceOrientationLandscapeRight",
+                ],
+            })
             if sideload:
                 info[asc.SOURCE_KEY] = "sideload"
         files[root + "Info.plist"] = info
@@ -384,9 +394,18 @@ class ValidateTests(Home):
     def test_a_good_sideload_build_passes(self):
         self.assertEqual(self.problems(sideload=True), [])
 
-    def test_ipad_is_refused(self):
-        self.assertProblem(self.problems(edit=lambda f: f["Payload/Octo.app/Info.plist"].update(UIDeviceFamily=[1, 2])),
+    def test_iphone_only_device_family_is_refused(self):
+        self.assertProblem(self.problems(edit=lambda f: f["Payload/Octo.app/Info.plist"].update(UIDeviceFamily=[1])),
                            "UIDeviceFamily")
+
+    def test_ipad_multitasking_without_all_orientations_is_refused(self):
+        def edit(files):
+            files["Payload/Octo.app/Info.plist"]["UISupportedInterfaceOrientations~ipad"] = [
+                "UIInterfaceOrientationPortrait",
+                "UIInterfaceOrientationLandscapeLeft",
+                "UIInterfaceOrientationLandscapeRight",
+            ]
+        self.assertProblem(self.problems(edit=edit), "ITMS-90474")
 
     def test_an_extension_without_arm64_is_refused(self):
         def edit(files):
@@ -1181,7 +1200,7 @@ class StageTests(Home):
             for b in asc.BUNDLES:
                 root = app + (b["path"] + "/" if b["path"] else "")
                 info = {"CFBundleIdentifier": b["id"], "CFBundleExecutable": b["exe"], "CFBundleVersion": "1",
-                        "CFBundleShortVersionString": "1.11.0", "UIDeviceFamily": [1, 2], "DTXcode": "10989"}
+                        "CFBundleShortVersionString": "1.11.0", "UIDeviceFamily": [1], "DTXcode": "10989"}
                 if not b["path"]:
                     info.update({"CFBundleIconFile": "AppIcon", "ITSAppUsesNonExemptEncryption": False})
                 z.writestr(root + "Info.plist", plist(info))
@@ -1201,7 +1220,7 @@ class StageTests(Home):
             asc.sdk_dt_keys, asc.scanned_categories = real
         info = plistlib.loads((app / "Info.plist").read_bytes())
         self.assertEqual((info["CFBundleVersion"], info["UIDeviceFamily"], info["DTXcode"], info["CFBundleIconName"]),
-                         ("7", [1], "2710", "AppIcon"))
+                         ("7", [1, 2], "2710", "AppIcon"))
         self.assertNotIn("CFBundleIconFile", info)
         self.assertNotIn(asc.SOURCE_KEY, info)
         self.assertFalse((app / "AppIcon.png").exists())

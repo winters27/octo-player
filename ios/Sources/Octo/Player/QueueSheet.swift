@@ -25,6 +25,9 @@ struct QueueEntry: Identifiable, Equatable {
 enum QueuePlace { case played, now, coming }
 
 private let queueRowHeight: CGFloat = 56
+private let queueRowVerticalPadding: CGFloat = 4
+private let queueRowStride: CGFloat = queueRowHeight + queueRowVerticalPadding * 2
+private let queueRowShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
 /// Up next, in a sheet: the songs already played, the song on now in its own card, and the songs
 /// to come in the order they play. A song to come can be dragged by its handle to another place
@@ -37,6 +40,7 @@ struct QueueSheet: View {
     @Environment(\.octoPalette) private var palette
     @State private var removed: Set<String> = []
     @State private var drag: QueueDrag?
+    @GestureState private var draggingRow = false
     @State private var saving = false
     @State private var showsRadioMix = false
     @State private var ticks = 0
@@ -111,6 +115,9 @@ struct QueueSheet: View {
                 }
             }
         }
+        .onChange(of: draggingRow) { _, active in
+            if !active && drag != nil { drag = nil }
+        }
         .onChange(of: player.upNextSlots) { _, _ in removed = [] }
         .onChange(of: player.playedSlots) { _, _ in removed = [] }
         .opensWhenAsked("save_playlist") { if !player.upNextSlots.isEmpty { saving = true } }
@@ -152,7 +159,7 @@ struct QueueSheet: View {
             .octoGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true)
         }
         .buttonStyle(PressScale())
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .accessibilityLabel("Radio mix, \(percent)% discovery")
     }
@@ -160,10 +167,18 @@ struct QueueSheet: View {
     // MARK: Heading and tools
 
     /// The listener's own songs still to come, "N songs · length", and how many Autoplay added.
-    /// The cards the songs to come and the song on now sit on: the page and the card a little lit
-    /// with the accent.
-    private var comingFill: Color { palette.color(.background).mix(with: palette.color(.accent), by: 0.05) }
-    private var nowFill: Color { palette.color(.backgroundTertiary).mix(with: palette.color(.accent), by: 0.12) }
+    /// Every queue row uses the same glass card: the song on now carries a faint accent tint,
+    /// while played and coming rows stay clear, so no row is a flat solid color.
+    private var nowFilm: Color { palette.color(.accent).opacity(0.16) }
+
+    /// One row's inner glass card, with the shape its context menu and swipe preview share.
+    private func queueCard<Content: View>(film: Color, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 8)
+            .octoGlass(queueRowShape, film: film)
+            .contentShape(.contextMenuPreview, queueRowShape)
+            .contentShape(Rectangle())
+    }
 
     private func summary(_ coming: [QueueEntry]) -> String {
         let own = coming.filter { $0.source != .autoplay }
@@ -224,48 +239,47 @@ struct QueueSheet: View {
     // MARK: Rows
 
     private func playedRow(_ entry: QueueEntry) -> some View {
-        QueueSongRow(song: entry.song)
-            .opacity(0.5)
-            .padding(.horizontal, 20)
-            .contentShape(.contextMenuPreview, Rectangle())
-            .contentShape(Rectangle())
-            .onTapGesture { player.jump(toKey: entry.id) }
-            .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
-            .accessibilityAction(named: "Play") { player.jump(toKey: entry.id) }
-            .id(entry.id)
+        queueCard(film: .clear) {
+            QueueSongRow(song: entry.song)
+        }
+        .opacity(0.5)
+        .onTapGesture { player.jump(toKey: entry.id) }
+        .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
+        .padding(.horizontal, 12)
+        .padding(.vertical, queueRowVerticalPadding)
+        .accessibilityAction(named: "Play") { player.jump(toKey: entry.id) }
+        .id(entry.id)
     }
 
     private func nowRow(_ entry: QueueEntry) -> some View {
-        QueueSongRow(song: entry.song)
-            .padding(.horizontal, 8)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(nowFill))
-            .octoGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), film: .clear)
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .id(entry.id)
+        queueCard(film: nowFilm) {
+            QueueSongRow(song: entry.song)
+        }
+        .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
+        .padding(.horizontal, 12)
+        .padding(.vertical, queueRowVerticalPadding)
+        .id(entry.id)
     }
 
     private func comingRow(_ entry: QueueEntry, offset: Int, count: Int) -> some View {
         let moving = drag?.key == entry.id
         return SwipeAway(enabled: drag == nil, onRemove: { remove(entry) }) {
-            QueueSongRow(song: entry.song) {
-                if entry.source == .autoplay {
-                    Text("Autoplay").font(.octoCaption).foregroundStyle(OctoColor.textMuted).lineLimit(1)
-                }
-                if !player.shuffled {
-                    ReorderHandle()
-                        .gesture(reorder(entry, offset: offset, count: count))
+            queueCard(film: .clear) {
+                QueueSongRow(song: entry.song) {
+                    if entry.source == .autoplay {
+                        Text("Autoplay").font(.octoCaption).foregroundStyle(OctoColor.textMuted).lineLimit(1)
+                    }
+                    if !player.shuffled {
+                        ReorderHandle()
+                            .gesture(reorder(entry, offset: offset, count: count))
+                    }
                 }
             }
-            .padding(.horizontal, 20)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(comingFill))
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(Rectangle())
             .onTapGesture { player.jump(toKey: entry.id) }
             .contextMenu { QueueRowMenu(entry: entry, remove: remove) }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, queueRowVerticalPadding)
         .elevation3Shape(moving)
         .offset(y: moving ? (drag?.lift ?? 0) : 0)
         .zIndex(moving ? 1 : 0)
@@ -289,6 +303,7 @@ struct QueueSheet: View {
     /// passes them; the queue changes only on the drop.
     private func reorder(_ entry: QueueEntry, offset: Int, count: Int) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($draggingRow) { _, active, _ in active = true }
             .onChanged { value in
                 if drag == nil {
                     let from = player.upNextSlots.dropFirst().firstIndex { $0.key == entry.id }.map { $0 - 1 } ?? offset
@@ -313,8 +328,8 @@ struct QueueSheet: View {
     private func place(_ given: QueueDrag) {
         var moving = given
         let travelled = moving.travel + (scrollOffset - moving.startOffset)
-        let target = min(max(moving.from + Int((travelled / queueRowHeight).rounded()), 0), max(moving.count - 1, 0))
-        moving.lift = travelled - CGFloat(target - moving.from) * queueRowHeight
+        let target = min(max(moving.from + Int((travelled / queueRowStride).rounded()), 0), max(moving.count - 1, 0))
+        moving.lift = travelled - CGFloat(target - moving.from) * queueRowStride
         if target != moving.target {
             moving.target = target
             ticks += 1
@@ -515,6 +530,8 @@ private struct SwipeAway<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var offset: CGFloat = 0
     @State private var axis: DragAxis = .undecided
+    @State private var removing = false
+    @GestureState private var swiping = false
 
     var body: some View {
         content
@@ -522,7 +539,7 @@ private struct SwipeAway<Content: View>: View {
             .background(alignment: .trailing) {
                 if offset < 0 {
                     ZStack(alignment: .trailing) {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0xEF4444, opacity: 0.25))
+                        queueRowShape.fill(Color(hex: 0xEF4444, opacity: 0.25))
                         IconView(.delete, size: 22, color: .white)
                             .padding(.trailing, 24)
                             .accessibilityLabel("Remove")
@@ -531,6 +548,7 @@ private struct SwipeAway<Content: View>: View {
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 12)
+                    .updating($swiping) { _, active, _ in active = true }
                     .onChanged { value in
                         guard enabled else { return }
                         if axis == .undecided { axis = dragAxis(value.translation.width, value.translation.height, slop: 12) }
@@ -542,6 +560,7 @@ private struct SwipeAway<Content: View>: View {
                         axis = .undecided
                         guard taken == .horizontal, enabled else { return }
                         if value.translation.width <= -56 || value.velocity.width <= -125 {
+                            removing = true
                             withAnimation(.octoTween(fixed: 160)) { offset = -600 }
                             onRemove()
                         } else {
@@ -549,6 +568,12 @@ private struct SwipeAway<Content: View>: View {
                         }
                     }
             )
+            .onChange(of: swiping) { _, active in
+                if !active && !removing && (offset != 0 || axis != .undecided) {
+                    axis = .undecided
+                    withAnimation(.octoSpring(0.8, 400)) { offset = 0 }
+                }
+            }
     }
 }
 

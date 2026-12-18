@@ -23,19 +23,23 @@ struct FamilyScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 PageHeader(FamilyText.family)
-                if let info = model.info {
-                    NoticesRow()
-                    if let said = model.said { PanelLine(text: said, color: OctoColor.textSecondary) }
-                    let start = model.gettingStarted(hidden: hub.startHidden)
-                    ForEach(model.sections(start), id: \.self) { part in
-                        section(part, hub: hub, info: info, start: start)
+                VStack(alignment: .leading, spacing: 0) {
+                    if let info = model.info {
+                        NoticesRow()
+                        if let said = model.said { PanelLine(text: said, color: OctoColor.textSecondary) }
+                        let start = model.gettingStarted(hidden: hub.startHidden)
+                        ForEach(model.sections(start), id: \.self) { part in
+                            section(part, hub: hub, info: info, start: start)
+                        }
+                    } else {
+                        PanelLine(text: model.problem ?? language.t("family.asking"))
                     }
-                } else {
-                    PanelLine(text: model.problem ?? language.t("family.asking"))
                 }
+                .readableColumn()
             }
             .padding(.top, pageTopGap)
         }
+        .scrollDismissesKeyboard(.interactively)
         .barClearance()
         .onAppear { model.watch() }
         .onDisappear { model.stop() }

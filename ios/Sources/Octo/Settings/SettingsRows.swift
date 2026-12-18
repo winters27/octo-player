@@ -122,11 +122,13 @@ struct SettingsPageFrame<Content: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PageHeader(title)
                     VStack(spacing: 24) { content() }
+                        .readableColumn()
                 }
                 .padding(.top, pageTopGap)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .barClearance()
             .environment(\.settingsHighlight, SettingsHighlight(
                 id: shown ? nil : highlight,

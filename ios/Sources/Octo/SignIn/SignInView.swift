@@ -118,7 +118,20 @@ struct SignInView: View {
                 }
             }
             .background { HorizonBackdrop(geometry: fit.geometry, scroll: scroll, busy: model.busy) }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in if let now = HorizonFit.now, now != fit { fit = now } }
+            .background {
+                GeometryReader { geo in
+                    let full = CGSize(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+                                      height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
+                    let next = HorizonFit(geometry: HorizonGeometry(width: Double(max(1, full.width)), height: Double(max(1, full.height))),
+                                          top: geo.safeAreaInsets.top)
+                    Color.clear
+                        .onChange(of: next, initial: true) { _, now in
+                            if full.width > 1, full.height > 1, now != fit { fit = now }
+                        }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
             .overlay(alignment: .topLeading) {
                 Button {
                     // A request that commits finishes first. With a finished sign-up held, Back leaves

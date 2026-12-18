@@ -84,6 +84,7 @@ final class SelectionBarState {
 
     func attach(_ target: SelectionTarget) { targets.append(target) }
     func detach(_ target: SelectionTarget) { targets.removeAll { $0 === target } }
+    func clearAll() { for target in targets { target.selection.clear() } }
 }
 
 /// What the selection bar does that other parts of the app give it: the playlist picker,
@@ -141,8 +142,6 @@ private struct SelectableSongs: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.songSelection, selection)
-            // Going back while picking ends the picking and stays on the page.
-            .backAction(selection.active ? { selection.clear() } : nil)
             .onAppear {
                 let made = target ?? SelectionTarget(selection: selection)
                 made.source = songs
@@ -170,10 +169,10 @@ private struct SelectableSongs: ViewModifier {
     }
 }
 
-/// The bar that acts on picked songs, in place of the bottom bar while a list is picking. Back,
-/// the close button, or taking the last song off ends the picking; so does any action. It rises
-/// in with a fade from half its height below, and leaves the same way, still showing the last
-/// picks.
+/// The bar that acts on picked songs, in place of the bottom bar while a list is picking. The
+/// close button, Escape, switching tabs, leaving the page, taking the last song off, or running
+/// any action ends the picking. It rises in with a fade from half its height below, and leaves
+/// the same way, still showing the last picks.
 struct SelectionBarHost: View {
     @Environment(SelectionBarState.self) private var bar
 
@@ -288,6 +287,7 @@ private struct SelectionBar: View {
         .floatingGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, ShellMeasures.sideMargin)
         .padding(.bottom, ShellMeasures.barEdgeGap)
+        .accessibilityAction(.escape) { target.selection.clear() }
         .task(id: library.map(\.id)) {
             onDisk = await actions.deletableFromDisk?(library) ?? []
         }

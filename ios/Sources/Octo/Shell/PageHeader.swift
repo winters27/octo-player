@@ -17,6 +17,7 @@ struct PageHeader: View {
     /// one): the page then starts high enough for the line to sit on the button.
     var holdsHeight = false
     @Environment(PageTop.self) private var top: PageTop?
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var width: CGFloat = 0
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 32
 
@@ -27,17 +28,27 @@ struct PageHeader: View {
         self.holdsHeight = holdsHeight
     }
 
+    /// True when the native top-bar back button shares this header's line (false when the bar
+    /// moved into Duo's vertical side column or when the header is inset clear of the button).
+    private var showsBack: Bool {
+        back && (top?.showsBackRoom ?? false)
+    }
+
     var body: some View {
-        // On a pushed page the header takes no height: its line is drawn just above its place,
-        // and the page starts where that puts the title on the button's middle.
+        let isRTL = layoutDirection == .rightToLeft
+        // On a pushed page with a horizontal top bar the header takes no height: its line is drawn
+        // just above its place, and the page starts where that puts the title on the button's middle.
         VStack(alignment: .leading, spacing: 0) {
             Color.clear
                 .frame(height: 0)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place in
-                    top?.headerSlot = place.minY
-                    if let top { top.headerLeft = top.ownX(place.minX) }
+                    if let top {
+                        top.headerLeft = top.ownLeading(place, isRTL: isRTL)
+                        top.headerSlotTop = top.contentTop
+                        top.headerSlot = place.minY
+                    }
                 }
-            if back && !holdsHeight {
+            if showsBack && !holdsHeight {
                 line
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { top?.lineHeight = $0 }
                     .padding(.top, -(top?.lineHeight ?? 0))
@@ -50,8 +61,9 @@ struct PageHeader: View {
     }
 
     private var line: some View {
-        HStack(alignment: .pageTitleLine, spacing: 0) {
-            if back {
+        let halfCap = capHeight / 2
+        return HStack(alignment: .pageTitleLine, spacing: 0) {
+            if showsBack {
                 // The bar's back button sits over this room, its middle on the title's capitals.
                 Color.clear
                     .frame(width: barButtonSide, height: barButtonSide)
@@ -64,9 +76,9 @@ struct PageHeader: View {
                     .accessibilityHidden(true)
             }
             ScreenTitle(title, maxSize: top?.titleRoom)
-                .padding(.leading, back ? -8 : 0)
+                .padding(.leading, showsBack ? -8 : 0)
                 .fixedSize(horizontal: showsCount, vertical: false)
-                .alignmentGuide(.pageTitleLine) { d in d[.firstTextBaseline] - capHeight / 2 }
+                .alignmentGuide(.pageTitleLine) { d in d[.firstTextBaseline] - halfCap }
             if showsCount, let count {
                 Text(count)
                     .font(.octoBodySmall)
@@ -75,7 +87,7 @@ struct PageHeader: View {
                     .fixedSize()
                     .padding(.leading, -8)
                     .padding(.trailing, 20)
-                    .alignmentGuide(.pageTitleLine) { d in d[.firstTextBaseline] - capHeight / 2 }
+                    .alignmentGuide(.pageTitleLine) { d in d[.firstTextBaseline] - halfCap }
                     // It leaves with the title as the bar's name arrives.
                     .opacity(Double(top?.titleShown ?? 1))
                 Spacer(minLength: 0)
@@ -87,7 +99,7 @@ struct PageHeader: View {
     nonisolated private static let space = "pageHeader"
 
     /// The room before the button's place, so the button's middle sits where the bar puts it.
-    private var roomLead: CGFloat { max(0, BarMetrics.shared.back.x - barButtonSide / 2 - (top?.headerLeft ?? 0)) }
+    private var roomLead: CGFloat { max(0, (top?.backInBar.x ?? 38) - barButtonSide / 2 - (top?.headerLeft ?? 0)) }
 
     /// Whether the count fits on the title's line beside the whole title.
     private var showsCount: Bool {
@@ -96,7 +108,7 @@ struct PageHeader: View {
         let titleWidth = (breakableText(title) as NSString).size(withAttributes: [.font: titleFont, .kern: octoDisplayTracking]).width
         let countFont = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 14, weight: .regular))
         let countWidth = (count as NSString).size(withAttributes: [.font: countFont]).width
-        let lead = back ? roomLead + barButtonSide - 8 : 0
+        let lead = showsBack ? roomLead + barButtonSide - 8 : 0
         return lead + 20 + ceil(titleWidth) + 20 - 8 + ceil(countWidth) + 20 <= width
     }
 

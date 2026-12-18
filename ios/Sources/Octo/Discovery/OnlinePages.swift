@@ -178,12 +178,14 @@ struct OnlineArtistView: View {
     @State private var round = 0
     @State private var sights = AlbumSights<Int>()
     @State private var screenBottom: CGFloat = 852
+    @Environment(\.duoFold) private var fold
 
     var body: some View {
         LoadStateView(state: page, retry: { Task { await reload() } }) { found in
             let artist = found.artist
-            let columns = max(1, Int((width - 40 + 14) / (150 + 14)))
-            let cell = (width - 40 - 14 * CGFloat(columns - 1)) / CGFloat(columns)
+            let grid = AdaptiveGrid.layout(containerWidth: Double(width), fold: fold)
+            let columns = grid.columns
+            let cell = CGFloat(grid.cellWidth)
             ScrollView {
                 VStack(spacing: 0) {
                     // The picture stays clean; the line under the name says it.

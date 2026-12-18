@@ -142,98 +142,13 @@ extension View {
 /// Space a page under artwork leaves at its top, clear of the bar's back button.
 let detailTopGap: CGFloat = 56
 
-/// What going back does on a page that has something to close first, like a selection or a
-/// search: set by the page, run by the back button and the edge swipe in place of leaving.
-@MainActor
-final class BackHandler: Equatable {
-    var run: () -> Void = {}
-
-    /// The handler of the page in front, for the edge swipe.
-    static weak var current: BackHandler?
-
-    nonisolated static func == (a: BackHandler, b: BackHandler) -> Bool { a === b }
-}
-
-struct BackHandlerKey: PreferenceKey {
-    static var defaultValue: BackHandler? { nil }
-
-    static func reduce(value: inout BackHandler?, nextValue: () -> BackHandler?) {
-        value = nextValue() ?? value
-    }
-}
-
-extension View {
-    /// While `run` is set, going back runs it instead of leaving the page.
-    func backAction(_ run: (() -> Void)?) -> some View {
-        modifier(BackActionSetter(run: run))
-    }
-}
-
-private struct BackActionSetter: ViewModifier {
-    let run: (() -> Void)?
-    @State private var handler = BackHandler()
-
-    func body(content: Content) -> some View {
-        if let run { handler.run = run }
-        return content.preference(key: BackHandlerKey.self, value: run == nil ? nil : handler)
-    }
-}
-
-/// Where the system bar puts its back button's middle, from the bar's top left corner, and how
-/// tall the bar is: the same on every page of a phone. Read from a bar shown at full size and held
-/// steady for a moment, and kept for later launches.
-@MainActor
-@Observable
-final class BarMetrics {
-    static let shared = BarMetrics()
-    private(set) var back: CGPoint
-    private(set) var height: CGFloat
-    /// Whether these come from this phone's bar (kept from an earlier launch, or read now).
-    private(set) var measured: Bool
-    private static let key = "barMetrics"
-
-    private init() {
-        if let saved = UserDefaults.standard.array(forKey: Self.key) as? [Double], saved.count == 3 {
-            back = CGPoint(x: saved[0], y: saved[1])
-            height = saved[2]
-            measured = true
-        } else {
-            back = Self.firstBack
-            height = Self.firstHeight
-            measured = false
-        }
-    }
-
-    /// What a phone starts from before its bar has been read.
-    private static let firstBack = CGPoint(x: 38, y: 21.7)
-    private static let firstHeight: CGFloat = 54
-
-    /// A reading from a bar at full size, kept when it differs from what is held or nothing has
-    /// been read on this phone yet.
-    func take(_ reading: BarReading) {
-        guard !measured || abs(reading.back.x - back.x) > 0.5 || abs(reading.back.y - back.y) > 0.5
-            || abs(reading.height - height) > 0.5 else { return }
-        back = reading.back
-        height = reading.height
-        measured = true
-        UserDefaults.standard.set([Double(back.x), Double(back.y), Double(height)], forKey: Self.key)
-    }
-
-    #if DEBUG
-    /// Forgets this phone's bar, as on a first launch.
-    func forget() {
-        back = Self.firstBack
-        height = Self.firstHeight
-        measured = false
-        UserDefaults.standard.removeObject(forKey: Self.key)
-    }
-    #endif
-}
-
-/// The back button's middle from the bar's top left corner, and the bar's height.
-struct BarReading: Equatable {
-    let back: CGPoint
-    let height: CGFloat
+/// What `PageBar` measures from the enclosing window and navigation bar.
+struct BarProbeReading: Equatable {
+    let windowTop: CGFloat
+    let cornerTop: CGFloat
+    let barHeight: CGFloat
+    let barInSideColumn: Bool
+    let backInBar: CGPoint
 }
 
 /// The page's whole extent on screen, and its own size.
@@ -253,20 +168,27 @@ final class PageTop {
     /// Whether the page has a back button, and whether its title line sits beside it.
     let hasBack: Bool
     let titleBesideBack: Bool
-    /// The status bar's height.
-    var status: CGFloat = PageTop.windowTop() {
-        didSet {
-            measureGap()
-            updateGone()
-        }
-    }
+    /// True once the enclosing window has reported its safe area (which may legitimately be 0 on
+    /// open Duo, landscape iPhone or iPad multitasking windows).
+    var windowMeasured = false
+    /// The window's top safe area (0 on open Duo and landscape iPhone).
+    var status: CGFloat = 0
+    /// Vertical corner adaptation inset on iOS 26+ (16 pt on open Duo when status == 0).
+    var cornerTop: CGFloat = 0
+    /// Measured top navigation bar height, or 0 when hidden or relocated into a Duo side column.
+    var barHeight: CGFloat = 0
+    /// True while the system moved navigation chrome into a vertical side column (iOS 27.1+ Duo).
+    var barInSideColumn = false
+    /// Leading-edge-relative center of the native back button inside the top navigation bar.
+    var backInBar = CGPoint(x: 38, y: 21.7)
     /// The page's whole extent on screen.
     var page: PageFrame? { didSet { measureGap() } }
-    /// Where the page's layout puts its `PageHeader` on screen, and the header's place below the
-    /// content's top, taken once with the page at rest.
+    /// Where the page's layout puts its `PageHeader` on screen, paired with the `contentTop` that
+    /// produced that placement so `headerGap` never latches across a bar-mode transition.
     var headerSlot: CGFloat? { didSet { measureGap() } }
+    var headerSlotTop: CGFloat?
     var headerGap: CGFloat?
-    /// The header's left edge in the page (a list may inset its rows).
+    /// The header's leading edge in the page (a list or centered readable column may inset it).
     var headerLeft: CGFloat = 0
     /// Whether the header keeps its line's height (in a list whose rows clip what overflows them).
     var headerHoldsHeight = false
@@ -279,7 +201,12 @@ final class PageTop {
     /// The size the big title is drawn at, once its width is known.
     var titleSize: CGFloat?
     /// How far the page has scrolled from its top.
-    var scrolled: CGFloat = 0 { didSet { updateGone() } }
+    var scrolled: CGFloat = 0 {
+        didSet {
+            measureGap()
+            updateGone()
+        }
+    }
     /// Where the big title's capitals start in the page at rest.
     var titleRest: CGFloat? { didSet { updateGone() } }
     /// The page has scrolled its big title away, and how much of the title still shows.
@@ -303,9 +230,32 @@ final class PageTop {
         self.titleBesideBack = titleBesideBack
     }
 
-    /// The status bar's height from the window, known before anything is laid out.
-    static func windowTop() -> CGFloat {
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
+    /// Applies a fresh window/bar reading, invalidating `headerGap` when the bar's visibility or
+    /// mode changes while at rest.
+    func apply(_ reading: BarProbeReading) {
+        let barModeChanged = abs(reading.barHeight - barHeight) > 0.5
+            || reading.barInSideColumn != barInSideColumn
+        let statusChanged = abs(reading.windowTop - status) > 0.5
+        status = reading.windowTop
+        cornerTop = reading.cornerTop
+        barHeight = reading.barHeight
+        barInSideColumn = reading.barInSideColumn
+        backInBar = reading.backInBar
+        windowMeasured = true
+        if barModeChanged || (statusChanged && scrolled.magnitude < 0.5) {
+            headerGap = nil
+            headerSlot = nil
+            headerSlotTop = nil
+        }
+        measureGap()
+        updateGone()
+    }
+
+    /// True while a horizontal top navigation bar holds the back button beside this page's title.
+    /// False on open Duo when the bar moves into the vertical side column (`barInSideColumn`),
+    /// when the top bar has zero height, or when the header is inset clear of the back button.
+    var showsBackRoom: Bool {
+        hasBack && titleBesideBack && !barInSideColumn && barHeight > 1 && headerLeft < backInBar.x + 22
     }
 
     /// A height read on screen, in the page's own points.
@@ -314,38 +264,53 @@ final class PageTop {
         return (y - page.screen.minY) * page.size.height / page.screen.height
     }
 
-    /// A left edge read on screen, in the page's own points.
-    func ownX(_ x: CGFloat) -> CGFloat {
-        guard let page, page.screen.width > 0, page.size.width > 0 else { return x }
-        return (x - page.screen.minX) * page.size.width / page.screen.width
+    /// A leading edge read on screen, in the page's own points (RTL-aware).
+    func ownLeading(_ rect: CGRect, isRTL: Bool) -> CGFloat {
+        guard let page, page.screen.width > 0, page.size.width > 0 else { return isRTL ? 0 : rect.minX }
+        let delta = isRTL ? (page.screen.maxX - rect.maxX) : (rect.minX - page.screen.minX)
+        return delta * page.size.width / page.screen.width
     }
 
-    /// The system back button's middle.
-    var back: CGPoint { CGPoint(x: BarMetrics.shared.back.x, y: status + BarMetrics.shared.back.y) }
+    /// The system back button's middle inside the window.
+    var back: CGPoint { CGPoint(x: backInBar.x, y: status + backInBar.y) }
 
     /// The system bar's bottom.
-    var barBottom: CGFloat { status + BarMetrics.shared.height }
+    var barBottom: CGFloat { status + barHeight }
 
-    /// Where the page's scrolling content starts. A page whose title shares the back button's
+    /// Top inset when no title sits beside a top-bar back button (respects Duo vertical corner adaptation).
+    var topInset: CGFloat { max(status, cornerTop) }
+
+    /// Where the page's scrolling content starts. A page whose title shares the top back button's
     /// line draws that line just above its header's place (or, holding the line's height, at its
     /// place), so its content starts where that puts the title's capitals on the button's middle
-    /// (until measured, 8 under the bar). Other pages start under the status bar.
+    /// (until measured, 8 under the bar). Other pages (and open Duo side-column pages) start cleanly
+    /// below the status bar / corner adaptation inset.
     var contentTop: CGFloat {
-        guard titleBesideBack else { return status }
+        guard showsBackRoom else { return topInset }
         guard let headerGap, let lineInHeader, headerHoldsHeight || lineHeight != nil else { return barBottom + 8 }
         return back.y - lineInHeader + (headerHoldsHeight ? 0 : lineHeight ?? 0) - headerGap
     }
 
-    /// Whether the page can be shown where it belongs.
+    /// Whether the page can be shown where it belongs. When pushing an `ownBack` page from a
+    /// bar-hidden root (such as Search), waits until the navigation bar unhides (or the side
+    /// column is active) before settling so the title never flashes behind the back button.
     var settled: Bool {
-        waited || (status > 0 && (!titleBesideBack
-            || (BarMetrics.shared.measured && headerGap != nil && lineInHeader != nil
-                && (headerHoldsHeight || lineHeight != nil) && titleSize != nil)))
+        if waited { return true }
+        guard windowMeasured else { return false }
+        if hasBack && titleBesideBack && !barInSideColumn && barHeight <= 1 {
+            return false
+        }
+        return !showsBackRoom
+            || (headerGap != nil && lineInHeader != nil
+                && (headerHoldsHeight || lineHeight != nil) && titleSize != nil)
     }
 
-    /// The line the big title's capitals reach when the bar names the page: the status bar, or on
-    /// a page under artwork the bar's bottom, so the title never passes beside the back button.
-    var nameLine: CGFloat { hasBack && !titleBesideBack ? barBottom : status }
+    /// The line the big title's capitals reach when the bar names the page: the top inset, or on
+    /// a page under artwork with a horizontal top bar, the bar's bottom so the title never passes
+    /// beside the back button.
+    var nameLine: CGFloat {
+        hasBack && !showsBackRoom && !barInSideColumn && barHeight > 1 ? barBottom : topInset
+    }
 
     /// What the bar's title shows: the page's name once the big title has gone, and nothing
     /// before, since a named bar softens everything under it, line one too.
@@ -354,9 +319,11 @@ final class PageTop {
     /// The largest big title whose capitals, on the button's middle, stay 4 points under the
     /// status bar.
     var titleRoom: CGFloat? {
-        guard titleBesideBack, status > 0 else { return nil }
+        guard windowMeasured, showsBackRoom else { return nil }
+        let halfCap = back.y - status - 4
+        guard halfCap > 8 else { return nil }
         let capShare = UIFont.systemFont(ofSize: 100, weight: .black).capHeight / 100
-        return 2 * (back.y - status - 4) / capShare
+        return 2 * halfCap / capShare
     }
 
     /// The big title read on screen: kept as its place at rest while the page has not scrolled
@@ -375,10 +342,11 @@ final class PageTop {
     }
     #endif
 
-    /// Takes the header's gap the first time the header is seen with the page measured and the
-    /// status bar known: the page is at rest then, and its content starts 8 under the bar.
+    /// Takes the header's gap once the header has laid out at rest under `barBottom + 8`.
     private func measureGap() {
-        guard headerGap == nil, let headerSlot, page != nil, status > 0 else { return }
+        guard headerGap == nil, windowMeasured, showsBackRoom,
+              scrolled.magnitude < 0.5, let headerSlot, let headerSlotTop, page != nil,
+              abs(headerSlotTop - (barBottom + 8)) < 0.5 else { return }
         headerGap = own(headerSlot) - (barBottom + 8)
     }
 
@@ -398,19 +366,17 @@ final class PageTop {
     }
 }
 
-/// A page under the system bar: the bar holds the back button on a pushed page and the page's
-/// name once the page has scrolled its big title away; the page runs under the bar, where the
-/// system softens whatever scrolls there. The page waits unseen until it can be drawn where it
-/// belongs (a fraction of a second at most), and once shown it stays shown.
+/// A page under the system bar: the bar holds the native back button on a pushed page and the
+/// page's name once the page has scrolled its big title away; the page runs under the bar, where
+/// the system softens whatever scrolls there. The page waits unseen until it can be drawn where
+/// it belongs (a fraction of a second at most), and once shown it stays shown.
 private struct PageBar: ViewModifier {
     let back: Bool
     var showsBar = true
-    @Environment(\.dismiss) private var dismiss
-    @State private var handler: BackHandler?
     @State private var top: PageTop
     @State private var shown = false
-    @State private var backOnScreen: CGPoint?
-    @State private var barOnScreen: ProbeReading?
+    @Environment(\.tabReselect) private var reselect
+    @Environment(\.tabID) private var tabID
     #if DEBUG
     @State private var movedFrom = ""
     /// The content's top when the page settled, to count later moves against.
@@ -428,7 +394,7 @@ private struct PageBar: ViewModifier {
             .environment(top)
             // While the title shares the button's line it sits where the band would soften it.
             .scrollEdgeEffectStyle(.soft, for: .top)
-            .scrollEdgeEffectHidden(top.titleBesideBack && !top.gone, for: .top)
+            .scrollEdgeEffectHidden(top.showsBackRoom && !top.gone, for: .top)
             .safeAreaPadding(.top, max(0, top.contentTop))
             // A start above the screen's top is reached by moving the page up, the page made as
             // much taller so it still reaches the screen's bottom.
@@ -446,9 +412,8 @@ private struct PageBar: ViewModifier {
                     .ignoresSafeArea()
             }
             .background {
-                BarFrameProbe(showings: top.titleShowings) { reading in
-                    if top.status == 0, reading.windowTop > 0 { top.status = reading.windowTop }
-                    if barOnScreen != reading { barOnScreen = reading }
+                BarFrameProbe(showings: top.titleShowings, needsBack: top.hasBack && top.titleBesideBack, reselect: reselect, tabID: tabID) { reading in
+                    top.apply(reading)
                 } scrolled: { offset in
                     if top.scrolled != offset { top.scrolled = offset }
                 }
@@ -456,31 +421,9 @@ private struct PageBar: ViewModifier {
             #if DEBUG
             .overlay(alignment: .bottom) { if PageBarReadout.shown.on { PageBarReadout(top: top) } }
             #endif
-            .navigationBarBackButtonHidden(true)
             .navigationTitle(top.barTitle)
             .toolbarTitleDisplayMode(.inline)
             .toolbar(showsBar ? .visible : .hidden, for: .navigationBar)
-            .toolbar {
-                if back {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(action: goBack) { IconView(.back, size: 20, color: OctoColor.textPrimary) }
-                            .accessibilityLabel("Back")
-                            .onGeometryChange(for: CGPoint.self) { CGPoint(x: $0.frame(in: .global).midX, y: $0.frame(in: .global).midY) } action: { backOnScreen = $0 }
-                    }
-                }
-            }
-            .task(id: reading) {
-                // The first reading on a phone is taken at once; later ones must hold steady for a
-                // moment, from a bar at full size.
-                guard let reading else { return }
-                if !BarMetrics.shared.measured {
-                    BarMetrics.shared.take(reading)
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                BarMetrics.shared.take(reading)
-            }
             .onChange(of: top.settled, initial: true) { _, settled in if settled { shown = true } }
             #if DEBUG
             .onChange(of: top.contentTop) { _, now in
@@ -496,56 +439,74 @@ private struct PageBar: ViewModifier {
                 movedFrom = top.inputs
             }
             #endif
-            .onAppear { if top.status == 0 { top.status = PageTop.windowTop() } }
             .task {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
                 if !top.settled { top.waited = true }
             }
-            .onPreferenceChange(BackHandlerKey.self) { value in
-                guard back else { return }
-                Task { @MainActor in
-                    handler = value
-                    BackHandler.current = value
+    }
+}
+
+/// Makes the navigation controller's own view transparent, so a native interactive pop that
+/// springs the page off the edge shows the backdrop behind the stack instead of a dark seam.
+struct NavigationBackdrop: UIViewRepresentable {
+    func makeUIView(context: Context) -> ProbeView { ProbeView() }
+
+    func updateUIView(_ view: ProbeView, context: Context) { view.apply() }
+
+    final class ProbeView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            guard window != nil else { return }
+            var next: UIResponder? = self
+            while let responder = next {
+                if let navigation = responder as? UINavigationController {
+                    if navigation.view.backgroundColor != .clear { navigation.view.backgroundColor = .clear }
+                    if navigation.view.isOpaque { navigation.view.isOpaque = false }
+                    return
                 }
+                next = responder.next
             }
-            .onDisappear { if back, BackHandler.current === handler { BackHandler.current = nil } }
-    }
-
-    /// The back button's place in the bar, read while the bar is at full size (a tab switch
-    /// scales it).
-    private var reading: BarReading? {
-        guard let backOnScreen, let barOnScreen, abs(barOnScreen.bar.width - barOnScreen.windowWidth) < 0.5 else { return nil }
-        return BarReading(back: CGPoint(x: backOnScreen.x - barOnScreen.bar.minX, y: backOnScreen.y - barOnScreen.bar.minY),
-                          height: barOnScreen.bar.height)
-    }
-
-    private func goBack() {
-        if let handler { handler.run() } else { dismiss() }
+        }
     }
 }
 
-/// The system bar's frame on screen, the window's width and the window's top safe area.
-struct ProbeReading: Equatable {
-    let bar: CGRect
-    let windowWidth: CGFloat
-    let windowTop: CGFloat
-}
-
-/// Reads the system bar's frame on screen, from the navigation controller showing the page, and
-/// how far the page's own scroll view has scrolled from its top.
+/// Reads the enclosing window's top safe area, corner adaptation, and navigation bar geometry
+/// dynamically (adapting across iPhone, iPad, and iPhone Duo's vertical side column), watches the
+/// page's scroll view, and handles active-tab reselect scroll-to-top.
 private struct BarFrameProbe: UIViewRepresentable {
     /// The big title's appearances: a new one may come with a new scroll view.
     var showings = 0
-    let report: (ProbeReading) -> Void
+    /// Whether this page needs a native top-bar back button measurement (`detailPage(ownBack: true)`).
+    var needsBack = false
+    /// A tap on the tab already in use, and the tab this page belongs to.
+    var reselect: TabReselect?
+    var tabID: AppTab = .home
+    let report: (BarProbeReading) -> Void
     let scrolled: (CGFloat) -> Void
 
-    func makeUIView(context: Context) -> ProbeView { ProbeView(report: report, scrolled: scrolled) }
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView(report: report, scrolled: scrolled)
+        view.needsBack = needsBack
+        view.lastReselect = reselect?.count ?? 0
+        return view
+    }
 
     func updateUIView(_ view: ProbeView, context: Context) {
         view.report = report
         view.scrolled = scrolled
+        view.needsBack = needsBack
         view.measure()
+        if let reselect, reselect.count != view.lastReselect {
+            view.lastReselect = reselect.count
+            if reselect.tab == tabID {
+                view.scrollToTop()
+            }
+        }
         if view.showings != showings {
             view.showings = showings
             // The new scroll view joins the window after this update.
@@ -554,25 +515,47 @@ private struct BarFrameProbe: UIViewRepresentable {
     }
 
     final class ProbeView: UIView {
-        var report: (ProbeReading) -> Void
+        var report: (BarProbeReading) -> Void
         var scrolled: (CGFloat) -> Void
         var showings = 0
-        private var last: ProbeReading?
+        var needsBack = false
+        var lastReselect = 0
+        private var last: BarProbeReading?
         private weak var scroll: UIScrollView?
         private var watch: NSKeyValueObservation?
+        private weak var observedBar: UINavigationBar?
+        private var barHiddenWatch: NSKeyValueObservation?
+        private var barBoundsWatch: NSKeyValueObservation?
+        private var barTraitRegistration: (any UITraitChangeRegistration)?
+        private var backRetries = 0
+        private var backRetryPending = false
 
-        init(report: @escaping (ProbeReading) -> Void, scrolled: @escaping (CGFloat) -> Void) {
+        init(report: @escaping (BarProbeReading) -> Void, scrolled: @escaping (CGFloat) -> Void) {
             self.report = report
             self.scrolled = scrolled
             super.init(frame: .zero)
             isUserInteractionEnabled = false
+            if #available(iOS 27.1, *) {
+                barTraitRegistration = registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (view: ProbeView, _: UITraitCollection) in
+                    view.measure()
+                }
+            }
         }
 
         required init?(coder: NSCoder) { nil }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if window == nil {
+                barHiddenWatch = nil
+                barBoundsWatch = nil
+                observedBar = nil
+                backRetries = 0
+                backRetryPending = false
+                return
+            }
             measure()
+            DispatchQueue.main.async { [weak self] in self?.measure() }
         }
 
         override func layoutSubviews() {
@@ -580,14 +563,57 @@ private struct BarFrameProbe: UIViewRepresentable {
             measure()
         }
 
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            measure()
+        }
+
+        private func observeBar(_ bar: UINavigationBar) {
+            guard bar !== observedBar else { return }
+            observedBar = bar
+            backRetries = 0
+            barHiddenWatch = bar.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.measure() }
+            }
+            barBoundsWatch = bar.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.measure() }
+            }
+        }
+
         func measure() {
             guard let window else { return }
+            let barInSideColumn: Bool
+            if #available(iOS 27.1, *) {
+                barInSideColumn = traitCollection.verticalBarEdge != .unspecified
+            } else {
+                barInSideColumn = false
+            }
+            let cornerTop = window.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
             var next: UIResponder? = self
             while let responder = next {
                 if let controller = responder as? UIViewController, let bar = controller.navigationController?.navigationBar {
-                    let reading = ProbeReading(bar: bar.convert(bar.bounds, to: window), windowWidth: window.bounds.width,
-                                               windowTop: window.safeAreaInsets.top)
+                    observeBar(bar)
+                    let barHeight: CGFloat = (!bar.isHidden && !barInSideColumn && bar.bounds.height > 1) ? bar.bounds.height : 0
+                    let (backPoint, measuredBack) = Self.backCenter(in: bar)
+                    let reading = BarProbeReading(
+                        windowTop: window.safeAreaInsets.top,
+                        cornerTop: cornerTop,
+                        barHeight: barHeight,
+                        barInSideColumn: barInSideColumn,
+                        backInBar: backPoint
+                    )
                     follow(pageScroll(in: controller.view))
+                    if measuredBack || barHeight <= 1 {
+                        backRetries = 0
+                    } else if needsBack && !backRetryPending && backRetries < 6 {
+                        backRetryPending = true
+                        backRetries += 1
+                        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+                            guard let self else { return }
+                            self.backRetryPending = false
+                            self.measure()
+                        }
+                    }
                     guard reading != last else { return }
                     last = reading
                     let report = report
@@ -596,6 +622,30 @@ private struct BarFrameProbe: UIViewRepresentable {
                 }
                 next = responder.next
             }
+        }
+
+        private static func backCenter(in bar: UINavigationBar) -> (point: CGPoint, measured: Bool) {
+            let fallback = CGPoint(x: 38, y: 21.7)
+            guard !bar.isHidden, bar.bounds.width > 0, bar.bounds.height > 1 else { return (fallback, false) }
+            let isRTL = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            var best: (lead: CGFloat, center: CGPoint)?
+            var queue: [UIView] = bar.subviews
+            while !queue.isEmpty {
+                let view = queue.removeFirst()
+                guard !view.isHidden, view.alpha > 0.01 else { continue }
+                if let control = view as? UIControl, control.bounds.width >= 20, control.bounds.width <= 80, control.bounds.height >= 20 {
+                    let frame = control.convert(control.bounds, to: bar)
+                    let lead = isRTL ? bar.bounds.width - frame.midX : frame.midX
+                    if lead > 0, lead < bar.bounds.width * 0.45 {
+                        if best == nil || lead < best!.lead {
+                            best = (lead, CGPoint(x: lead, y: frame.midY))
+                        }
+                    }
+                }
+                queue.append(contentsOf: view.subviews)
+            }
+            if let best { return (best.center, true) }
+            return (fallback, false)
         }
 
         /// The page's own scroll view: the first one that scrolls up and down and is at least half
@@ -612,6 +662,12 @@ private struct BarFrameProbe: UIViewRepresentable {
                 queue.append(contentsOf: view.subviews)
             }
             return nil
+        }
+
+        /// Scrolls the page back to its top, as a second tap on the tab does on iOS.
+        func scrollToTop() {
+            guard let scroll else { return }
+            scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: true)
         }
 
         /// Watches a page's scroll view, reporting how far it has scrolled from its top; one that

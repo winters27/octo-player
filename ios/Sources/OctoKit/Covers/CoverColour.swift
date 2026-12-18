@@ -214,7 +214,11 @@ public func quarterSwatches(_ pixels: [UInt32], width: Int, most: Int = 3) -> [[
     let halfW = width / 2, halfH = height / 2
     return (0..<4).map { q in
         let x0 = (q % 2) * halfW, y0 = (q / 2) * halfH
-        let part = (0..<(halfW * halfH)).map { i in pixels[(y0 + i / halfW) * width + x0 + i % halfW] }
+        var part: [UInt32] = []
+        part.reserveCapacity(halfW * halfH)
+        for i in 0..<(halfW * halfH) {
+            part.append(pixels[(y0 + i / halfW) * width + x0 + i % halfW])
+        }
         return coverSwatches(part, step: 2, most: most)
     }
 }

@@ -27,8 +27,10 @@ struct LibraryView: View {
     @Environment(ServerDownloads.self) private var serverDownloads
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
+    @Environment(\.duoFold) private var fold
     @State private var language = LanguageState.shared
     @State private var recent: [LibraryAlbum] = []
+    @State private var gridWidth: CGFloat = 390
 
     var body: some View {
         let _ = language.locale
@@ -57,14 +59,17 @@ struct LibraryView: View {
                     .buttonStyle(SqueezeStyle())
                 }
                 if !recent.isEmpty {
+                    let grid = AdaptiveGrid.layout(containerWidth: Double(gridWidth), fold: fold)
+                    let step = max(1, grid.columns)
                     SectionTitle(language.t("library.recently_added")).padding(.top, 24)
-                    ForEach(Array(stride(from: 0, to: recent.count, by: 2)), id: \.self) { start in
+                    ForEach(Array(stride(from: 0, to: recent.count, by: step)), id: \.self) { start in
                         HStack(alignment: .top, spacing: 14) {
-                            GridAlbumCard(album: recent[start])
-                            if start + 1 < recent.count {
-                                GridAlbumCard(album: recent[start + 1])
-                            } else {
-                                Color.clear.frame(maxWidth: .infinity)
+                            ForEach(start..<(start + step), id: \.self) { index in
+                                if index < recent.count {
+                                    GridAlbumCard(album: recent[index])
+                                } else {
+                                    Color.clear.frame(maxWidth: .infinity)
+                                }
                             }
                         }
                         .padding(.horizontal, 20)
@@ -73,6 +78,7 @@ struct LibraryView: View {
                 }
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .inlineTitle(language.t("nav.library"))
         .barClearance()
         .libraryRefreshable {}
@@ -196,9 +202,14 @@ struct AlbumsView: View {
     @Environment(LibraryState.self) private var state
     @Environment(LibraryActions.self) private var actions
     @Environment(Router.self) private var router
+    @Environment(\.duoFold) private var fold
     @State private var sorted: Sorted<LibraryAlbum>?
+    @State private var gridWidth: CGFloat = 390
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
+    private var columns: [GridItem] {
+        let count = AdaptiveGrid.layout(containerWidth: Double(gridWidth), fold: fold).columns
+        return Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: count)
+    }
 
     var body: some View {
         let order = state.order(.albums)
@@ -236,6 +247,7 @@ struct AlbumsView: View {
                     }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .letterRail(sorted?.headings, count: sorted?.items.count ?? 0, byName: order.by.byName) { index in
                 if let items = sorted?.items, let headings = sorted?.headings {
                     let runs = letterRuns(headings)
@@ -354,8 +366,13 @@ struct FavoritesView: View {
     /// The orders the lists shown are in.
     @State private var songsOrder: ListOrder?
     @State private var favoritesOrder: ListOrder?
+    @State private var gridWidth: CGFloat = 390
+    @Environment(\.duoFold) private var fold
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
+    private var columns: [GridItem] {
+        let count = AdaptiveGrid.layout(containerWidth: Double(gridWidth), fold: fold).columns
+        return Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: count)
+    }
 
     /// Liked songs sit in a list, for their swipes; albums and artists in a plain scroll.
     var body: some View {
@@ -386,8 +403,8 @@ struct FavoritesView: View {
             }
         }
         .barClearance()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .inlineTitle("Favorites")
-        .backStopsPicking()
         .selectableSongs(state.pickables(songs ?? []), tracks: songs ?? [])
         .libraryRefreshable {}
         .task(id: "\(library.stamp(.library, .likes, .favorites))|\(state.order(.liked).by.id)|\(state.order(.liked).descending)|\(state.order(.favorites).by.id)|\(state.order(.favorites).descending)") {

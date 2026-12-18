@@ -20,13 +20,26 @@ final class ThemeState {
     private(set) var playerOpen = false
 
     @ObservationIgnored private var cached: (key: PaletteKey, palette: ResolvedPalette)?
-    @ObservationIgnored private weak var scene: UIWindowScene?
-    @ObservationIgnored private weak var toastWindow: UIWindow?
-    @ObservationIgnored private var traitRegistration: (any UITraitChangeRegistration)?
+    @ObservationIgnored private var scenes: [ObjectIdentifier: SceneEntry] = [:]
+    @ObservationIgnored private var disconnectObserver: NSObjectProtocol?
     @ObservationIgnored private var launchCovered = false
+
+    private struct SceneEntry {
+        weak var scene: UIWindowScene?
+        weak var toastWindow: UIWindow?
+        var traitRegistration: (any UITraitChangeRegistration)?
+    }
 
     private init() {
         deviceDark = UITraitCollection.current.userInterfaceStyle != .light
+        disconnectObserver = NotificationCenter.default.addObserver(
+            forName: UIScene.didDisconnectNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let scene = note.object as? UIWindowScene else { return }
+            MainActor.assumeIsolated {
+                _ = self?.scenes.removeValue(forKey: ObjectIdentifier(scene))
+            }
+        }
     }
 
     /// The four stored theme fields.
@@ -61,23 +74,32 @@ final class ThemeState {
         styleWindows()
     }
 
-    /// Follows the phone's light or dark mode through `scene`, and styles its windows.
+    /// Follows the device's light or dark mode through each attached `scene`, and styles its windows.
     func attach(_ scene: UIWindowScene) {
-        if self.scene !== scene {
-            self.scene = scene
+        let key = ObjectIdentifier(scene)
+        if scenes[key]?.traitRegistration == nil {
             deviceChanged(scene.traitCollection.userInterfaceStyle != .light)
-            traitRegistration = scene.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (scene: UIWindowScene, _: UITraitCollection) in
+            let reg = scene.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (scene: UIWindowScene, _: UITraitCollection) in
                 MainActor.assumeIsolated {
                     ThemeState.shared.deviceChanged(scene.traitCollection.userInterfaceStyle != .light)
                 }
             }
+            var entry = scenes[key] ?? SceneEntry()
+            entry.scene = scene
+            entry.traitRegistration = reg
+            scenes[key] = entry
         }
         styleWindows()
     }
 
-    /// The message window, which goes dark while the full player is open.
+    /// The message window for a scene, which goes dark while the full player is open.
     func adoptToast(_ window: UIWindow) {
-        toastWindow = window
+        guard let scene = window.windowScene else { return }
+        let key = ObjectIdentifier(scene)
+        var entry = scenes[key] ?? SceneEntry(scene: scene)
+        entry.scene = scene
+        entry.toastWindow = window
+        scenes[key] = entry
         styleWindows()
     }
 
@@ -87,15 +109,26 @@ final class ThemeState {
         styleWindows()
     }
 
-    /// Sets each window of the scene light or dark: the theme's kind, or the phone's own while
-    /// Match the system is on; the message window dark while the full player is open.
+    /// Sets each window of every attached scene light or dark: the theme's kind, or the device's own
+    /// while Match the system is on; the message window dark while the full player is open.
     func styleWindows() {
-        guard let scene else { return }
         let settings = themes
         let style: UIUserInterfaceStyle = settings.match ? .unspecified : (active.light ? .light : .dark)
-        for window in scene.windows {
-            let wanted: UIUserInterfaceStyle = window === toastWindow && playerOpen ? .dark : style
-            if window.overrideUserInterfaceStyle != wanted { window.overrideUserInterfaceStyle = wanted }
+        let page = UIColor(resolved.color(.background))
+        scenes = scenes.filter { $0.value.scene != nil }
+        for entry in scenes.values {
+            guard let scene = entry.scene else { continue }
+            let toastWindow = entry.toastWindow
+            for window in scene.windows {
+                let wanted: UIUserInterfaceStyle = window === toastWindow && playerOpen ? .dark : style
+                if window.overrideUserInterfaceStyle != wanted { window.overrideUserInterfaceStyle = wanted }
+                // The page's own color behind the app view, so no part of the main window shows
+                // black. Overlay windows (the status bar over the player, the message window) stay
+                // clear, or they would cover the whole screen with this color.
+                if window !== toastWindow, window.windowLevel == .normal, window.backgroundColor != page {
+                    window.backgroundColor = page
+                }
+            }
         }
     }
 
@@ -136,7 +169,7 @@ struct KeepTheme: ViewModifier {
             .overlay { LaunchFade() }
             .background { ThemeWindowProbe() }
             .onChange(of: art, initial: true) { _, seed in theme.see(art: seed) }
-            .onChange(of: WindowStyleAsk(themes: prefs.themes, active: theme.active), initial: true) { _, _ in theme.styleWindows() }
+            .onChange(of: WindowStyleAsk(themes: prefs.themes, active: theme.active, page: palette.page), initial: true) { _, _ in theme.styleWindows() }
     }
 
     /// The cover's most vivid color, or none for music without artwork or before it is read.
@@ -148,6 +181,7 @@ struct KeepTheme: ViewModifier {
     private struct WindowStyleAsk: Equatable {
         let themes: ThemeSettings
         let active: ThemeChoice
+        let page: UInt32
     }
 }
 

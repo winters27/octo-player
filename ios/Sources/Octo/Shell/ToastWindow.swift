@@ -17,7 +17,8 @@ final class ToastSpot {
 /// for a moment after it leaves, on its place), and the status bar follows the app under it.
 @MainActor
 final class ToastWindow {
-    private static var shared: ToastWindow?
+    private static var byScene: [ObjectIdentifier: ToastWindow] = [:]
+    private static var disconnectObserver: NSObjectProtocol?
     private let window: ToastPassWindow
 
     private init(scene: UIWindowScene, below: UIWindow, router: Router) {
@@ -38,10 +39,25 @@ final class ToastWindow {
         ThemeState.shared.adoptToast(window)
     }
 
-    /// Puts the window up once, over the window `below` of the app.
+    /// Puts the window up once per scene, over the window `below` of the app.
     static func install(over below: UIWindow, router: Router) {
-        guard shared == nil, let scene = below.windowScene else { return }
-        shared = ToastWindow(scene: scene, below: below, router: router)
+        guard let scene = below.windowScene else { return }
+        if disconnectObserver == nil {
+            disconnectObserver = NotificationCenter.default.addObserver(
+                forName: UIScene.didDisconnectNotification, object: nil, queue: .main
+            ) { note in
+                guard let disconnected = note.object as? UIWindowScene else { return }
+                MainActor.assumeIsolated {
+                    if let removed = byScene.removeValue(forKey: ObjectIdentifier(disconnected)) {
+                        removed.window.isHidden = true
+                        removed.window.rootViewController = nil
+                    }
+                }
+            }
+        }
+        let key = ObjectIdentifier(scene)
+        guard byScene[key] == nil else { return }
+        byScene[key] = ToastWindow(scene: scene, below: below, router: router)
     }
 }
 
@@ -113,7 +129,7 @@ extension ToastWindow {
     /// What the message window does with a tap on a pill's place 0.3 s and 0.7 s after the pill
     /// has gone, in words.
     static func lateTapCheck(router: Router) async -> String {
-        guard let window = shared?.window, let spot = window.spot else { return "No message window" }
+        guard let window = byScene.values.first?.window, let spot = window.spot else { return "No message window" }
         router.show("Checking a late tap")
         while spot.frame == nil { try? await Task.sleep(for: .milliseconds(50)) }
         while spot.frame != nil { try? await Task.sleep(for: .milliseconds(50)) }
