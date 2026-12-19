@@ -280,6 +280,7 @@ struct PageTopLayoutTests {
         // Frame 1 applies seeded probeTop = 124; scroll view reports adjustedContentInset = 124
         layout.updateScroll(offset: 0, insetTop: 124)
         layout.recordHeaderSlot(minY: 147.8, leading: 0, appliedTop: 124)
+        let epochBefore = layout.slotEpoch
 
         // Probe sees Search's still-hidden bar (barHeight = 0) before toolbar unhides
         layout.apply(BarProbeMetrics(
@@ -291,14 +292,60 @@ struct PageTopLayoutTests {
             backInBarY: 21.7
         ))
         #expect(layout.staleScrollInsetTop == 124)
+        #expect(layout.slotEpoch > epochBefore, "clearing headerSlotY must advance slotEpoch so onGeometryChange re-emits")
 
         // Next runloop turn: bar unhides (barHeight = 54 -> probeTop = 124) while scrollInsetTop
-        // is ALREADY 124. staleScrollInsetTop MUST clear so measurement does not deadlock.
+        // is ALREADY 124. staleScrollInsetTop clears and advanced slotEpoch forces SwiftUI to
+        // re-emit LocalHeaderSlot even though (147.8, 0, 124) matches frame 1's coordinates.
         layout.apply(Self.iphonePortraitBar)
         #expect(layout.staleScrollInsetTop == nil)
         layout.recordHeaderSlot(minY: 147.8, leading: 0, appliedTop: 124)
         #expect(abs((layout.headerGap ?? -1) - 23.8) < 0.01)
         #expect(abs(layout.contentTop - 95.4) < 0.01)
+        #expect(layout.settled)
+    }
+
+    @Test func landscapeFavoritesSwapAdvancesSlotEpochAfterShrinkInsetSettles() {
+        var layout = PageTopLayout(hasBack: true, titleBesideBack: true)
+        layout.lineHeight = 62.3
+        layout.lineInHeader = 27.1
+        layout.titleSize = 32
+        let landscape = BarProbeMetrics(
+            windowTop: 0,
+            cornerTop: 0,
+            barHeight: 32,
+            barInSideColumn: false,
+            backInBarX: 38,
+            backInBarY: 16,
+            backMeasured: true
+        )
+        layout.apply(landscape)
+        layout.updateScroll(offset: 0, insetTop: 40)
+        // Settled on .albums ScrollView (headerGap = 8.0 -> contentTop = 43.2 > probeTop 40)
+        layout.recordHeaderSlot(minY: 48.0, leading: 0, appliedTop: 40)
+        #expect(abs((layout.headerGap ?? -1) - 8.0) < 0.01)
+        #expect(abs(layout.contentTop - 43.2) < 0.01)
+
+        // Swap to .songs LibraryList -> resetScrollContainer marks 43.2 stale
+        layout.resetScrollContainer()
+        #expect(layout.staleScrollInsetTop != nil)
+        #expect(abs((layout.staleScrollInsetTop ?? 0) - 43.2) < 0.01)
+
+        // New LibraryList lays out at post-shrink minY = 63.8 before async updateScroll(0, 40) arrives
+        layout.recordHeaderSlot(minY: 63.8, leading: 0, appliedTop: 40)
+        #expect(layout.headerGap == nil)
+        let epochBeforeInset = layout.slotEpoch
+
+        // Async updateScroll(0, 40) clears staleScrollInsetTop AND advances slotEpoch so SwiftUI
+        // re-emits the settled slot cleanly instead of stranding headerSlotY == nil
+        layout.updateScroll(offset: 0, insetTop: 40)
+        #expect(layout.staleScrollInsetTop == nil)
+        #expect(layout.slotEpoch > epochBeforeInset)
+
+        // Post-settle re-emission triggered by slotEpoch measures exact gap 23.8
+        layout.recordHeaderSlot(minY: 63.8, leading: 0, appliedTop: 40)
+        #expect(abs((layout.headerGap ?? -1) - 23.8) < 0.01)
+        #expect(abs(layout.contentTop - (16.0 - 27.1 + 62.3 - 23.8)) < 0.01)
         #expect(layout.settled)
     }
 
@@ -346,8 +393,10 @@ struct PageTopLayoutTests {
         let pageHeader = try MemorySourceTests.code("Octo/Shell/PageHeader.swift")
         #expect(pageFrame.contains(".coordinateSpace(.named(PageBar.space))"))
         #expect(pageFrame.contains(".environment(\\.pageAppliedTop, appliedContentTop)"))
+        #expect(pageFrame.contains(".environment(\\.pageSlotEpoch, top.slotEpoch)"))
         #expect(pageFrame.contains("\\.adjustedContentInset"))
         #expect(pageHeader.contains("@Environment(\\.pageAppliedTop)"))
+        #expect(pageHeader.contains("@Environment(\\.pageSlotEpoch)"))
         #expect(pageHeader.contains(".named(PageBar.space)"))
         #expect(!pageHeader.contains("top.headerSlotTop = top.contentTop"))
     }

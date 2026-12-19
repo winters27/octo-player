@@ -18,6 +18,7 @@ struct PageHeader: View {
     var holdsHeight = false
     @Environment(PageTop.self) private var top: PageTop?
     @Environment(\.pageAppliedTop) private var appliedTop
+    @Environment(\.pageSlotEpoch) private var slotEpoch
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var width: CGFloat = 0
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 32
@@ -37,6 +38,8 @@ struct PageHeader: View {
 
     var body: some View {
         let isRTL = layoutDirection == .rightToLeft
+        let currentAppliedTop = appliedTop
+        let currentSlotEpoch = slotEpoch
         // On a pushed page with a horizontal top bar the header takes no height: its line is drawn
         // just above its place, and the page starts where that puts the title on the button's middle.
         VStack(alignment: .leading, spacing: 0) {
@@ -48,7 +51,8 @@ struct PageHeader: View {
                     return LocalHeaderSlot(
                         minY: frame.minY,
                         leading: bounds.map { isRTL ? max(0, $0.width - frame.maxX) : max(0, frame.minX) },
-                        appliedTop: appliedTop
+                        appliedTop: currentAppliedTop,
+                        slotEpoch: currentSlotEpoch
                     )
                 } action: { slot in
                     top?.recordHeaderSlot(minY: slot.minY, leading: slot.leading, appliedTop: slot.appliedTop)
@@ -107,6 +111,7 @@ struct PageHeader: View {
         let minY: CGFloat
         let leading: CGFloat?
         let appliedTop: CGFloat
+        let slotEpoch: Int
     }
 
     /// The room before the button's place, so the button's middle sits where the bar puts it.

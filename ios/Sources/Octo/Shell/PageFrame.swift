@@ -244,12 +244,23 @@ private struct PageAppliedTopKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
+private struct PageSlotEpochKey: EnvironmentKey {
+    static let defaultValue: Int = 0
+}
+
 extension EnvironmentValues {
     /// The exact `contentTop` value `PageBar` passed to `.safeAreaPadding` / `.offset` for this
     /// layout pass, so `PageHeader` never pairs an older geometry frame with a newer `top.contentTop`.
     var pageAppliedTop: CGFloat {
         get { self[PageAppliedTopKey.self] }
         set { self[PageAppliedTopKey.self] = newValue }
+    }
+
+    /// Monotonic invalidation counter advanced whenever `PageTop` discards a stored header slot,
+    /// forcing SwiftUI `onGeometryChange` to re-report even when coordinates coalesce back to prior values.
+    var pageSlotEpoch: Int {
+        get { self[PageSlotEpochKey.self] }
+        set { self[PageSlotEpochKey.self] = newValue }
     }
 }
 
@@ -306,6 +317,7 @@ final class PageTop {
     var backInBar: CGPoint { CGPoint(x: layout.backInBarX, y: layout.backInBarY) }
     var headerGap: CGFloat? { layout.headerGap.map { CGFloat($0) } }
     var headerLeft: CGFloat { CGFloat(layout.headerLeft) }
+    var slotEpoch: Int { layout.slotEpoch }
     var headerHoldsHeight: Bool {
         get { layout.headerHoldsHeight }
         set { layout.headerHoldsHeight = newValue }
@@ -464,6 +476,7 @@ struct PageBar: ViewModifier {
         content
             .environment(top)
             .environment(\.pageAppliedTop, appliedContentTop)
+            .environment(\.pageSlotEpoch, top.slotEpoch)
             // While the title shares the button's line it sits where the band would soften it.
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(top.showsBackRoom && !top.gone, for: .top)

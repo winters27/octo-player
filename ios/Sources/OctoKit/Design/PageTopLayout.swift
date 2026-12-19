@@ -50,6 +50,7 @@ public struct PageTopLayout: Equatable, Sendable {
     public var headerHoldsHeight = false
     public var headerSlotY: Double?
     public var headerSlotAppliedTop: Double?
+    public var slotEpoch: Int = 0
     public var headerGap: Double?
     public var lineHeight: Double?
     public var lineInHeader: Double?
@@ -138,8 +139,7 @@ public struct PageTopLayout: Equatable, Sendable {
             headerGap = nil
         }
         if headerGap == nil && abs(oldAppliedTop - contentTop) > 0.5 {
-            headerSlotY = nil
-            headerSlotAppliedTop = nil
+            invalidateHeaderSlot()
             if let insetTop = scrollInsetTop, abs(insetTop - max(0, contentTop)) > 0.5 {
                 staleScrollInsetTop = insetTop
             } else {
@@ -154,8 +154,7 @@ public struct PageTopLayout: Equatable, Sendable {
     public mutating func resetScrollContainer() {
         let oldAppliedTop = contentTop
         headerGap = nil
-        headerSlotY = nil
-        headerSlotAppliedTop = nil
+        invalidateHeaderSlot()
         scrollInsetTop = nil
         staleScrollInsetTop = (showsBackRoom && oldAppliedTop > probeTop + 0.5) ? oldAppliedTop : nil
         scrolled = 0
@@ -191,14 +190,22 @@ public struct PageTopLayout: Equatable, Sendable {
         if let stale = staleScrollInsetTop {
             if insetTop == nil || abs((insetTop ?? 0) - stale) > 0.5 {
                 staleScrollInsetTop = nil
-                if let slotY = headerSlotY, let appliedTop = headerSlotAppliedTop,
-                   abs(appliedTop - probeTop) < 0.5, slotY >= stale - 0.5, stale > probeTop + 0.5 {
-                    headerSlotY = nil
-                    headerSlotAppliedTop = nil
+                if stale > probeTop + 0.5 {
+                    invalidateHeaderSlot()
                 }
             }
         }
         measureGap()
+    }
+
+    /// Clears stored slot readings and advances `slotEpoch` so SwiftUI `onGeometryChange` is
+    /// guaranteed to re-emit even if `appliedTop` and `minY` return to previously seen values.
+    private mutating func invalidateHeaderSlot() {
+        if headerSlotY != nil || headerSlotAppliedTop != nil {
+            headerSlotY = nil
+            headerSlotAppliedTop = nil
+            slotEpoch &+= 1
+        }
     }
 
     /// Measures `headerGap` once the header has laid out at rest under `probeTop` with the scroll
