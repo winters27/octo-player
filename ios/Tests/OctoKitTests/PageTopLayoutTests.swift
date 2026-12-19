@@ -174,11 +174,55 @@ struct PageTopLayoutTests {
         #expect(layout.headerGap == nil)
 
         // Once scrollInsetTop updates to 124 and cell 0 lays out at 147.8, gap measures cleanly
+        let epochBefore = layout.slotEpoch
         layout.updateScroll(offset: 0, insetTop: 124)
         #expect(layout.staleScrollInsetTop == nil)
+        #expect(layout.slotEpoch > epochBefore, "clearing staleScrollInsetTop invalidates any slot recorded while stale")
         layout.recordHeaderSlot(minY: 147.8, leading: 0, appliedTop: 124)
         #expect(abs((layout.headerGap ?? -1) - 23.8) < 0.01)
         #expect(abs(layout.contentTop - 95.4) < 0.01)
+    }
+
+    @Test func duoOpenToLandscapeSmallGrowInvalidatesPreGrowSlot() {
+        var layout = PageTopLayout(hasBack: true, titleBesideBack: true)
+        layout.lineHeight = 62.3
+        layout.lineInHeader = 27.1
+        layout.titleSize = 32
+
+        layout.apply(BarProbeMetrics(
+            windowTop: 0,
+            cornerTop: 16,
+            barHeight: 0,
+            barInSideColumn: true,
+            backInBarX: 38,
+            backInBarY: 21.7
+        ))
+        layout.updateScroll(offset: 0, insetTop: 16)
+
+        // Fold directly into compact landscape cover screen (probeTop = 40; delta = 24 <= gap 23.8 + 0.5)
+        layout.apply(BarProbeMetrics(
+            windowTop: 0,
+            cornerTop: 0,
+            barHeight: 32,
+            barInSideColumn: false,
+            backInBarX: 38,
+            backInBarY: 16,
+            backMeasured: true
+        ))
+        #expect(layout.staleScrollInsetTop == 16)
+
+        // Pre-grow LibraryList slot (16 + 23.8 = 39.8) arrives before updateScroll(0, 40)
+        layout.recordHeaderSlot(minY: 39.8, leading: 0, appliedTop: 40)
+        #expect(layout.headerGap == nil)
+        let epochBefore = layout.slotEpoch
+
+        // updateScroll clears staleScrollInsetTop AND invalidates the stale 39.8 slot (no false 0 gap)
+        layout.updateScroll(offset: 0, insetTop: 40)
+        #expect(layout.headerGap == nil)
+        #expect(layout.slotEpoch > epochBefore)
+
+        layout.recordHeaderSlot(minY: 63.8, leading: 0, appliedTop: 40)
+        #expect(abs((layout.headerGap ?? -1) - 23.8) < 0.01)
     }
 
     @Test func scrollContainerSwapResetsHeaderGapBetweenScrollViewAndLibraryList() {
@@ -391,6 +435,7 @@ struct PageTopLayoutTests {
     @Test func pageFrameAndHeaderUsePageLocalCoordinateSpaceAndAppliedTopEnvironment() throws {
         let pageFrame = try MemorySourceTests.code("Octo/Shell/PageFrame.swift")
         let pageHeader = try MemorySourceTests.code("Octo/Shell/PageHeader.swift")
+        #expect(pageFrame.contains("@ObservationIgnored private var layout: PageTopLayout"))
         #expect(pageFrame.contains(".coordinateSpace(.named(PageBar.space))"))
         #expect(pageFrame.contains(".environment(\\.pageAppliedTop, appliedContentTop)"))
         #expect(pageFrame.contains(".environment(\\.pageSlotEpoch, top.slotEpoch)"))

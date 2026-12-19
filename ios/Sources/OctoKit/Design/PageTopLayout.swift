@@ -190,9 +190,7 @@ public struct PageTopLayout: Equatable, Sendable {
         if let stale = staleScrollInsetTop {
             if insetTop == nil || abs((insetTop ?? 0) - stale) > 0.5 {
                 staleScrollInsetTop = nil
-                if stale > probeTop + 0.5 {
-                    invalidateHeaderSlot()
-                }
+                invalidateHeaderSlot()
             }
         }
         measureGap()

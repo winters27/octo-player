@@ -277,7 +277,61 @@ struct PageFrame: Equatable {
 @MainActor
 @Observable
 final class PageTop {
-    private var layout: PageTopLayout
+    /// View-facing snapshot of `PageTopLayout`. High-frequency scratch fields (`scrolled`,
+    /// `scrollInsetTop`, `headerSlotY`) stay `@ObservationIgnored` inside `layout` so scrolling at
+    /// 120Hz never triggers `@Observable` invalidations on `PageBar` or its child views.
+    private struct ObservedLayout: Equatable {
+        let windowMeasured: Bool
+        let status: Double
+        let cornerTop: Double
+        let barHeight: Double
+        let barInSideColumn: Bool
+        let backInBarX: Double
+        let backInBarY: Double
+        let headerGap: Double?
+        let headerLeft: Double
+        let slotEpoch: Int
+        let headerHoldsHeight: Bool
+        let lineHeight: Double?
+        let lineInHeader: Double?
+        let titleSize: Double?
+        let waited: Bool
+        let showsBackRoom: Bool
+        let contentTop: Double
+        let settled: Bool
+        let nameLine: Double
+        let barBottom: Double
+        let topInset: Double
+        let backY: Double
+
+        init(_ layout: PageTopLayout) {
+            self.windowMeasured = layout.windowMeasured
+            self.status = layout.status
+            self.cornerTop = layout.cornerTop
+            self.barHeight = layout.barHeight
+            self.barInSideColumn = layout.barInSideColumn
+            self.backInBarX = layout.backInBarX
+            self.backInBarY = layout.backInBarY
+            self.headerGap = layout.headerGap
+            self.headerLeft = layout.headerLeft
+            self.slotEpoch = layout.slotEpoch
+            self.headerHoldsHeight = layout.headerHoldsHeight
+            self.lineHeight = layout.lineHeight
+            self.lineInHeader = layout.lineInHeader
+            self.titleSize = layout.titleSize
+            self.waited = layout.waited
+            self.showsBackRoom = layout.showsBackRoom
+            self.contentTop = layout.contentTop
+            self.settled = layout.settled
+            self.nameLine = layout.nameLine
+            self.barBottom = layout.barBottom
+            self.topInset = layout.topInset
+            self.backY = layout.backY
+        }
+    }
+
+    @ObservationIgnored private var layout: PageTopLayout
+    private var observed: ObservedLayout
     /// The page's whole extent on screen (kept for `FirstRowMark` and `PageBarReadout`).
     var page: PageFrame?
     /// The page's name for the bar: its own, from `inlineTitle`, else its big title's.
@@ -305,45 +359,75 @@ final class PageTop {
             initial.seed(from: cached)
         }
         self.layout = initial
+        self.observed = ObservedLayout(initial)
+    }
+
+    private func syncObserved() {
+        let next = ObservedLayout(layout)
+        if next != observed { observed = next }
     }
 
     var hasBack: Bool { layout.hasBack }
     var titleBesideBack: Bool { layout.titleBesideBack }
-    var windowMeasured: Bool { layout.windowMeasured }
-    var status: CGFloat { CGFloat(layout.status) }
-    var cornerTop: CGFloat { CGFloat(layout.cornerTop) }
-    var barHeight: CGFloat { CGFloat(layout.barHeight) }
-    var barInSideColumn: Bool { layout.barInSideColumn }
-    var backInBar: CGPoint { CGPoint(x: layout.backInBarX, y: layout.backInBarY) }
-    var headerGap: CGFloat? { layout.headerGap.map { CGFloat($0) } }
-    var headerLeft: CGFloat { CGFloat(layout.headerLeft) }
-    var slotEpoch: Int { layout.slotEpoch }
+    var windowMeasured: Bool { observed.windowMeasured }
+    var status: CGFloat { CGFloat(observed.status) }
+    var cornerTop: CGFloat { CGFloat(observed.cornerTop) }
+    var barHeight: CGFloat { CGFloat(observed.barHeight) }
+    var barInSideColumn: Bool { observed.barInSideColumn }
+    var backInBar: CGPoint { CGPoint(x: observed.backInBarX, y: observed.backInBarY) }
+    var headerGap: CGFloat? { observed.headerGap.map { CGFloat($0) } }
+    var headerLeft: CGFloat { CGFloat(observed.headerLeft) }
+    var slotEpoch: Int { observed.slotEpoch }
     var headerHoldsHeight: Bool {
-        get { layout.headerHoldsHeight }
-        set { layout.headerHoldsHeight = newValue }
+        get { observed.headerHoldsHeight }
+        set {
+            guard layout.headerHoldsHeight != newValue else { return }
+            layout.headerHoldsHeight = newValue
+            syncObserved()
+        }
     }
     var lineHeight: CGFloat? {
-        get { layout.lineHeight.map { CGFloat($0) } }
-        set { layout.lineHeight = newValue.map { Double($0) } }
+        get { observed.lineHeight.map { CGFloat($0) } }
+        set {
+            let next = newValue.map { Double($0) }
+            guard layout.lineHeight != next else { return }
+            layout.lineHeight = next
+            syncObserved()
+        }
     }
     var lineInHeader: CGFloat? {
-        get { layout.lineInHeader.map { CGFloat($0) } }
-        set { layout.lineInHeader = newValue.map { Double($0) } }
+        get { observed.lineInHeader.map { CGFloat($0) } }
+        set {
+            let next = newValue.map { Double($0) }
+            guard layout.lineInHeader != next else { return }
+            layout.lineInHeader = next
+            syncObserved()
+        }
     }
     var titleSize: CGFloat? {
-        get { layout.titleSize.map { CGFloat($0) } }
-        set { layout.titleSize = newValue.map { Double($0) } }
+        get { observed.titleSize.map { CGFloat($0) } }
+        set {
+            let next = newValue.map { Double($0) }
+            guard layout.titleSize != next else { return }
+            layout.titleSize = next
+            syncObserved()
+        }
     }
     var scrolled: CGFloat { CGFloat(layout.scrolled) }
     var waited: Bool {
-        get { layout.waited }
-        set { layout.waited = newValue }
+        get { observed.waited }
+        set {
+            guard layout.waited != newValue else { return }
+            layout.waited = newValue
+            syncObserved()
+        }
     }
 
     /// Applies a fresh window/bar reading, invalidating `headerGap` when the bar's visibility or
     /// mode changes while at rest.
     func apply(_ reading: BarProbeReading) {
         layout.apply(reading.metrics)
+        syncObserved()
         updateGone()
     }
 
@@ -355,6 +439,7 @@ final class PageTop {
             leading: leading.map { Double($0) },
             appliedTop: Double(appliedTop)
         )
+        syncObserved()
         updateGone()
     }
 
@@ -364,6 +449,7 @@ final class PageTop {
         let nextInset = insetTop.map { Double($0) }
         guard nextOffset != layout.scrolled || nextInset != layout.scrollInsetTop else { return }
         layout.updateScroll(offset: nextOffset, insetTop: nextInset)
+        syncObserved()
         updateGone()
     }
 
@@ -371,11 +457,12 @@ final class PageTop {
     /// containers (such as `ScrollView` <-> `LibraryList` in `FavoritesView`).
     func resetScrollContainer() {
         layout.resetScrollContainer()
+        syncObserved()
         updateGone()
     }
 
     /// True while a horizontal top navigation bar holds the back button beside this page's title.
-    var showsBackRoom: Bool { layout.showsBackRoom }
+    var showsBackRoom: Bool { observed.showsBackRoom }
 
     /// A height read on screen, in the page's own points (used by `FirstRowMark`).
     func own(_ y: CGFloat) -> CGFloat {
@@ -384,22 +471,22 @@ final class PageTop {
     }
 
     /// The system back button's middle inside the window.
-    var back: CGPoint { CGPoint(x: layout.backInBarX, y: layout.backY) }
+    var back: CGPoint { CGPoint(x: observed.backInBarX, y: observed.backY) }
 
     /// The system bar's bottom.
-    var barBottom: CGFloat { CGFloat(layout.barBottom) }
+    var barBottom: CGFloat { CGFloat(observed.barBottom) }
 
     /// Top inset when no title sits beside a top-bar back button (respects Duo vertical corner adaptation).
-    var topInset: CGFloat { CGFloat(layout.topInset) }
+    var topInset: CGFloat { CGFloat(observed.topInset) }
 
     /// Where the page's scrolling content starts.
-    var contentTop: CGFloat { CGFloat(layout.contentTop) }
+    var contentTop: CGFloat { CGFloat(observed.contentTop) }
 
     /// Whether the page can be shown where it belongs.
-    var settled: Bool { layout.settled }
+    var settled: Bool { observed.settled }
 
     /// The line the big title's capitals reach when the bar names the page.
-    var nameLine: CGFloat { CGFloat(layout.nameLine) }
+    var nameLine: CGFloat { CGFloat(observed.nameLine) }
 
     /// What the bar's title shows: the page's name once the big title has gone, and nothing
     /// before, since a named bar softens everything under it, line one too.
