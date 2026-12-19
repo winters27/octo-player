@@ -4,7 +4,7 @@ import Foundation
 /// as markdown. Both are rewritten with each update.
 public enum WhatsNew {
     /// The one line the card on Home shows. Kept short.
-    public static let summary = "Streaming format chooser, Tailscale cellular fix, faster UI"
+    public static let summary = "Octo Connect, native iOS 26 nav, iPad & iPhone Duo layouts"
 
     /// Whether the card about what is new should show: once after each new version, not again
     /// for a later build of the same version (TestFlight raises the build on every upload), and
@@ -26,22 +26,20 @@ public enum WhatsNew {
     }
 
     public static let notes = """
-    **Pick your streaming format**, **reliable Tailscale on cellular**, and **faster, smoother screens**.
+    **Octo Connect across your devices**, **native iOS 26 navigation**, and **full iPad and iPhone Duo layouts**.
 
-    ## Playback
+    ## New
 
-    - **Streaming format chooser.** Pick Opus, AAC, or MP3 for smaller streams on mobile data, with smooth seeking anywhere in the song.
-    - **Smoother everywhere.** Faster launch, lazy scrolling on large lists and grids, and a resting player background while paused.
+    - **Octo Connect & Play separately.** Open Devices in the player to see your other Octo devices signed into the same server. Control another device without moving audio, continue what's playing on this device with artwork, queue, and clear takeover feedback (even when a song takes a moment to start), or switch on **Play separately** so multiple devices can play their own music at the same time.
+    - **Native iOS 26 navigation, iPad, and iPhone Duo.** Native navigation bars with edge-swipe back and translucent Queue cards while keeping Octo's floating Liquid Glass bar, wide adaptive grids and readable layouts on iPad, and fold-aware layouts on iPhone Duo.
+    - **Headset resume window.** Choose how long Octo waits before headset play stops resuming (5 min, 10 min, 30 min, 1 hour, or Always) in Settings > Playback.
+    - **Expanded Siri & Shortcuts actions.** New Shortcuts actions for Shazam/search/add to library, adding or removing playlist songs, managing the queue, setting a sleep timer, downloading albums, and composable play actions.
 
-    ## Library
+    ## Improved and fixed
 
-    - **Album covers fixed.** Artwork stays visible across grids, lists, and the player with faster fallback when covers update.
-    - **Complete artist pages.** With the newest Octo server, open artist pages fill in more albums without moving your place.
-
-    ## Your server
-
-    - **Tailscale on cellular.** Fixed Tailscale addresses failing on mobile data and improved Wi-Fi to cellular handoffs.
-    - **Smarter sign-in.** Octo finds HTTPS or HTTP automatically and asks before using plain HTTP over the internet.
-    - **Koito and Maloja.** Send your plays straight to your own ListenBrainz-compatible server.
+    - **Redesigned Family and Bring your music flows.** Cleaner invite, remove, and leave dialogs plus clearer step-by-step TuneMyMusic import guidance.
+    - **Smart and read-only server playlists.** Grouped cleanly without broken edit or delete actions.
+    - **Playback and library fixes.** Fixed lyrics toggle blank and streaked frames, playlist download counts, missing album tracks filling in as they arrive, radio discovery balance, and steadier Top Charts playback under YouTube rate limits.
+    - **About license viewer.** Read Octo's license directly in Settings > About.
     """
 }

@@ -14,7 +14,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 // The one line the card on Home shows. Kept short.
-const val WhatsNewSummary = "Streaming format chooser, faster apps, fixed Android Auto art"
+const val WhatsNewSummary = "Octo Connect, Material You custom colors, cleaner Family & imports"
 
 // What this update brings, part by part, as markdown in the app's assets.
 // Rewrite it with each update.
