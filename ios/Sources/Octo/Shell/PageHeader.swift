@@ -17,6 +17,8 @@ struct PageHeader: View {
     /// one): the page then starts high enough for the line to sit on the button.
     var holdsHeight = false
     @Environment(PageTop.self) private var top: PageTop?
+    @Environment(\.pageAppliedTop) private var appliedTop
+    @Environment(\.pageSlotEpoch) private var slotEpoch
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var width: CGFloat = 0
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 32
@@ -36,17 +38,24 @@ struct PageHeader: View {
 
     var body: some View {
         let isRTL = layoutDirection == .rightToLeft
+        let currentAppliedTop = appliedTop
+        let currentSlotEpoch = slotEpoch
         // On a pushed page with a horizontal top bar the header takes no height: its line is drawn
         // just above its place, and the page starts where that puts the title on the button's middle.
         VStack(alignment: .leading, spacing: 0) {
             Color.clear
                 .frame(height: 0)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place in
-                    if let top {
-                        top.headerLeft = top.ownLeading(place, isRTL: isRTL)
-                        top.headerSlotTop = top.contentTop
-                        top.headerSlot = place.minY
-                    }
+                .onGeometryChange(for: LocalHeaderSlot.self) { proxy in
+                    let frame = proxy.frame(in: .named(PageBar.space))
+                    let bounds = proxy.bounds(of: .named(PageBar.space))
+                    return LocalHeaderSlot(
+                        minY: frame.minY,
+                        leading: bounds.map { isRTL ? max(0, $0.width - frame.maxX) : max(0, frame.minX) },
+                        appliedTop: currentAppliedTop,
+                        slotEpoch: currentSlotEpoch
+                    )
+                } action: { slot in
+                    top?.recordHeaderSlot(minY: slot.minY, leading: slot.leading, appliedTop: slot.appliedTop)
                 }
             if showsBack && !holdsHeight {
                 line
@@ -97,6 +106,13 @@ struct PageHeader: View {
     }
 
     nonisolated private static let space = "pageHeader"
+
+    private struct LocalHeaderSlot: Equatable {
+        let minY: CGFloat
+        let leading: CGFloat?
+        let appliedTop: CGFloat
+        let slotEpoch: Int
+    }
 
     /// The room before the button's place, so the button's middle sits where the bar puts it.
     private var roomLead: CGFloat { max(0, (top?.backInBar.x ?? 38) - barButtonSide / 2 - (top?.headerLeft ?? 0)) }
