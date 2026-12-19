@@ -62,6 +62,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.lyrics.LookDial
 import app.winters.octo.lyrics.Lyrics
 import app.winters.octo.lyrics.LyricsLook
@@ -427,7 +428,7 @@ private fun LineNode(
 }
 
 private fun describe(line: SyncLine): String = when {
-    line.isInterlude -> "Instrumental"
+    line.isInterlude -> OctoStrings.t("lyrics.instrumental")
     else -> listOfNotNull(line.text, line.translation).joinToString(". ")
 }
 

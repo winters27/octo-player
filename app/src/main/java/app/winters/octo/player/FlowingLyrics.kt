@@ -78,6 +78,7 @@ import androidx.compose.ui.util.lerp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.lyrics.LookDial
 import app.winters.octo.lyrics.Lyrics
 import app.winters.octo.lyrics.LyricsLook
@@ -452,7 +453,7 @@ private val copyScope = CanvasDrawScope()
 
 // What a line reads as, aloud.
 private fun describe(line: SyncLine): String = when {
-    line.isInterlude -> "Instrumental"
+    line.isInterlude -> OctoStrings.t("lyrics.instrumental")
     else -> listOfNotNull(line.text, line.translation).joinToString(". ")
 }
 

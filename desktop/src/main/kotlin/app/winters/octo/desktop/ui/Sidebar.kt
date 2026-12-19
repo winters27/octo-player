@@ -112,25 +112,28 @@ import app.winters.octo.desktop.playlists.SidebarPicks
 import app.winters.octo.desktop.playlists.SidebarPlaylistRow
 import app.winters.octo.desktop.playlists.sidebarPlaylistRows
 import app.winters.octo.desktop.playlists.songsFor
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playlists.PlaylistFolderTree
 import app.winters.octo.playlists.PlaylistFolderWords
 
-// A place in the sidebar: the page, its name and icon.
-private class Place(val page: Page, val label: String, val icon: ImageVector)
+// A place in the sidebar: the page, its localized key and icon.
+private class Place(val page: Page, val labelKey: String, val icon: ImageVector) {
+    val label: String get() = OctoStrings.t(labelKey)
+}
 
 private val LibraryPlaces = listOf(
-    Place(Page.Songs, "Songs", OctoIcons.Songs),
-    Place(Page.Albums, "Albums", OctoIcons.Album),
-    Place(Page.Artists, "Artists", OctoIcons.Artist),
-    Place(Page.Genres, "Genres", OctoIcons.Genres),
-    Place(Page.Folders, "Folders", OctoIcons.Folder),
-    Place(Page.LibraryHealth, "Library health", OctoIcons.Check),
+    Place(Page.Songs, "library.songs", OctoIcons.Songs),
+    Place(Page.Albums, "library.albums", OctoIcons.Album),
+    Place(Page.Artists, "library.artists", OctoIcons.Artist),
+    Place(Page.Genres, "library.genres", OctoIcons.Genres),
+    Place(Page.Folders, "library.folders", OctoIcons.Folder),
+    Place(Page.LibraryHealth, "library.health", OctoIcons.Check),
 )
 
 private val YourPlaces = listOf(
-    Place(Page.Favourites, "Favorites", OctoIcons.Like),
-    Place(Page.History, "Recently played", OctoIcons.History),
-    Place(Page.RecentlyAdded, "Recently added", OctoIcons.AddToLibrary),
+    Place(Page.Favourites, "library.favorites", OctoIcons.Like),
+    Place(Page.History, "library.recently_played", OctoIcons.History),
+    Place(Page.RecentlyAdded, "library.recently_added", OctoIcons.AddToLibrary),
 )
 
 // The sidebar: part of the frame's glass, down the left from the title bar
@@ -164,33 +167,33 @@ fun Sidebar(
         if (rail) RailSearch(app) else OmniField(app, Modifier.fillMaxWidth(), active = !app.inSettings)
         Spacer(Modifier.height(Space.S))
         LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list) {
-            item(key = "home") { NavRow("Home", OctoIcons.Home, lit == SidebarItem.Top(Page.Home), rail) { go(Page.Home) } }
+            item(key = "home") { NavRow(OctoStrings.t("nav.home"), OctoIcons.Home, lit == SidebarItem.Top(Page.Home), rail) { go(Page.Home) } }
             // The charts, from an Octo server that has them; asked once per server.
             val charts = app.search?.charts
             if (charts != null) {
                 item(key = "charts-ask") { LaunchedEffect(charts) { charts.check() } }
                 if (charts.offered == true) {
-                    item(key = "charts") { NavRow("Charts", OctoIcons.Star, lit == SidebarItem.Top(Page.Charts), rail) { go(Page.Charts) } }
+                    item(key = "charts") { NavRow(OctoStrings.t("nav.charts"), OctoIcons.Star, lit == SidebarItem.Top(Page.Charts), rail) { go(Page.Charts) } }
                 }
             }
-            group(app, "library", "Library", rail, frame.foldedGroups) {
+            group(app, "library", OctoStrings.t("nav.library"), rail, frame.foldedGroups) {
                 LibraryPlaces.forEach { place ->
-                    item(key = "p:${place.label}") { NavRow(place.label, place.icon, lit == SidebarItem.Top(place.page), rail) { go(place.page) } }
+                    item(key = "p:${place.labelKey}") { NavRow(place.label, place.icon, lit == SidebarItem.Top(place.page), rail) { go(place.page) } }
                 }
             }
-            group(app, "yours", "Your music", rail, frame.foldedGroups) {
+            group(app, "yours", OctoStrings.t("library.your_music"), rail, frame.foldedGroups) {
                 YourPlaces.forEach { place ->
-                    item(key = "p:${place.label}") { NavRow(place.label, place.icon, lit == SidebarItem.Top(place.page), rail) { go(place.page) } }
+                    item(key = "p:${place.labelKey}") { NavRow(place.label, place.icon, lit == SidebarItem.Top(place.page), rail) { go(place.page) } }
                 }
                 // Live radio from the radio catalog, on any server.
-                item(key = "p:live-radio") { NavRow(LIVE_RADIO, OctoIcons.Radio, lit == SidebarItem.Top(Page.LiveRadio), rail) { go(Page.LiveRadio) } }
+                item(key = "p:live-radio") { NavRow(OctoStrings.t("nav.live_radio"), OctoIcons.Radio, lit == SidebarItem.Top(Page.LiveRadio), rail) { go(Page.LiveRadio) } }
                 // Only an Octo server imports; the page itself says when one is too old to.
                 if (app.connection?.isOcto == true) {
-                    item(key = "p:imports") { NavRow("Import", OctoIcons.Download, lit == SidebarItem.Top(Page.Imports), rail) { go(Page.Imports) } }
+                    item(key = "p:imports") { NavRow(OctoStrings.t("nav.bring_music"), OctoIcons.Download, lit == SidebarItem.Top(Page.Imports), rail) { go(Page.Imports) } }
                 }
                 // Only while the server has Family on.
                 if (app.connection?.family == true) {
-                    item(key = "p:family") { NavRow(FAMILY, OctoIcons.Family, lit == SidebarItem.Top(Page.Family), rail) { go(Page.Family) } }
+                    item(key = "p:family") { NavRow(OctoStrings.t("nav.family"), OctoIcons.Family, lit == SidebarItem.Top(Page.Family), rail) { go(Page.Family) } }
                 }
             }
             val pinned = frame.pinnedPlaylists
@@ -211,7 +214,7 @@ fun Sidebar(
             group(
                 app,
                 "playlists",
-                "Playlists",
+                OctoStrings.t("nav.playlists"),
                 rail,
                 frame.foldedGroups,
                 action = {
@@ -247,7 +250,7 @@ fun Sidebar(
         DownloadsRow(app, rail)
         // Sound opens Settings on its Sound page, and is lit while that shows.
         val onSound = app.inSettings && app.settingsUi.page == SettingsKey.Sound
-        NavRow("Sound", OctoIcons.Sound, onSound, rail, modifier = soundRow?.let { Modifier.focusRequester(it) } ?: Modifier) { app.openSettings(SettingsKey.Sound) }
+        NavRow(OctoStrings.t("nav.sound"), OctoIcons.Sound, onSound, rail, modifier = soundRow?.let { Modifier.focusRequester(it) } ?: Modifier) { app.openSettings(SettingsKey.Sound) }
         // A small dot while an update waits to go in, the news itself in
         // Settings > About, or while a newer Octo waits for the server, in Settings > Servers.
         val serverUpdate = serverUpdateWaits(app)
@@ -257,7 +260,7 @@ fun Sidebar(
             else -> null
         }
         NavRow(
-            "Settings",
+            OctoStrings.t("nav.settings"),
             OctoIcons.Settings,
             lit == SidebarItem.Top(Page.Settings) && !onSound,
             rail,

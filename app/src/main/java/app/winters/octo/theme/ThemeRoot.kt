@@ -31,8 +31,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.winters.octo.design.LocalThemeWrapper
-import app.winters.octo.design.OctoTheme
+import app.winters.octo.design.material.MaterialAwareTheme
 import app.winters.octo.design.ProvideOctoTheme
+import app.winters.octo.i18n.LanguageStore
+import app.winters.octo.i18n.LocalLanguageStore
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.settings.AccentSeed
 import app.winters.octo.ui.settings.AccentViewModel
 
@@ -48,7 +52,11 @@ val LocalActiveTheme = staticCompositionLocalOf { ThemeChoice.Octo }
 // Whether the phone itself is in dark mode, for Match.
 val LocalDeviceDark = staticCompositionLocalOf { true }
 
-private val MaterialWrapper: @Composable (@Composable () -> Unit) -> Unit = { inner -> OctoTheme(inner) }
+// The playing cover's color for Material You's From the album art (or the
+// cached color from the last run before extraction finishes).
+val LocalMaterialArtSeed = staticCompositionLocalOf<Int?> { null }
+
+private val MaterialWrapper: @Composable (@Composable () -> Unit) -> Unit = { inner -> MaterialAwareTheme(inner) }
 
 // Draws everything inside in the theme showing, with the accent chosen, and
 // is the one writer of the window: its background and the bars. `launchFade`
@@ -59,6 +67,7 @@ fun ThemeRoot(
     store: ThemeStore,
     launchFade: Boolean,
     accent: AccentViewModel = hiltViewModel(),
+    languages: LanguageStore? = null,
     content: @Composable () -> Unit,
 ) {
     val settings by store.settings.collectAsState()
@@ -75,15 +84,21 @@ fun ThemeRoot(
     val glass = tinted ?: seen.glass
     val art = firstFrameArt(chosen, seeded, seen.art)
 
-    val palette = remember(active, choice, art, glass) { resolvePalette(active, choice, art, glass) }
+    val own = remember(active, choice, art, glass) { resolvePalette(active, choice, art, glass) }
+    val look by store.look.collectAsState()
+    val materialColor by store.materialColor.collectAsState()
+    val materialArt = firstFrameMaterialArt(materialColor.choice, seeded, seen.art)
+    val kit = if (look == AppLook.Material) rememberMaterialKit(materialColor, materialArt, deviceDark) else null
+    val palette = kit?.palette ?: own
 
     // What the first frame of the next run draws with, once the player's
-    // settings are read. With From the album art and no cover yet, the cover
-    // seen last time stays.
-    LaunchedEffect(loaded, choice, seed, glass) {
+    // settings are read. With From the album art (in Octo or Material You) and
+    // no cover yet, the cover seen last time stays.
+    LaunchedEffect(loaded, choice, seed, glass, look, materialColor.choice) {
         if (!loaded) return@LaunchedEffect
         val kept = store.seen.art
-        store.see(AccentSeen(choice, if (choice == AccentChoice.FromArt) seed ?: kept else null, glass))
+        val keepArt = choice == AccentChoice.FromArt || materialColor.choice == MaterialColorChoice.FromArt
+        store.see(AccentSeen(choice, if (keepArt) seed ?: kept else null, glass))
     }
 
     val activity = LocalContext.current.findActivity()
@@ -105,13 +120,16 @@ fun ThemeRoot(
 
     CompositionLocalProvider(
         LocalThemeStore provides store,
+        LocalLanguageStore provides languages,
+        LocalOctoStrings provides OctoStrings.current,
         LocalActiveTheme provides active,
         LocalDeviceDark provides deviceDark,
+        LocalMaterialArtSeed provides materialArt,
         LocalBarRequest provides request,
         LocalThemeWrapper provides MaterialWrapper,
     ) {
         Box(Modifier.fillMaxSize()) {
-            ProvideOctoTheme(palette) { content() }
+            ProvideOctoTheme(palette, kit) { content() }
             if (fade.value > 0f) {
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }.background(Color(LAUNCH_PAGE)))
             }
@@ -123,6 +141,12 @@ fun ThemeRoot(
 // is read and its cover worked out, until then the one seen last time.
 internal fun firstFrameArt(chosen: AccentChoice?, seeded: AccentSeed, seenArt: Int?): Int? =
     if (chosen != null && seeded.seedKnown) seeded.argb else seenArt
+
+internal fun firstFrameMaterialArt(choice: MaterialColorChoice, seeded: AccentSeed, seenArt: Int?): Int? = when {
+    choice != MaterialColorChoice.FromArt -> null
+    seeded.seedKnown -> seeded.argb
+    else -> seenArt
+}
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

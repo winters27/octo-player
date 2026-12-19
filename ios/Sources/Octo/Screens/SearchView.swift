@@ -20,8 +20,12 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 0) {
             // The field in the title's place, then one line: the kinds as a menu, then Library
             // songs only. Keystrokes only invalidate `SearchField`.
-            SearchField(model: model, focused: $focused)
-                .padding(.top, 8)
+            HStack(spacing: 10) {
+                SearchField(model: model, focused: $focused)
+                DevicesButton()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
             SearchFiltersLine(model: model)
             SearchResultsBody(model: model, focused: $focused, listWidth: listWidth)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -53,13 +57,15 @@ struct SearchView: View {
 private struct SearchField: View {
     @Bindable var model: SearchModel
     var focused: FocusState<Bool>.Binding
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let placeholder = language.t("search.ios_placeholder")
         let empty = model.text.isEmpty
         HStack(spacing: 0) {
             ZStack(alignment: .leading) {
                 if empty {
-                    Text("Songs, albums, artists")
+                    Text(placeholder)
                         .font(.octoBody)
                         .foregroundStyle(OctoColor.textMuted)
                         .lineLimit(1)
@@ -74,7 +80,7 @@ private struct SearchField: View {
                     .submitLabel(.search)
                     .focused(focused)
                     .onSubmit { focused.wrappedValue = false }
-                    .accessibilityLabel("Songs, albums, artists")
+                    .accessibilityLabel(placeholder)
             }
             if !empty {
                 Button { model.text = "" } label: {
@@ -85,7 +91,7 @@ private struct SearchField: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                .accessibilityLabel(language.t("search.clear"))
             }
         }
         .padding(.leading, 14)
@@ -102,7 +108,6 @@ private struct SearchField: View {
                 .strokeBorder(OctoColor.accent.opacity(focused.wrappedValue ? 0.60 : 0), lineWidth: 1.5)
         }
         .animation(.easeOut(duration: 0.2), value: focused.wrappedValue)
-        .padding(.horizontal, 20)
     }
 }
 
@@ -110,22 +115,24 @@ private struct SearchField: View {
 private struct SearchFiltersLine: View {
     @Bindable var model: SearchModel
     @Environment(Session.self) private var session
+    @State private var language = LanguageState.shared
 
     private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
 
     var body: some View {
+        let _ = language.locale
         // Library songs only moves into More on a phone with no room for it.
         ControlLine(fills: false, overflow: libraryOnlyOverflow) {
             // The five kinds do not fit on one line on the smallest phone, so they are a menu.
             Menu {
-                Picker("Show", selection: $model.filter) {
+                Picker(language.t("search.show"), selection: $model.filter) {
                     ForEach(SearchFilter.allCases, id: \.self) { kind in Text(kind.label).tag(kind) }
                 }
                 .pickerStyle(.inline)
             } label: {
                 ChoiceChip(text: model.filter.label)
             }
-            .accessibilityLabel("Show \(model.filter.label)")
+            .accessibilityLabel(language.t("search.show_filter", ["filter": model.filter.label]))
         } actions: {
             EmptyView()
         }
@@ -137,10 +144,11 @@ private struct SearchFiltersLine: View {
     private var libraryOnlyOverflow: [LineOverflow] {
         guard model.signedIn, session.outsideMusic.showsOutside else { return [] }
         let on = libraryOnly
+        let label = language.t("settings.library_only")
         return [LineOverflow("libraryOnly", priority: 1, trailing: true) {
-            OnOffChip(text: LibraryOnlyWords.setting, on: on) { AppSettings.shared.setLibraryOnly(!on) }
+            OnOffChip(text: label, on: on) { AppSettings.shared.setLibraryOnly(!on) }
         } row: {
-            Toggle(LibraryOnlyWords.setting, isOn: Binding(get: { on }, set: { AppSettings.shared.setLibraryOnly($0) }))
+            Toggle(label, isOn: Binding(get: { on }, set: { AppSettings.shared.setLibraryOnly($0) }))
         }]
     }
 }
@@ -153,12 +161,15 @@ private struct SearchResultsBody: View {
     @Environment(Session.self) private var session
     @Environment(Accounts.self) private var accounts
     @Environment(Discovery.self) private var discovery
+    @Environment(\.duoFold) private var fold
+    @State private var language = LanguageState.shared
     @AppStorage(SearchModel.hintAddedKey) private var hintAdded = false
     @AppStorage(SearchModel.hintShownKey) private var hintShown = 0
 
     private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
 
     var body: some View {
+        let _ = language.locale
         VStack(alignment: .leading, spacing: 0) {
             if model.showsLiveRadio { liveRadioRow }
             content
@@ -177,8 +188,8 @@ private struct SearchResultsBody: View {
                     .octoGlass(Circle())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Live radio near you").font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary)
-                    Text("Stations on the air around you").font(.octoCaption).foregroundStyle(OctoColor.textMuted)
+                    Text(language.t("radio.live_near_title")).font(.octoBodySmall).foregroundStyle(OctoColor.textPrimary)
+                    Text(language.t("radio.near_subtitle")).font(.octoCaption).foregroundStyle(OctoColor.textMuted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
@@ -218,16 +229,16 @@ private struct SearchResultsBody: View {
             if !model.recent.isEmpty || chart != nil {
                 recentList
             } else {
-                SearchHint(text: model.signedIn ? "Search your music and discover more" : "Search the music on your phone")
+                SearchHint(text: language.t(model.signedIn ? "search.discover_prompt" : "search.phone_prompt"))
             }
         } else if let found = model.results {
             if found.isEmpty && online.showsNothing {
-                SearchHint(text: "No results for \"\(model.settledText)\"")
+                SearchHint(text: language.t("search.no_results", ["query": model.settledText]))
             } else {
                 resultsList(found, online)
             }
         } else {
-            SearchHint(text: model.signedIn ? "Search your music and discover more" : "Search the music on your phone")
+            SearchHint(text: language.t(model.signedIn ? "search.discover_prompt" : "search.phone_prompt"))
         }
     }
 
@@ -237,7 +248,7 @@ private struct SearchResultsBody: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if !model.recent.isEmpty {
-                    TitleRow(title: "Recent searches", action: "Clear all") { model.forgetAll() }
+                    TitleRow(title: language.t("search.recent"), action: language.t("search.clear_all")) { model.forgetAll() }
                 }
                 ForEach(model.recent, id: \.self) { query in
                     HStack(spacing: 0) {
@@ -270,7 +281,7 @@ private struct SearchResultsBody: View {
                     .transition(.opacity)
                 }
                 if let chart {
-                    rankedSection("chart", "Popular right now", chart, shown: topChartShown, open: chartOpen,
+                    rankedSection("chart", language.t("search.popular_now"), chart, shown: topChartShown, open: chartOpen,
                                   withArtist: true, spaced: !model.recent.isEmpty)
                 }
             }
@@ -278,7 +289,7 @@ private struct SearchResultsBody: View {
             .padding(.top, 12)
             .padding(.bottom, 140)
         }
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var chartOpen: Binding<Bool> { Binding(get: { model.chartOpen }, set: { model.chartOpen = $0 }) }
@@ -299,7 +310,7 @@ private struct SearchResultsBody: View {
             }
             .contentMargins(.top, 12, for: .scrollContent)
             .barClearance()
-            .scrollDismissesKeyboard(.immediately)
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.filter) { _, _ in proxy.scrollTo("top", anchor: .top) }
         }
         // Songs from the library and from the server can be picked together.
@@ -331,7 +342,7 @@ private struct SearchResultsBody: View {
         let showsSongs = songsShown(library: found.songs.count, look: look)
         let firstIsArtists = !found.artists.isEmpty
         if !found.artists.isEmpty {
-            kindTitle("Artists", more: found.moreArtists, kind: .artists, spaced: false)
+            kindTitle(language.t("library.artists"), more: found.moreArtists, kind: .artists, spaced: false)
             SideScroller {
                 ForEach(found.artists) { artist in
                     ArtistCircle(id: artist.pageId(discovery.sourceId), name: artist.name, coverArt: coverId(of: artist.artwork),
@@ -345,15 +356,15 @@ private struct SearchResultsBody: View {
         }
         if showsSongs {
             let more = moreSongsThanShown(library: found.songs.count + (found.moreSongs ? 1 : 0), online: onlineSongs.count)
-            kindTitle("Songs", more: more, kind: .songs, spaced: firstIsArtists)
+            kindTitle(language.t("library.songs"), more: more, kind: .songs, spaced: firstIsArtists)
             songRows(found, limit: librarySongsShown, addSpace: online.wanted)
             outsideRows(look, kind: "songs", songs: Array(onlineSongs.prefix(onlineSongsShown)))
         }
         if let top {
-            rankedSection("top", "Top songs", top, shown: searchTopShown, open: topOpen, withArtist: false, spaced: true)
+            rankedSection("top", language.t("search.top_songs"), top, shown: searchTopShown, open: topOpen, withArtist: false, spaced: true)
         }
         if !found.albums.isEmpty || !onlineAlbums.isEmpty {
-            kindTitle("Albums", more: found.moreAlbums, kind: .albums, spaced: firstIsArtists || showsSongs || top != nil)
+            kindTitle(language.t("library.albums"), more: found.moreAlbums, kind: .albums, spaced: firstIsArtists || showsSongs || top != nil)
             SideScroller {
                 ForEach(found.albums) { album in
                     AlbumCard(album: album.asAlbum)
@@ -363,11 +374,11 @@ private struct SearchResultsBody: View {
             }
         }
         if !found.playlists.isEmpty {
-            kindTitle("Playlists", more: found.morePlaylists, kind: .playlists, spaced: true)
+            kindTitle(language.t("library.playlists"), more: found.morePlaylists, kind: .playlists, spaced: true)
             playlistRows(found)
         }
         if found.artists.isEmpty && !onlineArtists.isEmpty {
-            kindTitle("Artists", more: false, kind: .artists, spaced: true)
+            kindTitle(language.t("library.artists"), more: false, kind: .artists, spaced: true)
             SideScroller {
                 ForEach(onlineArtists) { artist in
                     OnlineArtistCircle(id: artist.id, name: artist.name, coverArt: coverId(of: artist.artwork)) { model.keepSearch() }
@@ -390,13 +401,13 @@ private struct SearchResultsBody: View {
         let shown = Array(found.songs.prefix(limit))
         let songs = found.songs.map(\.asSong)
         return ForEach(Array(shown.enumerated()), id: \.element.id) { position, track in
-            SongRow(song: songs[position], list: songs, position: position, offersAdd: addSpace, addSpace: addSpace,
+            SongRow(song: songs[position], list: songs, position: position, offersAdd: addSpace,
                     tap: { model.playSong(track) })
         }
     }
 
     private func kindTitle(_ text: String, more: Bool, kind: SearchFilter, spaced: Bool) -> some View {
-        TitleRow(title: text, action: more ? "See all" : nil, top: spaced ? 12 : 0) { model.filter = kind }
+        TitleRow(title: text, action: more ? language.t("action.see_all") : nil, top: spaced ? 12 : 0) { model.filter = kind }
     }
 
     /// All of one kind, as one list: rows for songs, artists and playlists, and covers two to a row
@@ -418,20 +429,25 @@ private struct SearchResultsBody: View {
             }
             outsideRows(online.look(count: artists.count), kind: "artists", songs: [])
         case .albums:
-            let width = max(100, (listWidth - 40 - 14) / 2)
+            let grid = AdaptiveGrid.layout(containerWidth: Double(listWidth), fold: fold)
+            let step = max(1, grid.columns)
+            let width = max(100, CGFloat(grid.cellWidth))
             let cards = found.albums.map { AlbumItem.library($0) } + ((finds?.partAlbums ?? []) + (finds?.albums ?? [])).map { AlbumItem.online($0) }
-            ForEach(Array(stride(from: 0, to: cards.count, by: 2)), id: \.self) { start in
+            ForEach(Array(stride(from: 0, to: cards.count, by: step)), id: \.self) { start in
                 HStack(alignment: .top, spacing: 14) {
-                    ForEach(cards[start..<min(start + 2, cards.count)]) { card in
-                        switch card {
-                        case .library(let album):
-                            AlbumCard(album: album.asAlbum, width: width)
-                                .simultaneousGesture(TapGesture().onEnded { model.keepSearch() })
-                        case .online(let album):
-                            OnlineAlbumCard(album: album, width: width) { model.keepSearch() }
+                    ForEach(start..<(start + step), id: \.self) { index in
+                        if index < cards.count {
+                            switch cards[index] {
+                            case .library(let album):
+                                AlbumCard(album: album.asAlbum, width: width)
+                                    .simultaneousGesture(TapGesture().onEnded { model.keepSearch() })
+                            case .online(let album):
+                                OnlineAlbumCard(album: album, width: width) { model.keepSearch() }
+                            }
+                        } else {
+                            Color.clear.frame(width: width, height: 1)
                         }
                     }
-                    if start + 1 >= cards.count { Spacer(minLength: 0) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 9)
@@ -454,7 +470,7 @@ private struct SearchResultsBody: View {
     @ViewBuilder
     private func rankedSection(_ key: String, _ title: String, _ list: RankedSongs<Song>, shown: Int, open: Binding<Bool>,
                                withArtist: Bool, spaced: Bool) -> some View {
-        let action: String? = list.songs.count <= shown ? nil : (open.wrappedValue ? "Show fewer" : "Show all")
+        let action: String? = list.songs.count <= shown ? nil : (open.wrappedValue ? language.t("action.show_less") : language.t("search.show_all"))
         TitleRow(title: title, action: action, top: spaced ? 12 : 0) { open.wrappedValue.toggle() }
         let about = [withArtist ? nil : list.artist, rankedBy(list.source)].compactMap { $0 }.joined(separator: " · ")
         if !about.isEmpty {
@@ -469,7 +485,7 @@ private struct SearchResultsBody: View {
         let all = list.songs.map(\.track)
         ForEach(Array(rows.enumerated()), id: \.element.track.id) { _, ranked in
             let index = list.songs.firstIndex { $0.track.id == ranked.track.id } ?? 0
-            SongRow(song: ranked.track, list: all, position: index, offersAdd: true, addSpace: true, rank: ranked.rank,
+            SongRow(song: ranked.track, list: all, position: index, offersAdd: true, rank: ranked.rank,
                     describe: { shownSong in
                         [withArtist && !(shownSong.artist ?? "").isEmpty ? shownSong.byline : nil,
                          rowAlbum(shownSong).isEmpty ? nil : rowAlbum(shownSong),
@@ -512,7 +528,7 @@ private struct SearchResultsBody: View {
                     .onAppear { model.hintSeen() }
             }
             ForEach(Array(songs.enumerated()), id: \.element.id) { position, song in
-                SongRow(song: song, list: songs, position: position, offersAdd: true, addSpace: true,
+                SongRow(song: song, list: songs, position: position, offersAdd: true,
                         tap: { model.playFound(song) })
                     .id("discover:\(song.id)")
             }
@@ -600,7 +616,7 @@ private struct OutsideLine: View {
                                  : look == .found ? AnyShapeStyle(OctoColor.textMuted) : AnyShapeStyle(OctoColor.textSecondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let retry {
-                Button("Try again", action: retry)
+                Button(OctoStrings.t("search.try_again"), action: retry)
                     .font(.octoBodySmall.weight(.semibold))
                     .foregroundStyle(OctoColor.accent)
                     .buttonStyle(.plain)

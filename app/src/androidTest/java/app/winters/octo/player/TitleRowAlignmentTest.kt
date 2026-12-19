@@ -33,7 +33,7 @@ class TitleRowAlignmentTest {
     @get:Rule
     val rule = createComposeRule()
 
-    private val style = OctoType.title.copy(fontWeight = FontWeight.Bold)
+    private val style = OctoType.headings.title.copy(fontWeight = FontWeight.Bold)
 
     private fun capMiddleAndButtons(name: String, artist: String?, scroll: Boolean): Pair<Float, List<Float>> {
         var layout: TextLayoutResult? by mutableStateOf(null)

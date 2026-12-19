@@ -15,6 +15,8 @@ import app.winters.octo.playback.StreamQuality
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.StreamPrefs
 import app.winters.octo.server.OutsideMusic
+import app.winters.octo.theme.MaterialColorChoice
+import app.winters.octo.theme.MaterialColorSettings
 import app.winters.octo.theme.ThemeChoice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,6 +50,26 @@ class SettingsSummariesTest {
         assertEquals("Octo · Subtle glow · Live background", appearanceSummary(ThemeChoice.Octo, AmbientPrefs(), liveBackground = true))
         assertEquals("Moss · No glow", appearanceSummary(ThemeChoice.Moss, AmbientPrefs(strength = AmbientStrength.Off), liveBackground = false))
         assertEquals("Paper · Rich glow", appearanceSummary(ThemeChoice.Paper, AmbientPrefs(strength = AmbientStrength.Rich), liveBackground = false))
+        assertEquals(
+            "Material You · Coral · Live background",
+            appearanceSummary(
+                ThemeChoice.Octo,
+                AmbientPrefs(),
+                liveBackground = true,
+                material = true,
+                materialColor = MaterialColorSettings(MaterialColorChoice.Coral),
+            ),
+        )
+        assertEquals(
+            "Material You · #E05A47",
+            appearanceSummary(
+                ThemeChoice.Octo,
+                AmbientPrefs(),
+                liveBackground = false,
+                material = true,
+                materialColor = MaterialColorSettings(MaterialColorChoice.Custom, 0xFFE05A47.toInt(), hasCustom = true),
+            ),
+        )
     }
 
     @Test

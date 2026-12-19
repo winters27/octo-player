@@ -174,7 +174,7 @@ struct JoinedFieldRow<After: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(revealed ? "Hide" : "Show")
+        .accessibilityLabel(revealed ? OctoStrings.t("signin.secret.hide") : OctoStrings.t("signin.secret.show"))
     }
 
     /// The eye's touch area reaches past its icon, so the icon itself ends on the rows' own edge.

@@ -30,7 +30,7 @@
 - **Honest labels.** A song you don't own is marked as such until you add it.
 - **Import your lists.** Bring playlists and liked songs from Spotify, Apple Music and more as a TuneMyMusic file, or add a public Spotify playlist or album link, to see what your library has of each list, keep one as a playlist, and let Octo fetch the rest a few songs an hour. On the desktop it is in the sidebar; on the phone, under Settings, Server. Needs an Octo with imports.
 
-These need an Octo server; the newest (streaming format chooser, complete artist pages, radio that starts right away, the radio slider, Fix this song) need Octo 2026.12.14 or newer.
+These need an Octo server; the newest (Octo Connect across devices, Play separately, streaming format chooser, complete artist pages, radio that starts right away, the radio slider, Fix this song) need Octo 2026.12.18 or newer.
 
 ## With any Subsonic server
 

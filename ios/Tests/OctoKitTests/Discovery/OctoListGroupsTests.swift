@@ -59,6 +59,14 @@ import Testing
         // A smart playlist and another's public one are read-only too, with ids of another shape.
         #expect(octoListGroup(list("b1c2-smart", "Top rated", readonly: true), listener: "sam") == nil)
         #expect(octoListGroup(list("17", "Road trip", readonly: false), listener: "sam") == nil)
+        // An Octo own-server smart playlist stays out of From Octo even if its id has Octo's shape.
+        let smartData = try! JSONSerialization.data(withJSONObject: [
+            "id": og(9), "name": "Deep Cuts Smart", "owner": "sam", "readonly": true, "octoSmart": true, "songCount": 12,
+        ])
+        let smart = try! JSONDecoder().decode(Playlist.self, from: smartData)
+        #expect(smart.octoSmart)
+        #expect(octoListGroup(smart, listener: "sam") == nil)
+        #expect(!opensAsServerList(smart, runsOcto: true, listener: "sam"))
         // Too short, a wrong lead, or a character that is not a letter or digit.
         #expect(octoListGroup(list("og123", "1990s Mix"), listener: "sam") == nil)
         #expect(octoListGroup(list("ox" + String(format: "%020d", 1), "1990s Mix"), listener: "sam") == nil)

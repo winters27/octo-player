@@ -43,6 +43,7 @@ import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.settings.AppSettings
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.desktop.settings.themes
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.ResolvedPalette
 import app.winters.octo.theme.ThemeChoice
@@ -59,7 +60,7 @@ internal fun ThemeRows(app: AppState, settings: AppSettings) {
     ThemeRow(themes.match, themes.light, themes.dark, showing.theme, settings.appearance.accent) { choice -> app.settings.pickTheme(choice) }
     val heard by (app.portal?.answered ?: Heard).collectAsState()
     val unsaid = app.os == DesktopOs.Linux && app.portal != null && !heard
-    SwitchRow(MATCH_THE_SYSTEM, matchHelp(themes) + if (unsaid) " $NO_DESKTOP_ANSWER" else "", themes.match) { on ->
+    SwitchRow(OctoStrings.t("settings.match_system"), matchHelp(themes) + if (unsaid) " $NO_DESKTOP_ANSWER" else "", themes.match, stable = MATCH_THE_SYSTEM) { on ->
         app.settings.setThemeMatch(on, app.theme.deviceDark.value)
     }
 }
@@ -91,8 +92,8 @@ internal fun ThemeRow(
         ThemeChoice.entries.forEach { choice ->
             val tag = when {
                 !match -> null
-                choice == day -> "Day"
-                choice == night -> "Night"
+                choice == day -> OctoStrings.t("theme.day")
+                choice == night -> OctoStrings.t("theme.night")
                 else -> null
             }
             OctoTooltip(choice.label, Modifier.weight(1f)) {

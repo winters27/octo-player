@@ -352,7 +352,7 @@ struct SecretEntry: View {
     var body: some View {
         SecretField(label: label, value: value, onChange: onChange, placeholder: placeholder, revealed: revealed,
                     contentType: contentType, submitLabel: submitLabel, onSubmit: onSubmit, focus: focus, field: field)
-        Button(revealed ? "Hide" : "Show") { revealed.toggle() }
+        Button(revealed ? OctoStrings.t("signin.secret.hide") : OctoStrings.t("signin.secret.show")) { revealed.toggle() }
             .font(.octoLabel)
             .foregroundStyle(OctoColor.accent)
             .buttonStyle(.plain)
@@ -681,7 +681,7 @@ struct FormSectionHead: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityHint(line)
-        .accessibilityValue(open ? "Expanded" : "Collapsed")
+        .accessibilityValue(open ? OctoStrings.t("signin.section.expanded") : OctoStrings.t("signin.section.collapsed"))
         .accessibilityAddTraits([.isHeader, .isButton])
     }
 }

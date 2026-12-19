@@ -35,6 +35,18 @@ struct OctoShortcuts: AppShortcutsProvider {
             "Start radio from \(\.$item) in \(.applicationName)",
             "Start \(\.$item) radio in \(.applicationName)",
         ], shortTitle: "Start radio", systemImageName: "dot.radiowaves.left.and.right")
+        AppShortcut(intent: AddSongToLibraryIntent(), phrases: [
+            "Add a song to \(.applicationName)",
+            "Save a song in \(.applicationName)",
+        ], shortTitle: "Add song", systemImageName: "plus.circle")
+        AppShortcut(intent: LikeCurrentSongIntent(), phrases: [
+            "Like this song in \(.applicationName)",
+            "Heart this song in \(.applicationName)",
+        ], shortTitle: "Like song", systemImageName: "heart")
+        AppShortcut(intent: SetSleepTimerIntent(), phrases: [
+            "Set a sleep timer in \(.applicationName)",
+            "Start sleep timer in \(.applicationName)",
+        ], shortTitle: "Sleep timer", systemImageName: "moon.zzz.fill")
     }
 }
 

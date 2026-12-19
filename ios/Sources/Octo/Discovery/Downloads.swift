@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import OctoKit
+import Synchronization
 
 // When to look for downloads in the library after asking for one, on a server that does not say
 // how its downloads are going: a little later, and once more for slow ones.
@@ -65,8 +66,14 @@ final class Downloads {
     /// What an add on a song found online does for the account in use. `AppParts` hands it the
     /// family's answer; until then it is the server's mode alone.
     @ObservationIgnored var outsideAdd: @MainActor () -> OutsideAdd
+    /// Ensures the Family plan has been loaded before background callers read `outsideAdd()`.
+    @ObservationIgnored var ensureFamilyPlan: @MainActor () async -> Void = {}
     /// Saves a song found online to Family's Saved, or takes it off.
     @ObservationIgnored var saveOutside: @MainActor (Song) -> Void = { _ in }
+    /// Idempotently saves a song found online to Family's Saved and awaits server confirmation.
+    @ObservationIgnored var saveOutsideAndWait: @MainActor (Song) async -> DownloadAskResult = { _ in
+        DownloadAskResult(asked: false, error: downloadServerUnreachable)
+    }
     /// Every find asked for, as the follower reads them, kept from the library database.
     @ObservationIgnored private var rows: [FindSong] = []
     /// Albums being asked for now: from the tap until the downloads list holds every song the add
@@ -94,6 +101,8 @@ final class Downloads {
     @ObservationIgnored private var failedBefore = Set<String>()
     @ObservationIgnored private var lastSource: String?
     @ObservationIgnored private var findsWatch: Watch<Int>?
+    @ObservationIgnored private var appForeground = false
+    @ObservationIgnored private var shortcutWatchers = 0
 
     /// A song Octo's admin pages list as downloaded.
     struct AdminDownload: Sendable {
@@ -132,6 +141,15 @@ final class Downloads {
     private var sourceInUse: String? { session.client == nil ? nil : session.active?.sourceId }
 
     func phase(_ songId: String) -> DownloadPhase { phases[findServerId(songId)] ?? .none }
+
+    /// The library track id an online find became, normalizing with `findServerId` so callers
+    /// passing either `"ext-123"` or `"find:ext-123"` match `adoptions`.
+    func adoptedId(for songId: String) -> String? {
+        let bare = findServerId(songId)
+        if let adopted = adoptions?[bare], !adopted.isEmpty { return adopted }
+        if let adopted = adoptions?[findId(bare)], !adopted.isEmpty { return adopted }
+        return nil
+    }
 
     /// Called after a song or an album was asked for, so the server downloads list looks now.
     @ObservationIgnored var onAsk: (@MainActor () -> Void)?
@@ -201,12 +219,58 @@ final class Downloads {
     /// A find's button is on screen until the answer is called, so its progress is asked for more
     /// often. A button on screen also means the app is in front.
     func showing(_ songId: String) -> @Sendable () -> Void {
-        tracker.foreground = true
+        appForeground = true
+        syncTrackerForeground()
         return tracker.show(findServerId(songId))
     }
 
+    /// Temporarily raises polling cadence while a background Shortcut awaits download adoption,
+    /// restoring `tracker.foreground` to the app's real foreground state when stopped.
+    func watchingForShortcut(_ songId: String) -> @Sendable () -> Void {
+        shortcutWatchers += 1
+        syncTrackerForeground()
+        let release = tracker.show(findServerId(songId))
+        let stopped = Mutex(false)
+        return { [weak self] in
+            let first = stopped.withLock { flag -> Bool in
+                if flag { return false }
+                flag = true
+                return true
+            }
+            guard first else { return }
+            release()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.shortcutWatchers = max(0, self.shortcutWatchers - 1)
+                self.syncTrackerForeground()
+            }
+        }
+    }
+
     /// Whether the app is in front. The server is asked less often while it is not.
-    func setForeground(_ front: Bool) { tracker.foreground = front }
+    func setForeground(_ front: Bool) {
+        appForeground = front
+        syncTrackerForeground()
+    }
+
+    private func syncTrackerForeground() {
+        tracker.foreground = appForeground || shortcutWatchers > 0
+    }
+
+    /// Adds a song found online for a background Shortcut: loads Family permissions first, then
+    /// downloads, idempotently saves to Family Saved, or refuses honestly.
+    func addOutsideForShortcut(_ song: Song) async -> DownloadAskResult {
+        await ensureFamilyPlan()
+        let add = outsideAdd()
+        switch outsideRoute(add) {
+        case .askDownload:
+            return await requestResult(OutsideDownloadOk(), song)
+        case .toggleSave:
+            return await saveOutsideAndWait(song)
+        case .refuse:
+            return DownloadAskResult(asked: false, error: nil, refusal: refusalNote(outsideMusic, add))
+        }
+    }
 
     /// Adds a song found online the way this account adds one: asks the server to download it,
     /// saves it to Family's Saved, or asks nothing and says why. A download that failed is asked
@@ -240,6 +304,34 @@ final class Downloads {
             return false
         }
         return await addAlbum(OutsideDownloadOk(), albumId, title: title, songs: songs)
+    }
+
+    /// Adds a whole album found online for a background Shortcut without phone-only UI toasts.
+    /// Loads Family permissions first, enforces `albumAddShown`, fetches tracks, and requests the album.
+    func addOutsideAlbumForShortcut(_ albumId: String, title: String, songs: () async throws -> [Song]) async -> DownloadAskResult {
+        await ensureFamilyPlan()
+        let add = outsideAdd()
+        guard albumAddShown(add) else {
+            return DownloadAskResult(asked: false, error: nil, refusal: refusalNote(outsideMusic, add))
+        }
+        guard askingAlbums.insert(albumId).inserted else {
+            return DownloadAskResult(asked: true, error: nil)
+        }
+        defer { askingAlbums.remove(albumId) }
+        let all: [Song]
+        do {
+            all = try await songs()
+        } catch {
+            return DownloadAskResult(asked: false, error: userMessage(error))
+        }
+        guard let walked = albumWalk(all, arrived: { state($0) == .done }) else {
+            return DownloadAskResult(asked: false, error: "Album \"\(title)\" has no downloadable songs.")
+        }
+        let outcome = await requestAlbumResult(OutsideDownloadOk(), albumId, songs: all, title: title)
+        guard outcome.asked else { return outcome }
+        expectedAlbums[albumId] = walked
+        refreshAlbums()
+        return outcome
     }
 
     /// Asks the server to download one find, returning whether it was asked and any plain error.

@@ -3,8 +3,10 @@ package app.winters.octo.offline
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.Cache
+import app.winters.octo.subsonic.gateway.ServerErrorAnswer
 import app.winters.octo.subsonic.gateway.SignInPageAnswer
 import app.winters.octo.subsonic.gateway.looksLikeHtmlFile
+import app.winters.octo.subsonic.gateway.looksLikeSubsonicAnswer
 import java.io.File
 
 // Songs, covers, loops and downloads were once kept whatever the server's
@@ -48,4 +50,11 @@ internal fun Cache.dropHtmlCopies(): Int = keys.toList().count { key ->
 // HTML page: a sign-in page's answer in place of the song.
 internal fun refuseHtmlStart(first: ByteArray, length: Int) {
     if (looksLikeHtmlFile(first.copyOf(minOf(length, HTML_SNIFF_BYTES)))) throw SignInPageAnswer(null, 200)
+}
+
+// Refuses the first bytes of a song being downloaded when they are the
+// server's Subsonic error, so the song counts as one that could not
+// download rather than a kept file of the error's words.
+internal fun refuseServerErrorStart(first: ByteArray, length: Int) {
+    if (looksLikeSubsonicAnswer(first.copyOf(minOf(length, HTML_SNIFF_BYTES)))) throw ServerErrorAnswer()
 }

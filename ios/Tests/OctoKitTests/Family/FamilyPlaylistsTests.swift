@@ -110,4 +110,9 @@ import Testing
         #expect(playlistAccess(owner: "alex", readonly: false, username: "", me: me()) == own)
         #expect(playlistAccess(owner: "Family", readonly: false, username: "", me: me()) == member)
     }
+
+    @Test func aSmartPlaylistIsReadOnlyEvenWhenReadonlyFlagIsFalse() {
+        let info = ServerPlaylistInfo(id: "sp1", name: "Smart", owner: "alex", songCount: 10, changed: "2026-01-01", readonly: false, octoSmart: true)
+        #expect(info.access(username: "alex", me: me(), removesById: true) == PlaylistAccess())
+    }
 }

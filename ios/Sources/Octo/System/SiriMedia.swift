@@ -18,6 +18,25 @@ final class SiriMediaHandler: NSObject, INPlayMediaIntentHandling {
                             current: search?.reference == .currentlyPlaying, resume: intent.resumePlayback == true)
     }
 
+    static func queueLocation(_ location: INPlaybackQueueLocation) -> VoiceQueueLocation {
+        switch location {
+        case .next: .next
+        case .later: .later
+        case .now, .unknown: .now
+        @unknown default: .now
+        }
+    }
+
+    static func repeatMode(_ mode: INPlaybackRepeatMode) -> OctoKit.RepeatMode? {
+        switch mode {
+        case .none: .off
+        case .one: .one
+        case .all: .all
+        case .unknown: nil
+        @unknown default: nil
+        }
+    }
+
     private static func kind(_ type: INMediaItemType?) -> VoiceRequest.Kind {
         switch type {
         case .song: .song

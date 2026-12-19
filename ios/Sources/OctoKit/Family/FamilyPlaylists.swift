@@ -73,7 +73,7 @@ public func playlistAccess(owner: String?, readonly: Bool, username: String?, me
 extension ServerPlaylistInfo {
     /// A playlist row's access for the signed-in listener.
     public func access(username: String?, me: FamilyMe?, removesById: Bool) -> PlaylistAccess {
-        playlistAccess(owner: owner, readonly: readonly, username: username, me: me, octoFamily: octoFamily,
+        playlistAccess(owner: owner, readonly: readonly || octoSmart, username: username, me: me, octoFamily: octoFamily,
                        mayRename: octoFamilyMayRename, mayDelete: octoFamilyMayDelete, removesById: removesById)
     }
 }

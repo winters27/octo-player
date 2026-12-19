@@ -48,9 +48,13 @@ private struct LaunchRoot: View {
 /// The library, with every part in the pages' environment.
 private struct PartsRoot: View {
     let parts: AppParts
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         stores
+            .background(HiddenVolumeView().frame(width: 1, height: 1).opacity(0.01).accessibilityHidden(true))
+            .onChange(of: scenePhase, initial: true) { _, phase in parts.connect.scene(phase) }
+            .environment(parts.connect)
             .environment(parts.overlays)
             .environment(parts.motion)
             .environment(parts.ambience)
@@ -94,6 +98,7 @@ struct RootView: View {
     var body: some View {
         MainShell()
             .systemEntries()
+            .keepsLanguage()
             .keepsTheme()
     }
 }

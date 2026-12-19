@@ -171,6 +171,8 @@ class PopupRequest(
     // What takes the keyboard once it closes (the control that opened it),
     // in the pop-up under it or on the page.
     val returnTo: FocusRequester? = null,
+    // How far it stays from the control it opens under or over.
+    val gap: Dp = PopupGap,
 ) {
     // What a link must not replace counts the pop-up under it too: a sign-in
     // open in either, the refused link's words shown in both, and a family
@@ -207,6 +209,17 @@ private fun ScrimBlur(): HazeBlurStyle {
 // How tall a menu may grow before it scrolls.
 val PopupMaxHeight = 640.dp
 
+// How far a pop-up stays from the control it opens under.
+val PopupGap = 6.dp
+
+// How far a pop-up from the player bar floats above the bar's edge.
+val BarPopupGap = 8.dp
+
+// A control's bounds stretched to the whole height of the bar it sits in,
+// so a pop-up from it opens clear of the bar rather than over its rim.
+fun IntRect.clearOfBar(bar: IntRect?): IntRect =
+    if (bar == null || bar.isEmpty) this else IntRect(left, minOf(top, bar.top), right, maxOf(bottom, bar.bottom))
+
 // Shows floating glass pop-ups over the whole window: menus at the pointer,
 // small forms, song details. One shows at a time, and a new one replaces
 // the old, unless it is kept over it (`keepUnder`, a sheet's certificate
@@ -226,10 +239,11 @@ class PopupHost {
         request = PopupRequest(point, null, width, content, scrollsItself = scrollsItself)
     }
 
-    // Opens under (or over) a control, given its bounds in the window.
-    fun showUnder(anchor: IntRect, width: Dp? = 260.dp, scrollsItself: Boolean = false, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    // Opens under (or over) a control, given its bounds in the window, `gap`
+    // clear of them.
+    fun showUnder(anchor: IntRect, width: Dp? = 260.dp, scrollsItself: Boolean = false, gap: Dp = PopupGap, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
         if (busy) return
-        request = PopupRequest(null, anchor, width, content, scrollsItself = scrollsItself)
+        request = PopupRequest(null, anchor, width, content, scrollsItself = scrollsItself, gap = gap)
     }
 
     // Opens in the middle of the window, for a small form, or of `over`
@@ -536,7 +550,7 @@ private fun PopupCard(host: PopupHost, request: PopupRequest, backdrop: HazeStat
             Constraints(maxWidth = (window.width - margin * 2).coerceAtLeast(0), maxHeight = (window.height - margin * 2).coerceAtLeast(0)),
         )
         val size = IntSize(card.width, card.height)
-        val placed = placePopupAt(request.point, request.anchor, size, window, margin, gap = 6.dp.roundToPx(), within = request.over)
+        val placed = placePopupAt(request.point, request.anchor, size, window, margin, gap = request.gap.roundToPx(), within = request.over)
         val spot = if (request.holdTop && request.point == null && request.anchor == null && request.over == null) {
             // Where the card's tallest self would start (its full room, or
             // the window less its margins), so a taller state grows down.

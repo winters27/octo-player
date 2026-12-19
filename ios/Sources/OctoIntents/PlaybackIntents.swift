@@ -7,7 +7,7 @@ import OctoSystem
 public struct PlayIntent: AudioPlaybackIntent {
     public static var title: LocalizedStringResource { "Play" }
     public static var description: IntentDescription { IntentDescription("Carries on with the queue, or with none, shuffles everything.") }
-    public static var isDiscoverable: Bool { false }
+    public static var isDiscoverable: Bool { true }
 
     public init() {}
 
@@ -19,7 +19,8 @@ public struct PlayIntent: AudioPlaybackIntent {
 
 public struct PauseIntent: AudioPlaybackIntent {
     public static var title: LocalizedStringResource { "Pause" }
-    public static var isDiscoverable: Bool { false }
+    public static var description: IntentDescription { IntentDescription("Pauses playback in Octo.") }
+    public static var isDiscoverable: Bool { true }
 
     public init() {}
 
@@ -31,7 +32,8 @@ public struct PauseIntent: AudioPlaybackIntent {
 
 public struct NextIntent: AudioPlaybackIntent {
     public static var title: LocalizedStringResource { "Next" }
-    public static var isDiscoverable: Bool { false }
+    public static var description: IntentDescription { IntentDescription("Skips to the next song in the queue.") }
+    public static var isDiscoverable: Bool { true }
 
     public init() {}
 
@@ -43,7 +45,8 @@ public struct NextIntent: AudioPlaybackIntent {
 
 public struct PreviousIntent: AudioPlaybackIntent {
     public static var title: LocalizedStringResource { "Previous" }
-    public static var isDiscoverable: Bool { false }
+    public static var description: IntentDescription { IntentDescription("Returns to the start of the song or skips to the previous song.") }
+    public static var isDiscoverable: Bool { true }
 
     public init() {}
 
@@ -53,10 +56,12 @@ public struct PreviousIntent: AudioPlaybackIntent {
     }
 }
 
-/// "Resume Octo": exactly the play button.
+/// "Resume Octo": exactly the play button. Kept as a curated AppShortcut phrase while `PlayIntent`
+/// serves the Shortcuts action picker without duplicating the action.
 public struct ResumeIntent: AudioPlaybackIntent {
     public static var title: LocalizedStringResource { "Resume" }
     public static var description: IntentDescription { IntentDescription("Carries on with the queue, or with none, shuffles everything.") }
+    public static var isDiscoverable: Bool { false }
 
     public init() {}
 

@@ -10,6 +10,8 @@ import app.winters.octo.desktop.nav.settingsPages
 import app.winters.octo.desktop.settings.DesktopOs
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.home.HOME_SECTIONS_TITLE
+import app.winters.octo.i18n.LANGUAGE_CHOICE_OFFERED
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.START_AFTER_SETTING
 import app.winters.octo.playback.DOWNLOAD_FORMAT_HELP
 import app.winters.octo.playback.DOWNLOAD_FORMAT_TITLE
@@ -80,12 +82,19 @@ enum class SettingsNeed {
 data class SettingsIndexEntry(
     val page: String,
     val row: String?,
-    val title: String,
+    private val rawTitle: String,
     val keywords: List<String> = emptyList(),
-    val summary: String = "",
-    val card: String? = null,
+    private val rawSummary: String = "",
+    private val rawCard: String? = null,
     val needs: Set<SettingsNeed> = emptySet(),
+    private val titleKey: String? = null,
+    private val summaryKey: String? = null,
+    private val cardKey: String? = null,
 ) {
+    val title: String get() = titleKey?.let { OctoStrings.t(it) } ?: rawTitle
+    val summary: String get() = summaryKey?.let { OctoStrings.t(it) } ?: rawSummary
+    val card: String? get() = cardKey?.let { OctoStrings.t(it) } ?: rawCard
+
     fun shows(here: SettingsHere): Boolean = needs.all { it.metBy(here) }
 }
 
@@ -128,8 +137,10 @@ private class CardWords(val page: String, val card: String, val cardTitle: Strin
         summary: String = "",
         needs: Set<SettingsNeed> = emptySet(),
         id: String = settingsSlug(title),
+        titleKey: String? = null,
+        summaryKey: String? = null,
     ) {
-        out += SettingsIndexEntry(page, settingsRowId(card, id), title, keywords, summary, cardTitle, this.needs + needs)
+        out += SettingsIndexEntry(page, settingsRowId(card, id), title, keywords, summary, cardTitle, this.needs + needs, titleKey = titleKey, summaryKey = summaryKey)
     }
 }
 
@@ -144,10 +155,10 @@ private val EngineOnly = setOf(SettingsNeed.Engine)
 val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
     page(SettingsKey.Playback) {
         card("When the queue ends", listed = false) {
-            row("Autoplay", listOf("similar", "continue", "endless", "radio", "queue"), "Similar songs keep playing when the queue ends")
+            row("Autoplay", listOf("similar", "continue", "endless", "radio", "queue", "автовоспроизведение"), "Similar songs keep playing when the queue ends", titleKey = "settings.autoplay", summaryKey = "settings.autoplay_summary")
         }
         card("Songs found online", listed = false) {
-            row(LIBRARY_ONLY_SETTING, listOf("outside", "online", "found", "hide", "only", "my songs", "not in library", "discover"), "Leave songs found online out of albums, search, artists and radio")
+            row(LIBRARY_ONLY_SETTING, listOf("outside", "online", "found", "hide", "only", "my songs", "not in library", "discover", "медиатека", "из сети"), "Leave songs found online out of albums, search, artists and radio", titleKey = "settings.library_only")
         }
         // Between songs keeps the id the Crossfade card had, and Length the
         // id Longest blend had; the choice's own row is found by the card.
@@ -169,13 +180,23 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
             row("Pitch", listOf("semitones", "key", "higher", "lower"), "Higher or lower, at the same speed")
             row("Speed or pitch changed", listOf("normal", "reset", "back to normal"), "Every song plays this way until it is set back")
         }
+        card(
+            "Devices",
+            id = REMOTE_CONTROL_CARD,
+            keywords = listOf("connect", "remote", "control", "devices", "phone", "other devices", "handoff", "move playback", "устройства", "пульт"),
+            summary = "Control playback across your devices",
+        ) {
+            row("Remote control", listOf("connect", "remote", "control", "devices", "steer", "handoff", "пульт"), "Control playback across your devices signed into this server.", id = REMOTE_CONTROL_ROW, titleKey = "connect.setting_title", summaryKey = "connect.setting_note")
+            row("Play separately", listOf("play separately", "separate", "independent", "pause", "another device", "other device", "elsewhere", "single", "one device", "stop here", "remote", "devices", "connect", "отдельно", "пауза", "устройство"), "Play here without pausing other devices or being paused by them.", id = PAUSE_ELSEWHERE_ROW, titleKey = "connect.play_separately", summaryKey = "connect.play_separately_note")
+            row("Device name", listOf("name", "computer name", "rename", "devices", "имя"), "How this computer shows on your other devices.", id = DEVICE_NAME_ROW, titleKey = "connect.setting_name", summaryKey = "connect.setting_name_note_computer")
+        }
     }
     page(SettingsKey.Sound) {
         row("Nothing to shape", listOf("sound engine", "equalizer", "eq"), "The sound engine couldn't start", needs = setOf(SettingsNeed.NoEngine))
         card("Output", keywords = listOf("bluetooth", "speaker", "device", "headphones", "usb"), needs = EngineOnly, listed = false) {
             row("Each output keeps its own sound", listOf("bluetooth", "speaker", "device", "output", "headphones", "usb"), "Headphones and speakers keep their own sound")
         }
-        card("Equalizer", id = "eq", keywords = listOf("eq", "bass", "treble", "presets", "bands", "filters", "curve"), summary = "Shape the sound, with presets", needs = EngineOnly) {
+        card("Equalizer", id = "eq", keywords = listOf("eq", "bass", "treble", "presets", "bands", "filters", "curve", "звук", "эквалайзер"), summary = "Shape the sound, with presets", needs = EngineOnly) {
             row("Preset", listOf("eq", "presets", "bass boost", "save"), "Ready-made curves, and your own")
             row("Bands", listOf("eq", "graphic", "parametric", "ten bands", "free filters"), "Ten fixed bands or free filters")
             row("No filters yet", listOf("eq", "parametric", "add filter"))
@@ -261,20 +282,20 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
             row(QUALITY_ON_THIS_DEVICE, listOf("quality", "device", "family", "app", "my account", "this app"), "Your account's choice, or this app's")
         }
         card("From your server", id = "stream", listed = false) {
-            row("Stream quality", listOf("quality", "bitrate", "kbps", "streaming", "original", "opus", "mp3", "lossless"), "How songs stream from the server")
-            row(STREAM_FORMAT_TITLE, listOf("opus", "aac", "mp3", "format", "codec", "data saver"), STREAM_FORMAT_HELP)
+            row("Stream quality", listOf("quality", "bitrate", "kbps", "flac", "lossless", "streaming", "original", "opus", "mp3", "качество", "битрейт"), "How songs stream from the server", titleKey = "quality.stream_quality")
+            row(STREAM_FORMAT_TITLE, listOf("opus", "aac", "mp3", "flac", "lossless", "format", "codec", "data saver", "формат"), STREAM_FORMAT_HELP, titleKey = "quality.stream_format")
         }
     }
     page(SettingsKey.Offline) {
         card("Streaming", listed = false) {
-            row(START_AFTER_SETTING, listOf("buffer", "preload", "start", "slow", "wait", "stutter"), "How much of a song is ready before it starts")
+            row(START_AFTER_SETTING, listOf("buffer", "preload", "start", "slow", "wait", "stutter", "буфер"), "How much of a song is ready before it starts", titleKey = "quality.start_after")
         }
         card("Kept on this computer", id = "kept", listed = false) {
-            row("Kept on this computer", listOf("offline", "downloads", "downloaded", "kept", "check now", "storage"), "What is kept here to play offline")
-            row("Folder", listOf("offline", "downloads", "location", "where", "storage", "disk"), "Where kept songs are saved")
-            row("Keep Liked songs", listOf("offline", "likes", "liked", "auto download", "favorites"), "Every song you like, as you like it")
-            row("Download quality", listOf("bitrate", "kbps", "offline", "file size"), "For songs fetched from now on")
-            row(DOWNLOAD_FORMAT_TITLE, listOf("opus", "aac", "mp3", "format", "codec", "offline"), DOWNLOAD_FORMAT_HELP)
+            row("Kept on this computer", listOf("offline", "downloads", "downloaded", "kept", "check now", "storage", "офлайн", "загрузки"), "What is kept here to play offline", titleKey = "downloads.kept_here")
+            row("Folder", listOf("offline", "downloads", "location", "where", "storage", "disk", "папка"), "Where kept songs are saved")
+            row("Keep Liked songs", listOf("offline", "likes", "liked", "auto download", "favorites", "любимые"), "Every song you like, as you like it", titleKey = "downloads.keep_liked")
+            row("Download quality", listOf("bitrate", "kbps", "flac", "lossless", "offline", "file size", "качество загрузки"), "For songs fetched from now on", titleKey = "quality.download_quality")
+            row(DOWNLOAD_FORMAT_TITLE, listOf("opus", "aac", "mp3", "flac", "lossless", "format", "codec", "offline", "формат"), DOWNLOAD_FORMAT_HELP, titleKey = "quality.download_format")
         }
         card("Playlists", keywords = listOf("offline", "download playlist", "keep playlist", "kept"), summary = "Playlists kept on this computer")
         row("Remove all", listOf("delete", "downloads", "offline", "free space", "storage", "clear"), "Lets every kept song go and stops keeping any")
@@ -286,13 +307,23 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         }
     }
     page(SettingsKey.Look) {
-        card("Theme", listed = false) {
-            row(THEME_CHOICE, listOf("theme", "light mode", "dark mode", "night", "day", "colors", "colours", "palette", "appearance", "octo", "moss", "dusk", "daylight", "paper"), "Octo, Moss, Dusk, Daylight or Paper")
-            row(MATCH_THE_SYSTEM, listOf("match", "system", "automatic", "day", "night", "light mode", "dark mode"), "Day and night themes follow your computer")
+        card("Theme", id = "theme", listed = false) {
+            row(THEME_CHOICE, listOf("theme", "light mode", "dark mode", "night", "day", "colors", "colours", "palette", "appearance", "octo", "moss", "dusk", "daylight", "paper", "тема", "оформление"), "Octo, Moss, Dusk, Daylight or Paper", titleKey = "settings.theme")
+            row(MATCH_THE_SYSTEM, listOf("match", "system", "automatic", "day", "night", "light mode", "dark mode", "как в системе"), "Day and night themes follow your computer", titleKey = "settings.match_system")
         }
-        card("Accent and text", listed = false) {
-            row(ACCENT_COLOR, listOf("accent", "color", "colour", "tint", "highlight", "dark", "personalize"), "The color of selections, sliders, switches and buttons")
-            row("Text size", listOf("font", "bigger", "smaller", "zoom", "scale", "accessibility", "large text"), "Like your system, or larger")
+        card("Language", id = "language", listed = false) {
+            row(
+                "Language",
+                listOf("language", "russian", "locale", "translation", "язык", "русский", "перевод"),
+                "The language of every screen, menu and setting",
+                id = "language",
+                titleKey = "lang.row_title",
+                summaryKey = "lang.summary",
+            )
+        }
+        card("Accent and text", id = "accent-and-text", listed = false) {
+            row(ACCENT_COLOR, listOf("accent", "color", "colour", "tint", "highlight", "dark", "personalize", "акцент", "цвет"), "The color of selections, sliders, switches and buttons", titleKey = "settings.accent_color")
+            row("Text size", listOf("font", "bigger", "smaller", "zoom", "scale", "accessibility", "large text", "размер текста"), "Like your system, or larger", titleKey = "settings.text_size")
         }
         card("Window background", listed = false) {
             row("Ambience", listOf("glow", "immersive", "background", "colours", "colors", "artwork", "cover", "dark", "plain"), "The song's colors behind the window")
@@ -381,6 +412,9 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
         card("Help", listed = false) {
             row("Details for a bug report", listOf("bug", "issue", "report", "logs", "version", "copy", "support"), "Version, graphics and memory, to paste into an issue")
         }
+        card("Licenses", listed = false) {
+            row("Octo license", listOf("license", "polyform", "noncommercial", "trademark", "legal", "terms"), "PolyForm Noncommercial 1.0.0 and trademark notice")
+        }
     }
 }
 
@@ -390,10 +424,14 @@ private fun pageEntries(pages: List<SettingsPageInfo>): List<SettingsIndexEntry>
 
 // What Settings' search can find in this window: every page it lists, and
 // every setting there that this window shows.
+private const val LANGUAGE_ROW = "language.language"
+
 fun settingsIndexFor(here: SettingsHere): List<SettingsIndexEntry> {
     val pages = settingsPages(here.os == DesktopOs.Windows, here.discord)
     val listed = pages.map { it.key }.toSet()
-    return pageEntries(pages) + DesktopSettingsIndex.filter { it.page in listed && it.shows(here) }
+    return pageEntries(pages) + DesktopSettingsIndex.filter {
+        it.page in listed && it.shows(here) && (LANGUAGE_CHOICE_OFFERED || it.row != LANGUAGE_ROW)
+    }
 }
 
 // The settings matching what was typed in this window, best first: a title

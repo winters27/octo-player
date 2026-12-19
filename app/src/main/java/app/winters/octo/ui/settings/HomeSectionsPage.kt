@@ -109,7 +109,7 @@ fun HomeSectionsPage(onBack: () -> Unit, vm: HomeSectionsViewModel = hiltViewMod
     var askingReset by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
 
-    SettingsPageFrame(HOME_SECTIONS_TITLE, onBack) {
+    SettingsPageFrame(app.winters.octo.i18n.OctoStrings.t("home.sections_title"), onBack) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text(
                 "ON HOME",

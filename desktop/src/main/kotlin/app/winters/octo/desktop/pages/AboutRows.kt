@@ -4,32 +4,65 @@ import app.winters.octo.diagnostics.crash.CrashRules
 
 import app.winters.octo.desktop.system.OctopusPainter
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import app.winters.octo.design.ControlHeight
+import app.winters.octo.design.Corner
 import app.winters.octo.design.FrameSize
 import app.winters.octo.design.DesktopType
+import app.winters.octo.design.GlazeCapsule
+import app.winters.octo.design.MonoFontFamily
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.design.PopupPadding
+import app.winters.octo.design.SettingsSize
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
+import app.winters.octo.design.scrollFades
+import app.winters.octo.design.scrollbar
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.settings.AppSettings
+import app.winters.octo.desktop.system.DesktopServices
 import app.winters.octo.desktop.system.LocalSystem
 import app.winters.octo.desktop.system.copyBugDetails
 import app.winters.octo.desktop.system.logFolder
 import app.winters.octo.desktop.update.UpdaterAvailability
+import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.legal.LegalText
 import app.winters.octo.update.InstallWhen
 import app.winters.octo.update.UpdatePrefs
 import kotlinx.coroutines.Dispatchers
@@ -123,11 +156,131 @@ internal fun AboutRows(app: AppState, settings: AppSettings) {
             RowAction("Open", { openCrashList(app) })
         }
     }
-    SettingsCard("Help", OctoIcons.Info) {
+    SettingsCard("Help", OctoIcons.Wrench) {
         SettingRow("Details for a bug report", "Version, graphics and memory, to paste into an issue.") {
             RowAction("Copy", { app.scope.launch { copyBugDetails(app, null, logFolder(app.os)) } })
         }
     }
+    SettingsCard(OctoStrings.t("about.licenses"), OctoIcons.Info, id = "licenses") {
+        SettingRow(OctoStrings.t("about.octo_license"), OctoStrings.t("about.octo_license_summary"), stable = "Octo license") {
+            RowAction(OctoStrings.t("about.read"), { openOctoLicense(app) })
+        }
+    }
+}
+
+private const val OCTO_LICENSE_RESOURCE = "OCTO-LICENSE.txt"
+private const val OCTO_TRADEMARK_RESOURCE = "OCTO-TRADEMARK.txt"
+
+private object OctoLicenseResource
+
+private fun readLegalResource(name: String): String? = runCatching {
+    OctoLicenseResource::class.java.classLoader
+        ?.getResourceAsStream(name)
+        ?.bufferedReader(Charsets.UTF_8)
+        ?.use { it.readText() }
+        ?.let(LegalText::lines)
+}.getOrNull()?.takeIf(String::isNotBlank)
+
+private val OctoLicenseText: String? by lazy { readLegalResource(OCTO_LICENSE_RESOURCE) }
+
+private val OctoTrademarkText: String? by lazy { readLegalResource(OCTO_TRADEMARK_RESOURCE)?.let(LegalText::trademark) }
+
+/** Octo's license as bundled, or a line naming its terms when the bundled copy cannot be read. */
+internal fun readOctoLicenseText(): String =
+    OctoLicenseText ?: OctoStrings.t("about.license_fallback", "url" to LegalText.POLYFORM_URL)
+
+/** The trademark notice shown under the license, its links read as their words. */
+internal fun readOctoTrademarkText(): String = OctoTrademarkText ?: OctoStrings.t("about.trademark_fallback")
+
+/** What Copy in the license sheet puts on the clipboard: the license, then the trademark notice under its heading. */
+internal fun octoLegalCopyText(): String =
+    LegalText.copyText(readOctoLicenseText(), OctoStrings.t("about.trademarks"), readOctoTrademarkText())
+
+/** The license's face: monospace at ordinary text sizes, the body face once text is set more than 30% larger. */
+internal fun legalFace(fontScale: Float): TextStyle =
+    if (LegalText.monospaced(fontScale)) DesktopType.meta.copy(fontFamily = MonoFontFamily) else DesktopType.meta
+
+internal fun openOctoLicense(app: AppState) {
+    val close = FocusRequester()
+    val text = LegalText.readable(readOctoLicenseText())
+    val trademark = LegalText.readable(readOctoTrademarkText())
+    app.popups.showCentred(
+        width = SettingsSize.Column,
+        maxHeight = SettingsSize.SheetMax,
+        scrim = true,
+        scrollsItself = true,
+        first = close,
+        holdTop = true,
+    ) { dismiss ->
+        val scroll = rememberScrollState()
+        val scope = rememberCoroutineScope()
+        var viewportHeight by remember { mutableIntStateOf(0) }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val step = (viewportHeight * 0.85f).toInt().coerceAtLeast(1)
+                    val target = when (event.key) {
+                        Key.PageDown -> (scroll.value + step).coerceAtMost(scroll.maxValue)
+                        Key.PageUp -> (scroll.value - step).coerceAtLeast(0)
+                        Key.MoveHome -> 0
+                        Key.MoveEnd -> scroll.maxValue
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    scope.launch { scroll.scrollTo(target) }
+                    true
+                },
+        ) {
+            PopupPadding {
+                SheetQuestion(OctoStrings.t("about.octo_license"), OctoStrings.t("about.octo_license_summary"))
+                val face = legalFace(LocalDensity.current.fontScale)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(vertical = Space.S)
+                        .clip(Corner.PanelShape)
+                        .background(OctoColors.SurfaceRaised)
+                        .border(FrameSize.Hairline, OctoColors.Edge, Corner.PanelShape)
+                        .onSizeChanged { viewportHeight = it.height },
+                ) {
+                    SelectionContainer {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .scrollbar(scroll, resting = true, top = Space.S, bottom = Space.S)
+                                .scrollFades(scroll, Space.Page, eased = true)
+                                .verticalScroll(scroll)
+                                .padding(horizontal = Space.Xl, vertical = Space.L),
+                        ) {
+                            Txt(text, face, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
+                            Txt(
+                                OctoStrings.t("about.trademarks"),
+                                DesktopType.emphasis,
+                                OctoColors.TextPrimary,
+                                Modifier.padding(top = Space.Xl, bottom = Space.S).semantics { heading() },
+                            )
+                            Txt(trademark, face, OctoColors.TextSecondary, maxLines = Int.MAX_VALUE)
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = Space.Xs, bottom = Space.Xs),
+                    horizontalArrangement = Arrangement.spacedBy(Space.M, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlazeCapsule(null, OctoStrings.t("action.copy"), { copyOctoLicense(app) }, height = ControlHeight.L)
+                    GlazeCapsule(null, OctoStrings.t("action.close"), dismiss, Modifier.focusRequester(close), height = ControlHeight.L)
+                }
+            }
+        }
+    }
+}
+
+private fun copyOctoLicense(app: AppState) {
+    val ok = runCatching { DesktopServices.clipboard.put(octoLegalCopyText()) }.isSuccess
+    app.notice = if (ok) OctoStrings.t("about.license_copied") else OctoStrings.t("about.license_copy_failed")
 }
 
 // Octo's octopus, and its name with the version beside it.

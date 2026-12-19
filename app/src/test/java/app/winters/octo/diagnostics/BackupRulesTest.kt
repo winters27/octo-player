@@ -12,11 +12,18 @@ class BackupRulesTest {
     private val device = """<exclude domain="file" path="datastore/device.preferences_pb" />"""
     private val live = """<exclude domain="file" path="datastore/live_radio.preferences_pb" />"""
     private val logs = """<exclude domain="file" path="logs/" />"""
+    private val connect = """<exclude domain="file" path="datastore/connect.preferences_pb" />"""
 
     @Test
     fun theDeviceIdFileIsLeftOutOfEveryBackupAndTransfer() {
         assertEquals(2, count("data_extraction_rules.xml", device))
         assertEquals(1, count("backup_rules.xml", device))
+    }
+
+    @Test
+    fun theRemoteControlFileWithThisPhonesNameIsLeftOutOfEveryBackupAndTransfer() {
+        assertEquals(2, count("data_extraction_rules.xml", connect))
+        assertEquals(1, count("backup_rules.xml", connect))
     }
 
     @Test

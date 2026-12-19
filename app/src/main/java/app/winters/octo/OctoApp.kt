@@ -1,6 +1,7 @@
 package app.winters.octo
 
 import android.app.Application
+import android.content.res.Configuration
 import app.winters.octo.admin.ServerUpdates
 import app.winters.octo.animated.AnimatedArts
 import app.winters.octo.catalog.CatalogMerge
@@ -28,6 +29,7 @@ import app.winters.octo.playlists.PlaylistSync
 import app.winters.octo.server.ServerArtworkFetcher
 import app.winters.octo.server.ServerArtworkKeyer
 import app.winters.octo.server.ServerSync
+import app.winters.octo.i18n.LanguageStore
 import app.winters.octo.theme.ThemeApplier
 import app.winters.octo.theme.ThemeStore
 import app.winters.octo.update.AppUpdates
@@ -41,6 +43,7 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -85,6 +88,7 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var animatedArts: AnimatedArts
     @Inject lateinit var security: ConnectionSecurity
     @Inject lateinit var themes: ThemeStore
+    @Inject lateinit var languages: LanguageStore
     @Inject lateinit var upgradeGuard: UpgradeGuard
     @Inject lateinit var merge: CatalogMerge
     @Inject lateinit var totals: PlayTotals
@@ -119,13 +123,20 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
         // (when allowed), also while an upgrade waits for space.
         crashReporting.start()
         // The system's night mode follows the theme, now and on every change.
-        ThemeApplier.applyNightMode(this, themes.settings.value)
-        scope.launch { themes.settings.collect { ThemeApplier.applyNightMode(this@OctoApp, it) } }
+        ThemeApplier.applyNightMode(this, themes.settings.value, themes.look.value)
+        scope.launch { combine(themes.settings, themes.look, ::Pair).collect { (settings, look) -> ThemeApplier.applyNightMode(this@OctoApp, settings, look) } }
         // An upgrade with no room on disk waits for the listener to free
         // some (MainActivity asks); nothing that reads the library starts
         // until then.
         if (upgradeGuard.check()) startAll()
         DiagnosticsLog.mark(PHASE_INIT_END)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::languages.isInitialized) {
+            languages.onConfigurationChanged(newConfig)
+        }
     }
 
     // Android asking for memory back, for the memory log; the levels every

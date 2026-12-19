@@ -5,6 +5,16 @@ import OctoKit
 /// How long after an edit it is sent, so quick changes go as one.
 private let sendDelayMs: Int64 = 1_500
 
+/// Result of flushing a playlist change to the server.
+enum PlaylistSyncOutcome: Equatable, Sendable {
+    /// Synced to the signed-in server.
+    case synced
+    /// Phone-only playlist not linked to a server.
+    case localOnlyPlaylist
+    /// Server-linked playlist saved locally while offline or unreachable; will sync later.
+    case queuedOffline
+}
+
 /// Keeps playlists in step with the signed-in server. The server's playlists come to the phone
 /// after each copy of its library; a linked playlist edited on the phone goes to the server
 /// shortly after, and again after the next copy if that failed. Playlists only on the phone stay
@@ -158,13 +168,28 @@ final class PlaylistSync {
         saveToServer(localId)
     }
 
+    /// Awaits saving a newly created playlist to the server when saving new playlists is enabled.
+    @discardableResult
+    func createdAndWait(_ localId: String) async -> PlaylistSyncOutcome {
+        guard newOnServer else { return .localOnlyPlaylist }
+        return await saveToServerAndWait(localId)
+    }
+
     /// Makes this playlist on the server too, and keeps the two in step.
     func saveToServer(_ localId: String) {
         Task {
-            guard let server = await signedIn() else { return }
-            try? await library.store.keepOnServer(localId, sourceId: server.sourceId)
-            await send(localId)
+            _ = await saveToServerAndWait(localId)
         }
+    }
+
+    /// Makes this playlist on the server and awaits the initial sync before returning.
+    @discardableResult
+    func saveToServerAndWait(_ localId: String) async -> PlaylistSyncOutcome {
+        waits[localId]?.cancel()
+        waits[localId] = nil
+        guard let server = await signedIn() else { return .queuedOffline }
+        try? await library.store.keepOnServer(localId, sourceId: server.sourceId)
+        return await send(localId)
     }
 
     /// A song found online went in a playlist only on the phone: on a server that keeps such songs
@@ -173,6 +198,14 @@ final class PlaylistSync {
         guard findsGoIn else { return }
         announce(PlaylistFolderWords.savedForFinds)
         saveToServer(localId)
+    }
+
+    /// Saves a phone-only playlist to the server for online finds and awaits sync completion.
+    @discardableResult
+    func savedForFindsAndWait(_ localId: String, announce shouldAnnounce: Bool = true) async -> PlaylistSyncOutcome {
+        guard findsGoIn else { return .localOnlyPlaylist }
+        if shouldAnnounce { announce(PlaylistFolderWords.savedForFinds) }
+        return await saveToServerAndWait(localId)
     }
 
     /// A playlist changed on the phone. One kept with the server is sent shortly; one only on the
@@ -184,14 +217,22 @@ final class PlaylistSync {
             if Task.isCancelled { return }
             self?.waits[localId] = nil
             // Once started, a send runs to the end.
-            await Task { await self?.send(localId) }.value
+            await Task { _ = await self?.send(localId) }.value
         }
+    }
+
+    /// Cancels any debounced send for `localId` and awaits syncing it to the server immediately.
+    @discardableResult
+    func flush(_ localId: String) async -> PlaylistSyncOutcome {
+        waits[localId]?.cancel()
+        waits[localId] = nil
+        return await send(localId)
     }
 
     /// A playlist was deleted on the phone. One kept with the server is deleted there too, now or
     /// after the next copy.
     func deleted(_ playlist: PlaylistRow) {
-        guard let serverId = playlist.serverId else { return }
+        guard !playlist.octoImport, !playlist.serverReadOnly, let serverId = playlist.serverId else { return }
         Task {
             guard let server = await signedIn(), playlist.sourceId == server.sourceId else { return }
             addDeleted(server.account, serverId)
@@ -205,12 +246,18 @@ final class PlaylistSync {
         if let sourceId, prefs.string("linked_by", sourceId) == account { prefs.remove("linked_by", sourceId) }
     }
 
-    private func send(_ localId: String) async {
-        guard let server = await signedIn() else { return }
+    @discardableResult
+    private func send(_ localId: String) async -> PlaylistSyncOutcome {
+        guard let playlistRow = try? await library.store.playlist(localId) else { return .localOnlyPlaylist }
+        guard let sourceId = playlistRow.sourceId else { return .localOnlyPlaylist }
+        guard let server = await signedIn(), sourceId == server.sourceId else { return .queuedOffline }
+        var outcome: PlaylistSyncOutcome = .queuedOffline
         await serially(server) { [weak self] in
             guard let self, let playlist = try? await self.library.store.playlist(localId), playlist.sourceId == server.sourceId else { return }
-            _ = await failureOf { try await self.steps.send(server.playlistServer, playlist) }
+            let failed = await failureOf { try await self.steps.send(server.playlistServer, playlist) }
+            outcome = failed == nil ? .synced : .queuedOffline
         }
+        return outcome
     }
 
     /// The signed-in server, if there is one. Playlists linked for another account on the same

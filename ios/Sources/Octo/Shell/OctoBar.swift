@@ -2,15 +2,18 @@ import OctoKit
 import SwiftUI
 import UIKit
 
-/// Octo's bar: two pieces of floating Liquid Glass, 10 points apart. The tab tray sits on the
-/// left and the round now-playing button on the right. Tapping that button grows it into the
-/// small player while the tray folds into a circle at the left: the two swap sizes in one
-/// spring that overshoots a little. Tapping the folded circle brings the tabs back.
+/// Octo's floating bar: two pieces of Liquid Glass, 10 points apart. The tab tray sits on the
+/// leading side and the round now-playing button on the trailing side. Tapping that button grows
+/// it into the small player while the tray folds into a circle: the two swap sizes in one spring
+/// that overshoots a little. Tapping the folded circle brings the tabs back. The tab tray's lighter
+/// glass selection pill can also be dragged across the bar from tab to tab.
 struct OctoBar: View {
     let tab: AppTab
     let playerMode: Bool
     /// A tab tapped, the one in use or another.
     let select: (AppTab) -> Void
+    /// A tab reached by dragging the selection across the tray.
+    let dragSelect: (AppTab) -> Void
     /// The round button tapped.
     let roundButton: () -> Void
     /// The folded tray tapped.
@@ -19,6 +22,8 @@ struct OctoBar: View {
     /// The glass's film, which can carry a trace of the song's color.
     var film: Color?
     @Environment(Player.self) private var player
+    @Environment(ConnectBridge.self) private var connect
+    @State private var language = LanguageState.shared
 
     static let height = ShellMeasures.barHeight
     static let gap = ShellMeasures.barGap
@@ -29,18 +34,18 @@ struct OctoBar: View {
     /// The bar's shape change: damping 0.75, stiffness 200. Reduce motion leaves it as it is.
     static let morph = Animation.octoSpring(0.75, 200)
 
-    private var showsPlayer: Bool { playerMode && player.current != nil }
+    private var hasSong: Bool { player.current != nil || connect.shown != nil }
+    private var showsPlayer: Bool { playerMode && hasSong }
 
     var body: some View {
         GeometryReader { box in
-            BarFrame(width: box.size.width, tab: tab, folded: showsPlayer, hasSong: player.current != nil, film: film,
-                     select: select, roundButton: roundButton, showTabs: showTabs, openPlayer: openPlayer)
+            BarFrame(width: box.size.width, tab: tab, folded: showsPlayer, hasSong: hasSong, locale: language.locale, film: film,
+                     select: select, dragSelect: dragSelect, roundButton: roundButton, showTabs: showTabs, openPlayer: openPlayer)
         }
         .frame(height: Self.height)
         .frame(maxWidth: ShellMeasures.maxWidth)
         .padding(.horizontal, ShellMeasures.sideMargin)
         .animation(Self.morph, value: showsPlayer)
-        .animation(.octoSpring(0.8, 350), value: tab)
         .onChange(of: showsPlayer) { FullRate.hold(ms: 700) }
         .onChange(of: tab) { FullRate.hold(ms: 600) }
     }
@@ -54,8 +59,10 @@ private struct BarFrame: View {
     let tab: AppTab
     let folded: Bool
     let hasSong: Bool
+    let locale: OctoLocale
     let film: Color?
     let select: (AppTab) -> Void
+    let dragSelect: (AppTab) -> Void
     let roundButton: () -> Void
     let showTabs: () -> Void
     let openPlayer: () -> Void
@@ -66,7 +73,7 @@ private struct BarFrame: View {
         let tray = folded ? height : full
         GlassEffectContainer(spacing: ShellMeasures.barGap) {
             ZStack(alignment: .topLeading) {
-                TabTray(fullWidth: full, folded: folded, tab: tab, select: select)
+                TabTray(fullWidth: full, folded: folded, tab: tab, locale: locale, select: select, dragSelect: dragSelect)
                     .equatable()
                     .frame(width: max(0, tray), height: height, alignment: .leading)
                     .clipShape(Capsule())
@@ -74,13 +81,11 @@ private struct BarFrame: View {
                     .background { BarShadow() }
                     .overlay {
                         if folded {
-                            Color.clear
-                                .contentShape(Capsule())
-                                .onTapGesture(perform: showTabs)
-                                .accessibilityElement()
-                                .accessibilityLabel("Show tabs")
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAction { showTabs() }
+                            Button(action: showTabs) {
+                                Color.clear.contentShape(Capsule())
+                            }
+                            .buttonStyle(NoHighlight())
+                            .accessibilityLabel(OctoStrings.shared.forLocale(locale).get("player.show_tabs"))
                         }
                     }
                 NowPlayingGlass(fullWidth: full, shown: folded, hasSong: hasSong,
@@ -112,60 +117,132 @@ private struct BarShadow: View {
     }
 }
 
-/// The tabs in their glass, the selected one in a darker pill that glides between them.
-/// Folding, the tabs slide under the shrinking edge and fade, while the pill slides left and
-/// swells into the whole circle carrying the selected tab's icon, which turns from the accent to
-/// the theme's words.
+/// The tabs in their glass, the selected one in a lighter glass pill that glides between them. A tap
+/// chooses a tab; pressing and dragging carries the pill with the finger across the bar and
+/// changes tabs as it passes them. Folding, the tabs slide under the shrinking edge and fade, while
+/// the pill slides to the leading side and swells into the whole circle carrying the selected tab's
+/// icon, which turns from the accent to the theme's words.
 private struct TabTray: View, Equatable {
     let fullWidth: CGFloat
     let folded: Bool
     let tab: AppTab
+    let locale: OctoLocale
     let select: (AppTab) -> Void
+    let dragSelect: (AppTab) -> Void
 
     nonisolated static func == (a: TabTray, b: TabTray) -> Bool {
-        a.fullWidth == b.fullWidth && a.folded == b.folded && a.tab == b.tab
+        a.fullWidth == b.fullWidth && a.folded == b.folded && a.tab == b.tab && a.locale == b.locale
     }
 
     @State private var updates = ServerUpdates.shared
     @State private var unfolding = false
+    @State private var drag: Drag?
+    @State private var tick = 0
+    @GestureState private var isDragging = false
+    @Environment(\.octoReduceMotion) private var calm
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    private struct Drag: Equatable {
+        let originTab: AppTab
+        let startTab: AppTab
+        let startCenter: CGFloat
+        var translation: CGFloat = 0
+        var moved = false
+        var didLeaveStart = false
+        var cancelled = false
+    }
 
     private static let iconSize: CGFloat = 23
     private static let pillWidth: CGFloat = 62
+    private static let pillHeight: CGFloat = 44
+    private static let inset: CGFloat = 6
+
+    private var count: Int { AppTab.allCases.count }
+    private var isRTL: Bool { layoutDirection == .rightToLeft }
+
+    private func slotWidth(_ width: CGFloat) -> CGFloat {
+        (width - Self.inset * 2) / CGFloat(count)
+    }
+
+    private func slotCenter(_ item: AppTab, column: CGFloat) -> CGFloat {
+        Self.inset + column * (CGFloat(item.index) + 0.5)
+    }
+
+    private func clampedCenter(_ x: CGFloat, column: CGFloat) -> CGFloat {
+        min(max(x, slotCenter(.home, column: column)), slotCenter(.settings, column: column))
+    }
+
+    private func leadingX(from rawX: CGFloat) -> CGFloat {
+        isRTL ? fullWidth - rawX : rawX
+    }
+
+    private func leadingDelta(from rawDelta: CGFloat) -> CGFloat {
+        isRTL ? -rawDelta : rawDelta
+    }
+
+    private func tab(at leadingPosition: CGFloat, column: CGFloat) -> AppTab {
+        guard column > 0 else { return tab }
+        let raw = Int(((leadingPosition - Self.inset) / column).rounded(.down))
+        return AppTab.allCases[min(max(raw, 0), count - 1)]
+    }
 
     var body: some View {
         let height = ShellMeasures.barHeight
         let gliding = folded || unfolding
-        let column = (fullWidth - 12) / CGFloat(AppTab.allCases.count)
-        let capsuleX = 6 + column * CGFloat(tab.index) + (column - Self.pillWidth) / 2
-        let pillX = folded ? 0 : capsuleX
-        let pillW = folded ? height : Self.pillWidth
+        let column = slotWidth(fullWidth)
+        let activePillWidth = min(Self.pillWidth, max(44, column - 2))
+        let restingX = Self.inset + column * CGFloat(tab.index) + (column - activePillWidth) / 2
+        let dragCenter = drag.flatMap { state -> CGFloat? in
+            guard state.moved, !state.cancelled else { return nil }
+            return clampedCenter(state.startCenter + state.translation, column: column)
+        }
+        let dragging = dragCenter != nil && !folded
+        let pillX = folded ? 0 : (dragCenter.map { $0 - activePillWidth / 2 } ?? restingX)
+        let pillW = folded ? height : activePillWidth
+        let iconX = dragCenter.map { $0 - Self.iconSize / 2 } ?? (restingX + (activePillWidth - Self.iconSize) / 2)
         ZStack(alignment: .leading) {
-            GlazeSelected(shape: Capsule())
-                .frame(width: pillW, height: folded ? height : 44)
+            TabSelectionFill()
+                .frame(width: pillW, height: folded ? height : Self.pillHeight)
                 .opacity(folded ? 0 : 1)
                 .offset(x: pillX)
             HStack(spacing: 0) {
                 ForEach(AppTab.allCases, id: \.self) { item in
-                    TabButton(item: item, selected: item == tab, gliding: gliding,
-                              marked: item == .settings && item != tab && updates.showsDot) {
+                    TabSlot(item: item, selected: item == tab, gliding: gliding,
+                            marked: item == .settings && item != tab && updates.showsDot,
+                            canFocus: !folded) {
                         select(item)
                     }
                     .frame(width: column, height: height)
-                    .disabled(folded)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Self.inset)
             .frame(width: fullWidth, height: height, alignment: .leading)
             .opacity(folded ? 0 : 1)
             .accessibilityHidden(folded)
             GlidingIcon(icon: tab.selectedIcon, size: Self.iconSize, folded: folded, gliding: gliding)
-                .offset(x: pillX + (pillW - Self.iconSize) / 2)
+                .offset(x: folded ? (height - Self.iconSize) / 2 : iconX)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .frame(width: fullWidth, height: height, alignment: .leading)
+        .contentShape(Rectangle())
+        .gesture(dragGesture(column: column))
+        .sensoryFeedback(.selection, trigger: tick)
+        .animation(dragging ? nil : Animation.octoSpring(0.8, 350), value: tab)
+        .onChange(of: isDragging) { _, active in
+            if !active, let state = drag {
+                // System cancelled the gesture (e.g. Home Indicator swipe): restore origin tab.
+                drag = nil
+                if state.moved && tab != state.originTab {
+                    dragSelect(state.originTab)
+                }
+            }
+        }
         .onChange(of: folded, initial: true) { _, now in
-            if now { unfolding = true }
+            if now {
+                unfolding = true
+                drag = nil
+            }
         }
         .onChange(of: tab) { _, _ in
             if !folded, unfolding {
@@ -179,6 +256,93 @@ private struct TabTray: View, Equatable {
                 withAnimation(.linear(duration: 0.05)) { unfolding = false }
             }
         }
+    }
+
+    private func dragGesture(column: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($isDragging) { _, active, _ in active = true }
+            .onChanged { value in
+                guard !folded, column > 0 else { return }
+                var state: Drag
+                if let current = drag {
+                    state = current
+                } else {
+                    let pressed = tab(at: leadingX(from: value.startLocation.x), column: column)
+                    state = Drag(originTab: tab, startTab: pressed, startCenter: slotCenter(pressed, column: column))
+                }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // Sliding vertically off the bar cancels the press/scrub (standard iOS escape and
+                // Home Indicator protection).
+                if abs(dy) > 48 {
+                    state.cancelled = true
+                    if tab != state.originTab { dragSelect(state.originTab) }
+                    drag = state
+                    return
+                }
+                if state.cancelled { return }
+                if !state.moved {
+                    let distanceSq = dx * dx + dy * dy
+                    if distanceSq > 100 && abs(dx) > abs(dy) * 1.2 {
+                        state.moved = true
+                    }
+                }
+                state.translation = state.moved ? leadingDelta(from: dx) : 0
+                if state.moved {
+                    let hovered = tab(at: clampedCenter(state.startCenter + state.translation, column: column), column: column)
+                    if hovered != state.startTab { state.didLeaveStart = true }
+                    if hovered != tab {
+                        tick += 1
+                        dragSelect(hovered)
+                    }
+                }
+                drag = state
+            }
+            .onEnded { value in
+                guard !folded, column > 0, let state = drag else { return }
+                let cancelled = state.cancelled || abs(value.translation.height) > 48
+                if cancelled {
+                    drag = nil
+                    if tab != state.originTab { dragSelect(state.originTab) }
+                    return
+                }
+                if !state.moved {
+                    drag = nil
+                    tick += 1
+                    select(state.startTab)
+                } else {
+                    let hovered = tab(at: clampedCenter(state.startCenter + leadingDelta(from: value.translation.width), column: column),
+                                      column: column)
+                    if !state.didLeaveStart && hovered == state.startTab {
+                        drag = nil
+                        tick += 1
+                        select(state.startTab)
+                    } else {
+                        if hovered != tab {
+                            tick += 1
+                            dragSelect(hovered)
+                        }
+                        if calm {
+                            drag = nil
+                        } else {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { drag = nil }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+/// The chosen tab's pill: a lighter Liquid Glass layer inside the tray so what is behind the bar
+/// blurs and shows through instead of a solid fill.
+private struct TabSelectionFill: View {
+    @Environment(\.octoPalette) private var palette
+
+    var body: some View {
+        Color.clear
+            .octoGlass(Capsule(), film: Color.white.opacity(palette.light ? 0.28 : 0.06))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(palette.light ? 0.55 : 0.18), lineWidth: 0.5))
+            .shadow(color: palette.shadowColor(0.16), radius: 3, y: 1)
     }
 }
 
@@ -202,38 +366,49 @@ private struct GlidingIcon: View {
     }
 }
 
-/// One tab: its icon only, in the theme's words, or filled in the accent while selected. The whole column
-/// answers the finger, with no highlight.
-private struct TabButton: View {
+/// One tab: its icon only, in the theme's words, or filled in the accent while selected. The whole
+/// column answers taps, drags across the tray, VoiceOver and hardware keyboard focus.
+private struct TabSlot: View {
     let item: AppTab
     let selected: Bool
     /// True while the tray is folded or finishing its unfold glide (`GlidingIcon` draws the icon).
     let gliding: Bool
     /// Something waits on the tab: a small dot on the icon's corner.
     var marked = false
+    var canFocus = true
     let action: () -> Void
+    @State private var language = LanguageState.shared
 
     var body: some View {
-        Button(action: action) {
-            IconView(selected ? item.selectedIcon : item.icon, size: 23,
-                     color: selected ? AnyShapeStyle(OctoColor.accent) : AnyShapeStyle(OctoColor.textPrimary))
-                // The outline and filled symbols swap at once; only the color moves. The system's
-                // own symbol replace would shrink the icon out of sight and back.
-                .contentTransition(.identity)
-                .overlay(alignment: .topTrailing) {
-                    if marked {
-                        Circle().fill(OctoColor.accent).frame(width: 7, height: 7).offset(x: 3, y: -2)
-                    }
+        let _ = language.locale
+        IconView(selected ? item.selectedIcon : item.icon, size: 23,
+                 color: selected ? AnyShapeStyle(OctoColor.accent) : AnyShapeStyle(OctoColor.textPrimary))
+            // The outline and filled symbols swap at once; only the color moves. The system's
+            // own symbol replace would shrink the icon out of sight and back.
+            .contentTransition(.identity)
+            .overlay(alignment: .topTrailing) {
+                if marked {
+                    Circle().fill(OctoColor.accent).frame(width: 7, height: 7).offset(x: 3, y: -2)
                 }
-                .opacity(selected && gliding ? 0 : 1)
-                .animation(.linear(duration: 0.04), value: gliding)
-                .animation(.octo(OctoSprings.state), value: selected)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(NoHighlight())
-        .accessibilityLabel(marked ? "\(item.title), \(ServerUpdateWords.mark)" : item.title)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            }
+            .opacity(selected && gliding ? 0 : 1)
+            .animation(.linear(duration: 0.04), value: gliding)
+            .animation(.octo(OctoSprings.state), value: selected)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .focusable(canFocus)
+            .onKeyPress(.return) {
+                action()
+                return .handled
+            }
+            .onKeyPress(.space) {
+                action()
+                return .handled
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(marked ? "\(item.title), \(ServerUpdateWords.mark)" : item.title)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { action() }
     }
 }
 
@@ -362,8 +537,8 @@ private struct BarSwipes: ViewModifier {
                 case .horizontal:
                     switch swipeSkip(offset: drag.translation.width, velocity: drag.velocity.width,
                                      distance: BarSwipe.skipAt, fling: BarSwipe.fling) {
-                    case .next: player.next()
-                    case .previous: player.previous()
+                    case .next: PlayControls.next(player)
+                    case .previous: PlayControls.previous(player)
                     case .stay: break
                     }
                     withAnimation(.octoSpring(0.8, 400)) { lean = .zero }
@@ -398,17 +573,51 @@ struct NowPlayingFace: View {
     let rests: Bool
     let tap: () -> Void
     @Environment(Player.self) private var player
+    @Environment(ConnectBridge.self) private var connect
     /// Where the sound goes when it is not the phone itself: AirPlay, for one.
     @State private var route = AudioRoute()
 
     var body: some View {
+        if let remote = connect.shown {
+            remoteFace(remote)
+        } else {
+            localFace
+        }
+    }
+
+    /// While another device is controlled: its song's cover with the connected mark, and its name first for VoiceOver.
+    private func remoteFace(_ remote: RemotePlayback) -> some View {
+        let words = OctoStrings.shared.forLocale(LanguageState.shared.locale)
+        let current = remote.device.current
+        return Button(action: tap) {
+            Cover(id: current?.coverArtId, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2,
+                  online: current?.kind == ConnectTrackKind.outside,
+                  fallback: current?.kind == ConnectTrackKind.radio ? .radio : .songs)
+                .frame(width: OctoBar.height, height: OctoBar.height)
+                .overlay(alignment: .bottomTrailing) {
+                    IconView(.castConnected, size: 11, color: .white)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(Color.black.opacity(0.72)))
+                        .padding(2)
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(NoHighlight())
+        .accessibilityLabel(words.get("connect.controlling_device", ["device": remote.device.name]) + ". "
+                            + nowPlayingWords(title: current?.title, artist: current?.artist, loaded: current != nil))
+        .accessibilityValue(nowPlayingState(loaded: current != nil, paused: !remote.device.playing,
+                                            live: current?.kind == ConnectTrackKind.radio))
+    }
+
+    private var localFace: some View {
         let song = player.current
-        Button(action: tap) {
+        return Button(action: tap) {
             ZStack {
                 if let live = player.live {
                     LiveCover(live, coverArt: song?.coverArt, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2)
                 } else if let song {
-                    Cover(id: song.coverArt, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2, online: song.isExternal)
+                    Cover(id: song.coverArt, size: OctoBar.height - 12, radius: (OctoBar.height - 12) / 2, online: song.isExternal,
+                          fallback: .songs)
                 }
                 if song == nil {
                     IconView(.play, size: 22, color: OctoColor.textPrimary)
@@ -449,15 +658,25 @@ struct MiniPlayerPill: View {
     @State private var place = CoverPlace()
 
     private final class CoverPlace { var frame: CGRect? }
+    @Environment(ConnectBridge.self) private var connect
 
     var body: some View {
+        if let remote = connect.shown {
+            RemoteMiniPill(remote: remote, shown: shown, open: open)
+        } else {
+            local
+        }
+    }
+
+    private var local: some View {
         HStack(spacing: 0) {
             ZStack {
                 Group {
                     if let live = player.live {
                         LiveCover(live, coverArt: player.current?.coverArt, size: 36, radius: 18)
                     } else {
-                        BadgedCover(id: player.current?.coverArt, size: 36, radius: 18, external: player.current?.isExternal ?? false)
+                        BadgedCover(id: player.current?.coverArt, size: 36, radius: 18, external: player.current?.isExternal ?? false,
+                                    fallback: .songs)
                     }
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
@@ -494,7 +713,7 @@ struct MiniPlayerPill: View {
                 }
             } else {
                 transport(.previous, "Previous", action: player.previous)
-                transport(player.isPlaying ? .pause : .play, player.isPlaying ? "Pause" : "Play", action: player.toggle)
+                transport(player.liveOn ? .pause : .play, player.liveOn ? "Pause" : "Play", action: player.toggle)
                 transport(.next, "Next", action: player.next)
             }
         }
@@ -502,6 +721,9 @@ struct MiniPlayerPill: View {
         .padding(.trailing, MiniPillInsets.trailing)
         .contentShape(Capsule())
         .onTapGesture(perform: open)
+        .focusable(shown)
+        .onKeyPress(.return) { open(); return .handled }
+        .onKeyPress(.space) { open(); return .handled }
         .task(id: shown ? flightKey(player.current) : nil) {
             guard shown else { return }
             // The player's card is at most the phone's width less its margins, under 430 points;

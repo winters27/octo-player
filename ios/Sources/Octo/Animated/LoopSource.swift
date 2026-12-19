@@ -289,9 +289,10 @@ final class OfflineLoops {
         // Nothing fetched on mobile data while downloads wait for Wi-Fi.
         let settings = AppSettings.shared
         guard !(settings.offline.wifiOnly && settings.onMobileData) else { return }
-        let screen = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen
-        let points = screen?.bounds.size ?? CGSize(width: 430, height: 932)
-        let scale = screen?.scale ?? 3
+        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = windowScenes.first { $0.activationState == .foregroundActive } ?? windowScenes.first
+        let points = scene?.keyWindow?.bounds.size ?? scene?.screen.bounds.size ?? CGSize(width: 430, height: 932)
+        let scale = scene?.traitCollection.displayScale ?? scene?.screen.scale ?? 3
         for albumId in here.sorted() where kept[albumId] == nil && !askedNothing.contains(albumId) {
             guard !Task.isCancelled else { return }
             guard let art = await AnimatedArtStore.shared.want(albumId) else {

@@ -32,6 +32,7 @@ struct LiveRadioPage: View {
             .animation(.easeInOut(duration: 0.2), value: radio.found)
             .animation(.easeInOut(duration: 0.2), value: radio.sort)
         }
+        .scrollDismissesKeyboard(.interactively)
         .barClearance()
         .refreshable { await radio.refresh() }
         .onAppear { radio.shownAgain() }
@@ -420,8 +421,10 @@ private struct ChooserBackground: ViewModifier {
 /// near the listener.
 struct FindNearbyCard: View {
     private static let size: CGFloat = 150
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let _ = language.locale
         NavigationLink(value: Route.liveRadioNear) {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack {
@@ -435,13 +438,13 @@ struct FindNearbyCard: View {
                 }
                 .frame(width: Self.size, height: Self.size)
                 .octoGlass(RoundedRectangle(cornerRadius: OctoRadius.artS, style: .continuous))
-                Text("Find stations near you").font(.system(size: 14, weight: .semibold)).foregroundStyle(OctoColor.textPrimary).lineLimit(2)
+                Text(OctoStrings.t("radio.find_near")).font(.system(size: 14, weight: .semibold)).foregroundStyle(OctoColor.textPrimary).lineLimit(2)
             }
             .frame(width: Self.size, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale(scale: 0.97))
-        .accessibilityLabel("Find stations near you")
+        .accessibilityLabel(OctoStrings.t("radio.find_near"))
     }
 }
 

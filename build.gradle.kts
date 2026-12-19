@@ -25,7 +25,31 @@ plugins {
 // running. The folder sits directly in the system temp folder because
 // Robolectric names its folders after the test, and a deeper base pushes a
 // test's database past the 260-character path SQLite can open on Windows.
+val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+
+val i18nCatalogs by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Checks the language catalogs and their copies agree, and every key the code reads exists."
+    workingDir = rootDir
+    commandLine(python, "-I", "scripts/sync-i18n.py", "--check")
+}
+
+val i18nGuard by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Fails on new hardcoded user-facing English, Russian copied from English, and hand-built plurals."
+    dependsOn(i18nCatalogs)
+    val stamp = layout.buildDirectory.file("i18n-guard/ok")
+    inputs.files(fileTree("app/src/main"), fileTree("desktop/src/main"), fileTree("shared/core/src/commonMain"), fileTree("ios/Sources"), fileTree("subsonic/src/main"))
+        .withPropertyName("sources").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files("fixtures/i18n/en.json", "fixtures/i18n/ru.json", "scripts/i18n-baseline.json", "scripts/i18n_guard.py")
+        .withPropertyName("catalogs").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(stamp)
+    workingDir = rootDir
+    commandLine(python, "-I", "scripts/i18n_guard.py", "--self-test", "--stamp", stamp.get().asFile.absolutePath)
+}
+
 subprojects {
+    tasks.withType<Test>().configureEach { dependsOn(":i18nGuard") }
     tasks.withType<Test>().configureEach {
         val scratch = TestTemp.folderFor("${project.projectDir.absolutePath}|$name")
         jvmArgumentProviders.add(TestTempDir(scratch))

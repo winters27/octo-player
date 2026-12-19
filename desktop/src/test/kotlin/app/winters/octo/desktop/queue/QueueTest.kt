@@ -9,6 +9,7 @@ import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.desktop.settings.SettingsStore
 import app.winters.octo.desktop.songJson
 import app.winters.octo.playback.QueueSource
+import app.winters.octo.server.resumeSourceName
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -157,13 +158,24 @@ class QueueTest {
         assertEquals(0, onServer.positionMs)
     }
 
-    private fun sync(player: SilentPlayer, extensions: List<String> = emptyList()): ServerQueueSync {
+    private fun sync(
+        player: SilentPlayer,
+        extensions: List<String> = emptyList(),
+        wall: () -> Long = { 1_000_000 },
+        floorEveryMs: Long = 15_000,
+        online: () -> Boolean = { true },
+    ): ServerQueueSync {
         val connection = server.connection(extensions)
         val settings = SettingsStore(File(temp.root, "settings.json"), 0)
-        return ServerQueueSync(player, settings, { connection }, scope, Dispatchers.Unconfined, saveAfterMs = 0, now = { 1_000_000 }).apply {
+        return ServerQueueSync(player, settings, { connection }, scope, Dispatchers.Unconfined, saveAfterMs = 0, now = wall, floorEveryMs = floorEveryMs).apply {
             folder = File(temp.root, "account")
+            connectOnline = online
         }
     }
+
+    private fun saves() = server.endpoints().count { it == "savePlayQueue" }
+
+    private fun refetches() = server.endpoints().count { it == "getPlayQueue" }
 
     @Test
     fun aChangedQueueIsSavedOnTheServer() {
@@ -179,7 +191,7 @@ class QueueTest {
     }
 
     @Test
-    fun aQueueFromAnotherDeviceIsOfferedAndTakenPaused() {
+    fun aQueueFromAnotherDeviceIsOfferedAndTakenPlaying() {
         server.answer(
             "getPlayQueue",
             """"playQueue":{"entry":[${songJson("p1", "Phone one")},${songJson("p2", "Phone two")}],"current":"p2","position":61000,"changed":"2026-09-28T10:00:00Z","changedBy":"Pixel"}""",
@@ -187,32 +199,216 @@ class QueueTest {
         val player = SilentPlayer(clock = { now })
         val sync = sync(player)
         sync.check(force = true)
-        waitFor { sync.offer != null }
-        val offer = sync.offer!!
-        assertEquals("Pixel", offer.device)
-        assertEquals("Phone two", offer.title)
-        sync.take(offer)
+        waitFor { sync.saved.value != null }
+        val saved = sync.saved.value!!
+        assertEquals("Pixel", saved.offer.changedBy)
+        assertEquals("Phone two", saved.offer.title)
+        assertEquals("p2", saved.offer.trackId)
+        assertFalse(saved.offer.own)
+        sync.take(saved)
         assertEquals("p2", player.state.value.current?.song?.id)
-        assertFalse(player.state.value.playing)
+        assertTrue("Resume plays it from where it was left", player.state.value.playing)
         assertEquals(61_000, player.positionMs())
-        assertNull(sync.offer)
+        assertNull(sync.saved.value)
 
         // Once answered, the same queue is not offered again.
         sync.check(force = true)
         Thread.sleep(200)
-        assertNull(sync.offer)
+        assertNull(sync.saved.value)
     }
 
     @Test
-    fun anotherOctoIsNotNamedOctoOnTheCard() {
+    fun aQueueSavedUnderOctosOwnNameNamesNoDevice() {
         server.answer(
             "getPlayQueue",
             """"playQueue":{"entry":[${songJson("p1", "One")}],"current":"p1","changed":"2026-09-28T10:00:00Z","changedBy":"Octo"}""",
         )
         val sync = sync(SilentPlayer(clock = { now }))
         sync.check(force = true)
-        waitFor { sync.offer != null }
-        assertNull(sync.offer!!.device)
+        waitFor { sync.saved.value != null }
+        val offer = sync.saved.value!!.offer
+        assertNull(resumeSourceName(offer.trackId, offer.changedBy, emptyList()))
+    }
+
+    @Test
+    fun owedSaveOnLeaving() {
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue")
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player)
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        now += 30_000
+        runBlocking { sync.leaving() }
+        assertEquals("quitting while playing sends the place reached", 2, saves())
+        assertEquals("30000", server.calls.last { it.url.pathSegments.last() == "savePlayQueue" }.url.queryParameter("position"))
+    }
+
+    @Test
+    fun nothingOwedNothingSavedOnLeaving() {
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue")
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player)
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        now += 30_000
+        player.pause()
+        waitFor { saves() == 2 }
+        runBlocking { sync.leaving() }
+        assertEquals("the pause already saved it", 2, saves())
+    }
+
+    @Test
+    fun owedSaveNeverOverwritesANewerQueue() {
+        server.fail("savePlayQueue", 0, "down")
+        server.answer("getPlayQueue")
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player)
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        server.answer("savePlayQueue")
+        runBlocking { sync.retryOwed() }
+        assertEquals("with nothing newer on the server, the owed save is sent", 2, saves())
+
+        server.fail("savePlayQueue", 0, "down")
+        player.next()
+        waitFor { saves() == 3 }
+        server.answer("savePlayQueue")
+        server.answer(
+            "getPlayQueue",
+            """"playQueue":{"entry":[${songJson("p1", "One")}],"current":"p1","changed":"2026-09-28T10:00:00Z","changedBy":"Pixel"}""",
+        )
+        runBlocking { sync.retryOwed() }
+        assertEquals("a queue saved elsewhere since is never overwritten", 3, saves())
+    }
+
+    private fun savedOnServer(index: Int, changed: String = "2026-09-28T10:00:00Z") =
+        """"playQueue":{"entry":[${songs.joinToString(",") { songJson(it.id, it.title) }}],"current":"${songs[index].id}","changed":"$changed","changedBy":"Octo"}"""
+
+    @Test
+    fun owedSaveIsSentWhenTheServerHoldsThisComputersOwnLastSave() {
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue")
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player)
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        server.fail("savePlayQueue", 0, "down")
+        now += 5_000
+        player.pause()
+        waitFor { saves() == 2 }
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue", savedOnServer(1))
+        waitFor {
+            runBlocking { sync.retryOwed() }
+            saves() == 3
+        }
+        assertEquals("the server's newer-looking queue is this computer's own last save", 3, saves())
+    }
+
+    @Test
+    fun owedSaveIsJudgedAgainstWhenItWasOwedInServerTime() {
+        server.fail("savePlayQueue", 0, "down")
+        server.answer("getPlayQueue")
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player)
+        sync.serverNow = { 1_900_000_000_000L }
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        server.answer("savePlayQueue")
+        server.answer(
+            "getPlayQueue",
+            """"playQueue":{"entry":[${songJson("p1", "One")}],"current":"p1","changed":"2026-09-28T10:00:00Z","changedBy":"Pixel"}""",
+        )
+        runBlocking { sync.retryOwed() }
+        assertEquals("a queue saved elsewhere before the owed change is older, so the owed save goes", 2, saves())
+    }
+
+    @Test
+    fun ownSaveIsKnownAfterARestartWhenTheServerGivesNoTime() {
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue")
+        val first = SilentPlayer(clock = { now })
+        val before = sync(first)
+        before.start()
+        first.play(songs, 2)
+        val marks = File(temp.root, "account/queue-sync.json")
+        waitFor { marks.isFile && marks.readText().contains("sentIdsHash") }
+        before.reset()
+        server.answer("getPlayQueue", savedOnServer(2))
+        val after = sync(SilentPlayer(clock = { now }))
+        after.check(force = true)
+        waitFor { after.saved.value != null }
+        assertTrue("the queue this account saved before it was closed is its own", after.saved.value!!.offer.own)
+    }
+
+    @Test
+    fun owedSaveDroppedAfterAnHour() {
+        var wall = 1_000_000L
+        server.fail("savePlayQueue", 0, "down")
+        server.answer("getPlayQueue")
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player, wall = { wall })
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        server.answer("savePlayQueue")
+        wall += 59 * 60_000L
+        runBlocking { sync.retryOwed() }
+        assertEquals("under an hour, the owed save is sent", 2, saves())
+
+        server.fail("savePlayQueue", 0, "down")
+        player.next()
+        waitFor { saves() == 3 }
+        server.answer("savePlayQueue")
+        wall += 61 * 60_000L
+        runBlocking { sync.retryOwed() }
+        assertEquals("over an hour old, it is let go", 3, saves())
+    }
+
+    @Test
+    fun floorSavesOnlyWhileConnectIsNotOnline() {
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue")
+        var online = true
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player, floorEveryMs = 100, online = { online })
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 }
+        repeat(6) {
+            now += 5_000
+            Thread.sleep(100)
+        }
+        assertEquals("while Connect is online its places carry the music", 1, saves())
+        online = false
+        now += 5_000
+        waitFor { saves() >= 2 }
+        assertTrue(saves() >= 2)
+    }
+
+    @Test
+    fun floorSaveWithoutOctoChangedSkipsTheRefetch() {
+        server.answer("savePlayQueue")
+        server.answer("getPlayQueue")
+        var online = true
+        val player = SilentPlayer(clock = { now })
+        val sync = sync(player, floorEveryMs = 100, online = { online })
+        sync.start()
+        player.play(songs, 1)
+        waitFor { saves() == 1 && refetches() == 1 }
+        assertEquals("a save with no time in its answer asks for the queue back", 1, refetches())
+        online = false
+        now += 5_000
+        waitFor { saves() >= 2 }
+        Thread.sleep(150)
+        assertEquals("a save while Connect is not online asks for nothing more", 1, refetches())
     }
 
     // ---- Switching servers ----

@@ -96,6 +96,7 @@ import app.winters.octo.connection.SignInVisit
 import app.winters.octo.connection.SignInWords
 import app.winters.octo.connection.advancedLayout
 import app.winters.octo.connection.formatFingerprint
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.design.ButtonSize
 import app.winters.octo.design.GlassPopup
 import app.winters.octo.design.GlazeButton
@@ -248,6 +249,7 @@ fun SignInScreen(
     // from a page drawn again.
     join: FamilyLink? = null,
     joinOpened: Long = 0,
+    said: String? = null,
     vm: SignInViewModel = hiltViewModel(),
 ) {
     val feedback = LocalFeedback.current
@@ -262,7 +264,7 @@ fun SignInScreen(
     val onFound: (FamilyLink) -> Unit = { if (vm.scanning) { focusAddress(); vm.startJoin(it) } }
     LaunchedEffect(join, joinOpened) { if (join != null) vm.open(join, joinOpened) { focusAddress() } }
     LaunchedEffect(editing) { if (editing) vm.startEditing() }
-    LaunchedEffect(form) { if (form != null) vm.start(form, serverId, note) }
+    LaunchedEffect(form) { if (form != null) vm.start(form, serverId, note, said) }
     LaunchedEffect(vm.signedIn) {
         if (vm.signedIn) {
             vm.notice?.let(feedback::done)
@@ -489,12 +491,12 @@ internal fun headOf(vm: SignInViewModel): Pair<String, List<String>> {
     return when {
         heading != null && vm.form == ServerForm.SignIn -> SignInWords.title(SignInVisit.Known) to listOfNotNull(heading, vm.subheading)
         heading != null -> heading to listOfNotNull(vm.subheading)
-        vm.invite != null -> SignInWords.title(SignInVisit.Invite) to listOf("Sign up for your family's server")
-        vm.handOver != null -> SignInWords.title(SignInVisit.HandOver) to listOf("Signing in with your other device's login")
-        vm.joining -> SignInWords.title(SignInVisit.Scan) to listOf("Scan the QR code from your invite or your other device")
-        vm.editing -> SignInWords.title(SignInVisit.Connection) to listOf("Change how Octo connects")
+        vm.invite != null -> SignInWords.title(SignInVisit.Invite) to listOf(OctoStrings.t("signin.page.invite_sub"))
+        vm.handOver != null -> SignInWords.title(SignInVisit.HandOver) to listOf(OctoStrings.t("signin.page.handover_sub"))
+        vm.joining -> SignInWords.title(SignInVisit.Scan) to listOf(OctoStrings.t("signin.page.scan_sub"))
+        vm.editing -> SignInWords.title(SignInVisit.Connection) to listOf(OctoStrings.t("signin.page.connection_sub"))
         else -> vm.filledHost?.let { SignInWords.title(SignInVisit.Known) to listOf(SignInWords.musicAt(it)) }
-            ?: (SignInWords.title(SignInVisit.New) to listOf("Sign in to your music server"))
+            ?: (SignInWords.title(SignInVisit.New) to listOf(OctoStrings.t("signin.page.new_sub")))
     }
 }
 
@@ -539,7 +541,7 @@ private fun MainCard(vm: SignInViewModel, light: HazeState, addressFocus: FocusR
             handOver != null -> {
                 JoinedDivider()
                 val host = shownServer(handOver.server)
-                JoinedStatus(vm.handOverStep ?: if (vm.error != null) "Not signed in to $host yet" else "Ready to sign in to $host", OctoIcons.Phone, vm.busy)
+                JoinedStatus(vm.handOverStep ?: if (vm.error != null) OctoStrings.t("signin.page.not_signed_in_yet", "host" to host) else OctoStrings.t("signin.page.ready_to_sign_in", "host" to host), OctoIcons.Phone, vm.busy)
             }
             vm.invite != null -> {
                 JoinedDivider()
@@ -642,20 +644,13 @@ private fun LinkNote(vm: SignInViewModel) {
 // family link asks of the person.
 @Composable
 private fun MainNotes(vm: SignInViewModel) {
+    vm.said?.let { FormNote(it, JoinedNote, gap = JoinedNoteGap) }
     ConnectionNote(vm)
     val invite = vm.invite
     when {
-        vm.handOver != null -> FormNote("On your other device, tap Allow when it asks about this phone.", JoinedNote, gap = JoinedNoteGap)
-        invite != null -> FormNote(
-            "You're invited to ${shownServer(invite.server)}. Choose your name and a password. Your login then works in Octo and any other music app.",
-            JoinedNote,
-            gap = JoinedNoteGap,
-        )
-        vm.joining -> FormNote(
-            "Your invite shows a QR code. So does Sign in on another device, in Octo on your other phone or computer. Scan it, or open its link on this phone.",
-            JoinedNote,
-            gap = JoinedNoteGap,
-        )
+        vm.handOver != null -> FormNote(OctoStrings.t("signin.page.handover_note"), JoinedNote, gap = JoinedNoteGap)
+        invite != null -> FormNote(OctoStrings.t("signin.page.invite_note", "server" to shownServer(invite.server)), JoinedNote, gap = JoinedNoteGap)
+        vm.joining -> FormNote(OctoStrings.t("signin.page.join_note"), JoinedNote, gap = JoinedNoteGap)
     }
 }
 
@@ -665,10 +660,10 @@ private fun MainNotes(vm: SignInViewModel) {
 private fun SignInButtons(vm: SignInViewModel, measures: HorizonMeasures, onButton: (LayoutCoordinates) -> Unit) {
     WideButton(
         text = when (vm.form) {
-            ServerForm.Add -> "Add"
-            ServerForm.Edit -> "Save"
-            ServerForm.SignIn -> "Sign in"
-            null -> if (vm.editing) "Save and reconnect" else "Sign in"
+            ServerForm.Add -> OctoStrings.t("action.add")
+            ServerForm.Edit -> OctoStrings.t("action.save")
+            ServerForm.SignIn -> OctoStrings.t("server.sign_in")
+            null -> if (vm.editing) OctoStrings.t("signin.page.save_reconnect") else OctoStrings.t("server.sign_in")
         },
         onClick = vm::submit,
         loading = vm.busy,
@@ -682,7 +677,7 @@ private fun SignInButtons(vm: SignInViewModel, measures: HorizonMeasures, onButt
         // the button on its right edge; off while a sign-in runs.
         Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.CenterEnd) {
             GlazeButton(
-                "Scan a family QR code",
+                OctoStrings.t("signin.page.scan_family_code"),
                 vm::scanFamilyCode,
                 enabled = !vm.busy,
                 size = ButtonSize.Small,
@@ -699,7 +694,7 @@ private fun SignInButtons(vm: SignInViewModel, measures: HorizonMeasures, onButt
 private fun JoinButtons(vm: SignInViewModel, scanAgain: FocusRequester, measures: HorizonMeasures, onButton: (LayoutCoordinates) -> Unit) {
     when {
         vm.invite != null -> WideButton(
-            text = "Sign up",
+            text = OctoStrings.t("signin.page.sign_up"),
             onClick = vm::join,
             loading = vm.busy,
             enabled = vm.joinProblem == null,
@@ -707,7 +702,7 @@ private fun JoinButtons(vm: SignInViewModel, scanAgain: FocusRequester, measures
             modifier = Modifier.padding(top = ButtonGap).onGloballyPositioned(onButton),
         )
         vm.handOver != null && !vm.busy -> WideButton(
-            text = "Try again",
+            text = OctoStrings.t("family.common.try_again"),
             onClick = vm::receive,
             arrow = octoIcon(OctoIcons.Back),
             modifier = Modifier.padding(top = ButtonGap).onGloballyPositioned(onButton),
@@ -719,14 +714,14 @@ private fun JoinButtons(vm: SignInViewModel, scanAgain: FocusRequester, measures
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (vm.handOver == null) {
             GlazeButton(
-                "Scan the QR code",
+                OctoStrings.t("signin.page.scan_code"),
                 { vm.scanning = true },
                 size = ButtonSize.Small,
                 icon = octoIcon(OctoIcons.Camera),
                 modifier = Modifier.padding(top = 12.dp).focusRequester(scanAgain),
             )
         }
-        GlazeButton("Sign in with a password", vm::stopJoin, enabled = !vm.committing, size = ButtonSize.Small, modifier = Modifier.padding(top = 12.dp))
+        GlazeButton(OctoStrings.t("signin.page.with_password"), vm::stopJoin, enabled = !vm.committing, size = ButtonSize.Small, modifier = Modifier.padding(top = 12.dp))
     }
 }
 
@@ -803,8 +798,8 @@ private fun SchemeButton(address: String, scheme: Scheme, enabled: Boolean, onCl
         carets = octoIcon(OctoIcons.UpDown),
         changes = enabled,
         press = Modifier
-            .clickable(enabled = enabled, interactionSource = null, indication = null, role = Role.Button, onClickLabel = if (secure) "Use http" else "Use https", onClick = onClick)
-            .semantics { contentDescription = if (secure) "Encrypted, https" else "Not encrypted, http" },
+            .clickable(enabled = enabled, interactionSource = null, indication = null, role = Role.Button, onClickLabel = if (secure) OctoStrings.t("signin.page.use_http") else OctoStrings.t("signin.page.use_https"), onClick = onClick)
+            .semantics { contentDescription = if (secure) OctoStrings.t("signin.page.is_https") else OctoStrings.t("signin.page.is_http") },
     )
 }
 
@@ -817,16 +812,12 @@ private fun ConnectionNote(vm: SignInViewModel) {
     val url = vm.url ?: return
     val mode = if (vm.joining) AuthMode.Token else vm.mode
     when {
-        url.isHttps -> FormNote("Encrypted connection", JoinedNote, icon = OctoIcons.Lock, gap = JoinedNoteGap)
-        !vm.insecure -> FormNote("Not encrypted. Fine on your home network.", JoinedNote, icon = OctoIcons.LockOpen, iconTint = OctoColors.TextMuted, gap = JoinedNoteGap)
-        mode == AuthMode.LegacyPassword -> FormError(
-            "Not encrypted, and a legacy password travels as it is. Anyone on the way can read it.",
-            JoinedNote,
-            gap = JoinedNoteGap,
-        )
+        url.isHttps -> FormNote(OctoStrings.t("signin.page.encrypted"), JoinedNote, icon = OctoIcons.Lock, gap = JoinedNoteGap)
+        !vm.insecure -> FormNote(OctoStrings.t("signin.page.plain_home"), JoinedNote, icon = OctoIcons.LockOpen, iconTint = OctoColors.TextMuted, gap = JoinedNoteGap)
+        mode == AuthMode.LegacyPassword -> FormError(OctoStrings.t("signin.page.plain_legacy"), JoinedNote, gap = JoinedNoteGap)
         mode == AuthMode.ApiKey -> FormError(SignInWords.API_KEY_IN_THE_OPEN, JoinedNote, gap = JoinedNoteGap)
         else -> FormNote(
-            "Not encrypted. Your password is scrambled, but anyone on the way could still sign in as you.",
+            OctoStrings.t("signin.page.plain_scrambled"),
             JoinedNote,
             icon = OctoIcons.LockOpen,
             iconTint = OctoColors.TextSecondary,

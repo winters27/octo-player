@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
@@ -28,28 +27,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.desktop.AppState
-import app.winters.octo.desktop.leaveFoundSongs
 import app.winters.octo.desktop.home.AlbumShelf
 import app.winters.octo.desktop.home.SHELF_SIZE
 import app.winters.octo.desktop.home.pinnedFirst
 import app.winters.octo.home.EDIT_HOME
+import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.home.HomeSection
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.home.homeSectionOrder
 import app.winters.octo.home.shows
 import app.winters.octo.desktop.home.yourPlaylists
-import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.LibraryState
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.SettingsKey
 import app.winters.octo.desktop.nav.Visit
-import app.winters.octo.desktop.queue.ResumeOffer
 import app.winters.octo.desktop.server.userMessage
 import app.winters.octo.desktop.ui.FailedLine
 import app.winters.octo.desktop.ui.ReadAgainLine
 import app.winters.octo.desktop.ui.readingAgain
 import app.winters.octo.desktop.ui.LoadingLine
 import app.winters.octo.desktop.ui.LocalBottomRoom
-import app.winters.octo.desktop.ui.LocalKeyColour
 import app.winters.octo.desktop.ui.MediaCard
 import app.winters.octo.desktop.ui.PageTitle
 import app.winters.octo.desktop.ui.ShelfCardWidth
@@ -58,14 +55,9 @@ import app.winters.octo.desktop.ui.playlistMenu
 import app.winters.octo.desktop.ui.rememberListState
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.scrollbar
-import app.winters.octo.design.Corner
 import app.winters.octo.design.DesktopType
-import app.winters.octo.design.FrameSize
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.IconSize
-import app.winters.octo.design.OctoColors
-import app.winters.octo.design.OctoIcons
-import app.winters.octo.design.OctoType
 import app.winters.octo.design.Space
 import app.winters.octo.design.Spinner
 import app.winters.octo.design.TextAction
@@ -87,7 +79,7 @@ import app.winters.octo.desktop.ui.FindStationsArt
 import app.winters.octo.desktop.ui.StationArt
 import app.winters.octo.desktop.ui.liveStationMenu
 
-// Home: picking up where another device left off, what was played lately,
+// Home: what was played lately,
 // the lists Octo made for the listener and its stations, what came in, what
 // is played most, favorites, playlists, then albums worth going back to.
 // Every shelf is one row that fills the width, with See all where a full
@@ -131,11 +123,10 @@ fun HomePage(app: AppState, visit: Visit) {
     LazyColumn(Modifier.scrollbar(list, LocalBottomRoom.current), state = list, contentPadding = pagePadding(LocalBottomRoom.current)) {
         // Changing the shelves is a quiet word at the end of the title's line.
         item(key = "title") {
-            PageTitle("Home", trailing = {
-                TextAction(EDIT_HOME, { app.openSettings(SettingsKey.Home) })
+            PageTitle(OctoStrings.t("nav.home"), trailing = {
+                TextAction(OctoStrings.t("home.edit"), { app.openSettings(SettingsKey.Home) })
             })
         }
-        app.queueSync.offer?.let { offer -> item(key = "resume") { ResumeCard(app, offer) } }
         when {
             home == null && failure != null -> item(key = "failed") { FailedLine("Couldn't read Home from your server. $failure", store::retry) }
             home == null -> item(key = "loading") { LoadingLine() }
@@ -269,7 +260,7 @@ private fun <T> ShelfRow(title: String, items: List<T>, id: (T) -> Any, seeAll: 
 internal fun ShelfTitle(title: String, seeAll: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(top = Space.Xxl, bottom = Space.Xs).heightIn(min = ControlHeight.L), verticalAlignment = Alignment.CenterVertically) {
         Txt(title, DesktopType.section, modifier = Modifier.weight(1f).padding(start = Space.M))
-        if (seeAll != null) TextAction("See all", seeAll)
+        if (seeAll != null) TextAction(LocalOctoStrings.current["action.see_all"], seeAll)
     }
 }
 
@@ -304,9 +295,10 @@ private fun StationCard(app: AppState, station: RadioStation, starting: Boolean,
 // The first card on the Live radio shelf: the way to the Live radio page.
 @Composable
 private fun FindStationsCard(app: AppState) {
+    val strings = LocalOctoStrings.current
     MediaCard(
-        FIND_STATIONS_NEAR,
-        LIVE_RADIO,
+        strings["radio.find_near"],
+        strings["radio.live_radio"],
         null,
         onOpen = { app.navigator.go(Page.LiveRadio) },
         picture = { modifier, shape -> FindStationsArt(modifier, shape) },
@@ -329,31 +321,4 @@ private fun LiveShelfCard(app: AppState, station: ShelfStation, shelf: List<Shel
         badge = { Box(Modifier.padding(Space.S)) { PlayBadge(ControlHeight.L, "Play ${station.name}", play) } },
         picture = { modifier, shape -> StationArt(app, station.logo, station.name, station.streamUrl, modifier, shape, station.coverArt) },
     )
-}
-
-// A queue saved on another device (the phone, most often), offered once:
-// Resume loads it paused where it was left; Not now puts it away. Kept
-// narrow enough that its buttons stay near its words, and in line with the
-// covers below.
-@Composable
-private fun ResumeCard(app: AppState, offer: ResumeOffer) {
-    val key = LocalKeyColour.current
-    Row(
-        Modifier.padding(start = Space.M).widthIn(max = FrameSize.CardMax).fillMaxWidth().padding(top = Space.M, bottom = Space.Xs)
-            .settingsSurface(Corner.PanelShape, key).padding(Space.L),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.L),
-    ) {
-        Cover(offer.remote.current?.coverArt, Modifier.size(FrameSize.PlayerCover), shape = Corner.ArtMShape, placeholder = OctoIcons.Songs, side = FrameSize.PlayerCover)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
-            Txt(offer.device?.let { "Pick up where you left off on $it" } ?: "Pick up where you left off", OctoType.caption, OctoColors.TextMuted)
-            Txt(offer.title, OctoType.label)
-            offer.artist?.let { Txt(it, OctoType.bodySmall, OctoColors.TextSecondary) }
-        }
-        GlazeCapsule(null, "Not now", { app.queueSync.dismiss(offer) })
-        GlazeCapsule(OctoIcons.Play, "Resume", {
-            app.queueSync.take(offer)
-            app.leaveFoundSongs()
-        }, lit = true)
-    }
 }

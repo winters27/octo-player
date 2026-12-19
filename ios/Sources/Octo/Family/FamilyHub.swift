@@ -27,10 +27,16 @@ final class FamilyHub {
     private(set) var asking: CopyAsk?
     /// Outside songs saved here, shown before the server's lists catch up.
     private(set) var savedHere: Set<String> = []
+    /// Getting started was closed for the account in use, on this phone.
+    private(set) var startHidden = false
+    /// Takes a server the account left off this phone; set where the data parts join.
+    @ObservationIgnored weak var serverSwitch: ServerSwitch?
 
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let router: Router
     @ObservationIgnored private var watch: Watch<String?>?
+    @ObservationIgnored private var leftWatch: Watch<LeftFamily?>?
+    @ObservationIgnored private let startPrefs = Prefs("family_start")
     /// The clipboard text last offered, so the same link is offered once.
     @ObservationIgnored private var offered: String?
     /// Counts each opening of a family link, so the same link opened again gets a cover of its own.
@@ -44,6 +50,7 @@ final class FamilyHub {
             client: { [weak session] in session?.client },
             supported: { [weak session] in session?.family == true },
             mainAddress: { [weak session] in session?.active?.address },
+            account: { [weak session] in session?.activeId },
             answered: { [weak session] request in
                 guard let account = session?.activeId else { return }
                 store.alreadyTold(account, request)
@@ -55,7 +62,51 @@ final class FamilyHub {
         watch = Watch({ [weak self] in self.flatMap { $0.session.client == nil ? nil : $0.session.activeId } }) { [weak self] _ in
             self?.accountChanged()
         }
+        leftWatch = Watch({ [weak self] in self?.model.left }) { [weak self] left in
+            guard let left else { return }
+            Task { await self?.leftFamily(left) }
+        }
         accountChanged()
+    }
+
+    /// The account left the family: the page stops, the server goes off this phone with what it
+    /// kept here, and the next kept server takes over, or the sign-in opens when none is left.
+    private func leftFamily(_ left: LeftFamily) async {
+        model.leftHandled()
+        model.forget()
+        let next = session.servers.first { $0.id != left.serverId && !$0.signedOut }
+        await serverSwitch?.remove(left.serverId, forgetHere: true).value
+        router.show(OctoStrings.t("family.leave.left", ["host": left.host]), done: true, long: true)
+        guard let next, let serverSwitch else {
+            router.signIn = .signIn
+            return
+        }
+        switch await serverSwitch.switchTo(next.id) {
+        case .done: break
+        case .needsPassword(_, let note): router.askSignIn(serverId: next.id, note: note)
+        case .failed: router.signIn = .signIn
+        }
+    }
+
+    /// Whether leaving also deletes this phone's downloads of the server: no other kept account
+    /// uses its address.
+    var leaveDeletesDownloads: Bool {
+        guard let active = session.active else { return false }
+        return !session.servers.contains { $0.id != active.id && $0.sourceId == active.sourceId }
+    }
+
+    /// Shows Getting started again for the account in use, on this phone.
+    func showStart() {
+        guard let account = session.activeId else { return }
+        startPrefs.remove("hidden", account)
+        startHidden = false
+    }
+
+    /// Closes Getting started for the account in use, on this phone.
+    func hideStart() {
+        guard let account = session.activeId else { return }
+        startPrefs.set(true, "hidden", account)
+        startHidden = true
     }
 
     /// Another account in use: nothing of the last one's stays, background checks follow
@@ -64,6 +115,7 @@ final class FamilyHub {
         model.forget()
         savedHere = []
         asking = nil
+        startHidden = session.activeId.map { startPrefs.bool("hidden", $0) == true } ?? false
         if session.family { FamilyNotices.schedule() } else { FamilyNotices.cancel() }
         Task { _ = await model.plan() }
     }
@@ -78,7 +130,7 @@ final class FamilyHub {
             // message offers the link again.
             guard !router.hasOpenSignIn else {
                 router.noteLink(SignInWords.linkWhileSignInOpen)
-                router.show(SignInWords.linkWhileSignInOpen, action: "Use it") { [weak self] in self?.open(.join(link)) }
+                router.show(SignInWords.linkWhileSignInOpen, action: OctoStrings.t("family.clipboard.use_it")) { [weak self] in self?.open(.join(link)) }
                 return
             }
             joinOpens += 1
@@ -94,8 +146,8 @@ final class FamilyHub {
               let link = parseFamilyLink(clip)
         else { return }
         offered = clip
-        router.show(link.isInvite ? "A family invite is on the clipboard" : "A family sign-in link is on the clipboard",
-                    action: "Use it") { [weak self] in self?.open(.join(link)) }
+        router.show(link.isInvite ? OctoStrings.t("family.clipboard.invite") : OctoStrings.t("family.clipboard.sign_in"),
+                    action: OctoStrings.t("family.clipboard.use_it")) { [weak self] in self?.open(.join(link)) }
     }
 
     /// The address of the server in use, as people read it.
@@ -130,12 +182,36 @@ final class FamilyHub {
             do {
                 if saving { try await client.star(songId: bare) } else { try await client.unstar(songId: bare) }
                 if saving { savedHere.insert(id) } else { savedHere.remove(id) }
-                router.show(saving ? "Saved \(title). Find it in Family, under Saved." : "Took \(title) off Saved")
+                router.show(saving ? OctoStrings.t("family.saved.saved", ["title": title]) : OctoStrings.t("family.saved.unsaved", ["title": title]))
             } catch {
-                let message = GatewayWords.failureFor(error) ?? SubsonicError(error).message
-                router.show(message.isEmpty ? "The server did not save it." : message)
+                router.show(Self.failure(error, fallback: "family.saved.not_saved"))
             }
             await model.refresh()
+        }
+    }
+
+    /// Idempotently saves an outside song to Family's Saved and awaits server confirmation.
+    /// Never unstars a song that is already saved, and returns real errors when offline or signed out.
+    func saveAndWait(_ id: String, title: String) async -> DownloadAskResult {
+        guard id.hasPrefix("find:") || id.hasPrefix("ext-") else {
+            return DownloadAskResult(asked: false, error: OctoStrings.t("family.saved.could_not_save", ["title": title]))
+        }
+        guard let client = session.client else {
+            return DownloadAskResult(asked: false, error: OctoStrings.t("family.unreachable"))
+        }
+        let fId = findId(id)
+        let bare = findServerId(id)
+        if isSaved(fId) || isSaved(bare) {
+            savedHere.insert(fId)
+            return DownloadAskResult(asked: true, error: nil)
+        }
+        do {
+            try await client.star(songId: bare)
+            savedHere.insert(fId)
+            await model.refresh()
+            return DownloadAskResult(asked: true, error: nil)
+        } catch {
+            return DownloadAskResult(asked: false, error: Self.failure(error, fallback: "family.saved.server_kept_out", ["title": title]))
         }
     }
 
@@ -151,19 +227,26 @@ final class FamilyHub {
     /// Takes a library song out of this member's own library.
     func removeFromMyLibrary(serverId: String?, title: String) {
         guard let serverId else {
-            router.show("This song is not in your own library")
+            router.show(OctoStrings.t("family.outside.not_yours"))
             return
         }
         guard let client = session.client else { return }
         Task {
             do {
                 try await client.removeFromMyLibrary(serverId)
-                router.show("Removed \(title) from your library", done: true)
+                router.show(OctoStrings.t("family.library.removed", ["title": title]), done: true)
             } catch {
-                let message = GatewayWords.failureFor(error) ?? SubsonicError(error).message
-                router.show(message.isEmpty ? "The server kept \(title)." : message)
+                router.show(Self.failure(error, fallback: "family.outside.server_kept", ["title": title]))
             }
         }
+    }
+
+    /// What a refusal says: a sign-in page's words, the server's own in the app's language, or the
+    /// app's own.
+    private static func failure(_ error: Error, fallback: String, _ args: [String: String] = [:]) -> String {
+        if let words = GatewayWords.failureFor(error) { return words }
+        if SubsonicError(error).isUnreachable { return OctoStrings.t("family.unreachable") }
+        return Said.failure(error, fallback: fallback, args).text()
     }
 
     /// Changes the member's own password, which signs every other app and device out; this

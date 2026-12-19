@@ -46,11 +46,18 @@ struct Feed {
     loudness: Loudness,
     gain: Glide,
     started: bool,
+    failure_reported: bool,
 }
 
 impl Feed {
     fn new(deck: Deck, loudness: Loudness) -> Self {
-        Feed { deck, loudness, gain: Glide::new(1.0), started: false }
+        Feed {
+            deck,
+            loudness,
+            gain: Glide::new(1.0),
+            started: false,
+            failure_reported: false,
+        }
     }
 
     // The song's ReplayGain factor, from its own tags once they are read,
@@ -336,7 +343,14 @@ impl Lane {
                 return LaneState::Waiting;
             }
             if let Some(f) = read.failure {
-                self.failures.push((self.current.deck.key(), f));
+                let is_rate_limit = f.status == Some(429);
+                if !self.current.failure_reported {
+                    self.current.failure_reported = true;
+                    self.failures.push((self.current.deck.key(), f));
+                }
+                if is_rate_limit {
+                    return LaneState::Waiting;
+                }
             }
             // The current song is over: on to the next one, or the end.
             let Some(next) = self.next.take() else {
@@ -368,7 +382,14 @@ impl Lane {
     }
 
     fn current_failed(&mut self, f: Failure) -> LaneState {
-        self.failures.push((self.current.deck.key(), f));
+        let is_rate_limit = f.status == Some(429);
+        if !self.current.failure_reported {
+            self.current.failure_reported = true;
+            self.failures.push((self.current.deck.key(), f));
+        }
+        if is_rate_limit {
+            return LaneState::Waiting;
+        }
         match self.next.take() {
             Some(next) => {
                 self.current = next;

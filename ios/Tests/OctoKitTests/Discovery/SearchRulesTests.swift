@@ -237,26 +237,22 @@ private func libraryArtist(_ id: String, _ name: String) -> LibraryArtist {
         #expect(nextFindFace(.find, adopted: true, offersAdd: true, add: .download) == .check)
     }
 
-    @Test func rowsBesideAddButtonsKeepTheirSpace() {
-        #expect(rowKeepsAddSpace(.none, librarySpace: true))
-        #expect(!rowKeepsAddSpace(.button, librarySpace: true))
-        #expect(!rowKeepsAddSpace(.none, librarySpace: false))
-        #expect(!rowKeepsAddSpace(.spoken, librarySpace: false))
+    private func status(find: Bool, adopted: Bool = false, offersAdd: Bool = false, ownership: Bool = false,
+                        downloaded: Bool = false, onPhone: Bool = false) -> RowStatus {
+        rowStatus(rowAddSign(isFind: find, adopted: adopted, offersAdd: offersAdd), isFind: find, ownership: ownership,
+                  downloaded: downloaded, onPhone: onPhone)
     }
 
-    private func end(find: Bool, adopted: Bool = false, offersAdd: Bool, librarySpace: Bool? = nil, hasTrailing: Bool = false) -> RowEnd {
-        rowEnd(rowAddSign(isFind: find, adopted: adopted, offersAdd: offersAdd), librarySpace: librarySpace ?? offersAdd,
-               hasTrailing: hasTrailing)
-    }
-
-    @Test func aFindThatBecameALibrarySongEndsLikeTheListsLibrarySongs() {
-        #expect(end(find: false, offersAdd: false) == end(find: false, offersAdd: true, librarySpace: false))
-        #expect(end(find: false, offersAdd: true, librarySpace: false) == .trailing)
-        #expect(end(find: true, offersAdd: true, librarySpace: false) == .addButton)
-        #expect(end(find: true, adopted: true, offersAdd: true, librarySpace: false) == .addButton)
-        #expect(end(find: false, offersAdd: true) == .addSpace)
-        #expect(end(find: false, offersAdd: false, hasTrailing: true) == .trailing)
-        #expect(end(find: false, offersAdd: true, hasTrailing: true) == .trailing)
+    @Test func everyRowHoldsExactlyOneOfAddCloudArrowOrNothingInOnePlace() {
+        #expect(status(find: true, offersAdd: true) == .add)
+        #expect(status(find: true, ownership: true) == .add)
+        #expect(status(find: true, adopted: true, offersAdd: true) == .add)
+        #expect(status(find: false) == .cloud)
+        #expect(status(find: false, offersAdd: true) == .cloud)
+        #expect(status(find: false, ownership: true) == .cloud)
+        #expect(status(find: false, downloaded: true) == .downloaded)
+        #expect(status(find: false, onPhone: true) == .empty)
+        #expect(status(find: true) == .empty)
     }
 
     @Test func screenReadersHearWhatIsNotInTheLibrary() {

@@ -42,6 +42,7 @@ val sharedDesignFiles = listOf(
     "HorizonForm.kt",
     "HorizonScene.kt",
     "IconAccents.kt",
+    "LookKit.kt",
     "Materials.kt",
     "NowPlayingBars.kt",
     "OctoColors.kt",

@@ -68,21 +68,35 @@ final class ListeningSync {
 
     /// A like changed on the phone. The song's server copies follow; a phone-only song has none.
     func likeChanged(_ trackId: String, liked: Bool) {
-        guard let server = session.inUse else { return }
+        guard session.inUse != nil else { return }
         Task {
-            let ids = await serverIds(server, trackId)
-            guard !ids.isEmpty else { return }
-            await stars.run {
-                let failure = await failureOf {
-                    if liked { try await server.client.star(songIds: ids) } else { try await server.client.unstar(songIds: ids) }
-                }
-                if failure == nil {
-                    _ = try? await self.library.store.updateMark(kind: .syncedStars, owner: server.account) {
-                        liked ? $0.union(ids) : $0.subtracting(ids)
-                    }
+            _ = await likeChangedAndWait(trackId, liked: liked)
+        }
+    }
+
+    /// Persists a like change to the signed-in server and awaits completion for background intents.
+    /// Returns true if synced (or if the track has no server copies to sync), false if offline/failed.
+    @discardableResult
+    func likeChangedAndWait(_ trackId: String, liked: Bool) async -> Bool {
+        guard let server = session.inUse else {
+            let copies = (try? await library.store.copies(trackId)) ?? []
+            return !copies.contains { isServerSource($0.sourceId) }
+        }
+        let ids = await serverIds(server, trackId)
+        guard !ids.isEmpty else { return true }
+        var synced = false
+        await stars.run {
+            let failure = await failureOf {
+                if liked { try await server.client.star(songIds: ids) } else { try await server.client.unstar(songIds: ids) }
+            }
+            if failure == nil {
+                synced = true
+                _ = try? await self.library.store.updateMark(kind: .syncedStars, owner: server.account) {
+                    liked ? $0.union(ids) : $0.subtracting(ids)
                 }
             }
         }
+        return synced
     }
 
     /// A rating changed on the phone. The song's server copies follow; when the server cannot take

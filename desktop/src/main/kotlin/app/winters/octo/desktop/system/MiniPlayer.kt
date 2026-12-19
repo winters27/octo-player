@@ -31,7 +31,9 @@ import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +57,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -470,7 +473,7 @@ private fun MiniBar(app: AppState, state: PlayerState, pinned: Boolean, actions:
                 Progress(app, state, Modifier.weight(1f).padding(horizontal = Space.Xs), times = wide)
                 Heart(app, state)
                 LiveMore(state, actions)
-                VolumeButton(app, state.volume)
+                VolumeButton(app, state.volume, state.muted)
             }
         }
     }
@@ -511,7 +514,7 @@ private fun MiniCover(app: AppState, state: PlayerState, panel: MiniPanel?, pinn
             Spacer(Modifier.weight(1f))
             if (state.live == null || state.queue.size > 1) PanelButton(MiniPanel.Queue, panel, actions)
         }
-        VolumeLine(app, state.volume)
+        VolumeLine(app, state.volume, state.muted)
     }
 }
 
@@ -535,7 +538,7 @@ private fun MiniWithPanel(app: AppState, state: PlayerState, panel: MiniPanel, p
             Spacer(Modifier.weight(1f))
             Transport(app, state)
             Spacer(Modifier.weight(1f))
-            VolumeButton(app, state.volume)
+            VolumeButton(app, state.volume, state.muted)
             if (state.live == null || state.queue.size > 1) PanelButton(MiniPanel.Queue, panel, actions)
         }
         Box(Modifier.fillMaxWidth().height(FrameSize.Hairline).background(SeparatorColor))
@@ -567,7 +570,7 @@ private fun SongWords(state: PlayerState, modifier: Modifier) {
     val live = state.live
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.Xxs)) {
         if (song == null) {
-            Txt("Nothing playing", DesktopType.emphasis, OctoColors.TextMuted)
+            Txt(app.winters.octo.i18n.LocalOctoStrings.current["player.nothing_playing"], DesktopType.emphasis, OctoColors.TextMuted)
         } else if (live != null) {
             Txt(song.title, DesktopType.emphasis, OctoColors.TextPrimary)
             Txt(live.shown.subtitle, DesktopType.meta, OctoColors.TextSecondary)
@@ -601,9 +604,9 @@ private fun Transport(app: AppState, state: PlayerState) {
     val song = state.current?.song
     state.live?.let { live -> return LiveTransport(app, state, live, playSize = PlayTarget, stepSize = ControlHeight.S, stepIcon = IconSize.Toolbar, tint = OctoColors.TextPrimary, gap = Space.Xxs) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xxs)) {
-        IconAction(OctoIcons.Previous, "Previous", app.player::previous, size = ControlHeight.S, iconSize = IconSize.Toolbar, enabled = song != null)
-        PlayButton(state.playing, enabled = song != null, size = PlayTarget, glyph = IconSize.Toolbar * PlayScale, waiting = state.buffering, exact = true) { app.player.togglePlay() }
-        IconAction(OctoIcons.Next, "Next", app.player::next, size = ControlHeight.S, iconSize = IconSize.Toolbar, enabled = song != null)
+        IconAction(OctoIcons.Previous, "Previous", app.controls::previous, size = ControlHeight.S, iconSize = IconSize.Toolbar, enabled = song != null)
+        PlayButton(state.playing, enabled = song != null, size = PlayTarget, glyph = IconSize.Toolbar * PlayScale, waiting = state.buffering, exact = true) { app.controls.togglePlay() }
+        IconAction(OctoIcons.Next, "Next", app.controls::next, size = ControlHeight.S, iconSize = IconSize.Toolbar, enabled = song != null)
     }
 }
 
@@ -613,18 +616,24 @@ private fun Transport(app: AppState, state: PlayerState) {
 private fun Progress(app: AppState, state: PlayerState, modifier: Modifier, times: Boolean) {
     if (state.live != null) return LiveLine(app, OctoColors.TextPrimary, OctoColors.TextMuted, modifier, times = times)
     var lineLength by remember { mutableFloatStateOf(0f) }
-    val position by rememberPosition(app.player, lineLength)
+    val position = rememberPosition(app.player, lineLength)
     val duration = state.durationMs
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.S)) {
-        if (times) Txt(lengthText((position / 1000).toInt()).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth))
+        if (times) MiniElapsedText(position)
         LineSlider(
-            fraction = { if (duration > 0) position.toFloat() / duration else 0f },
-            onSeek = { app.player.seekTo((it * duration).toLong()) },
-            modifier = Modifier.weight(1f).onSizeChanged { lineLength = it.width.toFloat() },
+            fraction = { if (duration > 0) position.value.toFloat() / duration else 0f },
+            onSeek = { app.controls.seekTo((it * duration).toLong()) },
+            modifier = Modifier.weight(1f).graphicsLayer().onSizeChanged { lineLength = it.width.toFloat() },
             hoverLabel = { lengthText((it * duration / 1000).toInt()).ifEmpty { "0:00" } },
         )
         if (times) Txt(lengthText((duration / 1000).toInt()).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth), align = TextAlign.End)
     }
+}
+
+@Composable
+private fun MiniElapsedText(position: State<Long>) {
+    val second by remember(position) { derivedStateOf { (position.value / 1000).toInt() } }
+    Txt(lengthText(second).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth).graphicsLayer())
 }
 
 private val TimeStyle = DesktopType.meta.copy(fontFeatureSettings = "tnum")
@@ -674,26 +683,18 @@ private fun PanelButton(which: MiniPanel, shown: MiniPanel?, actions: MiniAction
 // The speaker: the wheel turns the volume, a click mutes and unmutes.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun VolumeButton(app: AppState, volume: Float) {
-    val before = remember { mutableFloatStateOf(0.8f) }
-    val muted = volume <= 0.001f
+private fun VolumeButton(app: AppState, volume: Float, muted: Boolean) {
+    val silent = muted || volume <= 0f
     Box(
         Modifier.onPointerEvent(PointerEventType.Scroll) { event ->
             val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-            if (dy != 0f) app.setVolume(app.player.state.value.volume - dy * 0.05f)
+            if (dy != 0f) app.stepVolume(-dy * 0.05f)
         },
     ) {
         IconAction(
-            if (muted) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
-            if (muted) "Unmute" else "Mute (the wheel turns it up or down)",
-            {
-                if (muted) {
-                    app.setVolume(before.floatValue.takeIf { it > 0.01f } ?: 0.8f)
-                } else {
-                    before.floatValue = volume
-                    app.setVolume(0f)
-                }
-            },
+            if (silent) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
+            if (silent) "Unmute" else "Mute (the wheel turns it up or down)",
+            { app.setMuted(!silent) },
             size = ControlHeight.S,
             iconSize = IconSize.Toolbar,
         )
@@ -702,10 +703,10 @@ private fun VolumeButton(app: AppState, volume: Float) {
 
 // The volume as a line to drag, with the speaker to mute.
 @Composable
-private fun VolumeLine(app: AppState, volume: Float) {
+private fun VolumeLine(app: AppState, volume: Float, muted: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.S)) {
-        VolumeButton(app, volume)
-        LineSlider(fraction = { app.player.state.value.volume }, onSeek = app::setVolume, modifier = Modifier.weight(1f), live = true, wheelStep = 0.05f)
+        VolumeButton(app, volume, muted)
+        LineSlider(fraction = { app.player.state.value.let { if (it.muted) 0f else it.volume } }, onSeek = app::setVolume, modifier = Modifier.weight(1f), live = true, wheelStep = 0.05f)
     }
 }
 

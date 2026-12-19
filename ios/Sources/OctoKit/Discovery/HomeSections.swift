@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// One of Home's shelves, by the id it is stored under. The cases are in the default order.
 /// `stations` is Octo's own stations, shown as Radio; `internetRadio` the internet radio stations
@@ -28,24 +29,24 @@ public enum HomeSection: String, CaseIterable, Sendable, Hashable, Identifiable 
     /// The shelf's name, as Home shows it.
     public var title: String {
         switch self {
-        case .pinned: "Pinned"
-        case .recentlyPlayed: "Recently played"
-        case .madeForYou: "Made for you"
-        case .stations: "Radio"
-        case .internetRadio: "Live radio"
-        case .yearMixes: "Year mixes"
-        case .genreMixes: "Genre mixes"
-        case .artistMixes: "Artist mixes"
-        case .countryMixes: "Country mixes"
-        case .recentlyAdded: "Recently added"
-        case .mostPlayed: "Most played"
-        case .favoriteAlbums: "Favorite albums"
-        case .charts: "Charts"
-        case .artists: "Artists"
-        case .somethingDifferent: "Something different"
-        case .notPlayedLately: "Not played in 6 months"
-        case .neverFinished: "Albums you never finished"
-        case .neverPlayed: "Unplayed albums"
+        case .pinned: OctoStrings.t("home.section.pinned")
+        case .recentlyPlayed: OctoStrings.t("home.section.recently_played")
+        case .madeForYou: OctoStrings.t("home.section.made_for_you")
+        case .stations: OctoStrings.t("home.section.stations")
+        case .internetRadio: OctoStrings.t("home.section.internet_radio")
+        case .yearMixes: OctoStrings.t("home.section.year_mixes")
+        case .genreMixes: OctoStrings.t("home.section.genre_mixes")
+        case .artistMixes: OctoStrings.t("home.section.artist_mixes")
+        case .countryMixes: OctoStrings.t("home.section.country_mixes")
+        case .recentlyAdded: OctoStrings.t("home.section.recently_added")
+        case .mostPlayed: OctoStrings.t("home.section.most_played")
+        case .favoriteAlbums: OctoStrings.t("home.section.favorite_albums")
+        case .charts: OctoStrings.t("home.section.charts")
+        case .artists: OctoStrings.t("home.section.artists")
+        case .somethingDifferent: OctoStrings.t("home.section.something_different")
+        case .notPlayedLately: OctoStrings.t("home.section.not_played_lately")
+        case .neverFinished: OctoStrings.t("home.section.never_finished")
+        case .neverPlayed: OctoStrings.t("home.section.never_played")
         }
     }
 }
@@ -134,9 +135,10 @@ public func homeSectionsSummary(_ entries: [HomeSectionEntry]) -> String {
     let hidden = entries.filter { !$0.shown }.count
     let moved = entries.map(\.section) != HomeSection.allCases
     switch (hidden, moved) {
-    case (0, false): return "Every section, in the usual order"
-    case (0, true): return "Every section, in your order"
-    case (1, _): return moved ? "1 hidden, in your order" : "1 hidden"
-    default: return moved ? "\(hidden) hidden, in your order" : "\(hidden) hidden"
+    case (0, false): return OctoStrings.t("home.sections_summary_all_default")
+    case (0, true): return OctoStrings.t("home.sections_summary_all_moved")
+    default:
+        let key = moved ? "home.sections_summary_hidden_moved" : "home.sections_summary_hidden"
+        return OctoStrings.t(key, ["count": String(hidden)])
     }
 }

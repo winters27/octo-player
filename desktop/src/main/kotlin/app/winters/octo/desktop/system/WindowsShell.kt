@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.system
 
+import app.winters.octo.desktop.player.PlayProblemKind
 import app.winters.octo.desktop.player.DesktopPlayer
 import com.sun.jna.Callback
 import com.sun.jna.Library
@@ -150,7 +151,7 @@ class WindowsTaskbar internal constructor(
     private fun update() {
         val state = player.state.value
         val now = clock()
-        val view = taskbarViewOf(state, player.positionMs(), failures.failing(state.problem, now))
+        val view = taskbarViewOf(state, player.positionMs(), failures.failing(state.problem?.takeIf { it.kind != PlayProblemKind.WebBusy }, now))
         val (buttons, progress) = throttle.next(view, now)
         // A live station's middle button is Stop: its icon is drawn first.
         buttons?.let { b -> if (b.live != stopIcon) icons(stop = b.live) }

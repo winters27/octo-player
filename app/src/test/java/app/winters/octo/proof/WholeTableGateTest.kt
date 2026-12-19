@@ -216,7 +216,6 @@ private val STREAMING = setOf(
     "app/winters/octo/playback/Stores.kt",
     "app/winters/octo/playlists/PlaylistFiles.kt",
     "app/winters/octo/server/QueueSync.kt",
-    "app/winters/octo/ui/home/ResumeCard.kt",
     "app/winters/octo/ui/online/OnlineAlbumScreen.kt",
     "app/winters/octo/ui/online/ServerListScreen.kt",
     "app/winters/octo/ui/online/ServerPages.kt",

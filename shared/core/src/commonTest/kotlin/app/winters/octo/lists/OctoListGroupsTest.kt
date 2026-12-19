@@ -58,6 +58,7 @@ class OctoListGroupsTest {
         // Navidrome marks both read-only too.
         assertNull(octoListGroup(octo(id("og", 1), "Pop Mix", "genre", owner = "ben"), me))
         assertNull(octoListGroup(Playlist("5f3c-smart", "Top rated", owner = me, readonly = true), me))
+        assertNull(octoListGroup(Playlist(id("og", 7), "Deep Cuts Smart", owner = me, readonly = true, octoSmart = true), me))
         assertNull(octoListGroup(Playlist("5f3c-mine", "Road trip", owner = me), me))
         assertNull(octoListGroup(octo("og-short", "Pop Mix"), me))
     }

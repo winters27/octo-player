@@ -8,6 +8,8 @@ import UIKit
 /// and the controls into a bar; sideways, the artwork stays and the lyrics take the other half.
 struct NowPlayingView: View {
     let dismiss: () -> Void
+    var devicesOpen: Bool = false
+    var openDevices: () -> Void = {}
     @Environment(Player.self) private var player
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
@@ -20,6 +22,7 @@ struct NowPlayingView: View {
     @Environment(\.octoReduceMotion) private var calm
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.octoPalette) private var palette
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var settings = AppSettings.shared
     @State private var look = PlayerLook.shared
     @State private var facts = PlayerSongFacts()
@@ -41,6 +44,7 @@ struct NowPlayingView: View {
     @State private var fold = 0.0
     @State private var lyricsAlpha = 0.0
     @State private var lyricsLayer = false
+    @State private var lyricsTransitionId = 0
 
     // The pull and the artwork's swipe.
     @State private var pull = PlayerPull()
@@ -66,6 +70,7 @@ struct NowPlayingView: View {
     @State private var showsStationInfo = false
     @State private var showsStations = false
     @State private var liveSong = LiveSongControl()
+    @State private var stageHeight: CGFloat = 852
 
     private static let pullShare: CGFloat = 0.45
     /// The player's own space, which a pull moves as a whole.
@@ -115,9 +120,23 @@ struct NowPlayingView: View {
             let insets = outer.safeAreaInsets
             GeometryReader { screen in
                 let size = screen.size
-                let area = CGSize(width: size.width - insets.leading - insets.trailing, height: size.height - insets.top - insets.bottom)
-                let sideways = area.width > area.height
-                let roomy = !sideways || area.height >= 360
+                let layoutSize = LayoutSize(width: Double(size.width), height: Double(size.height))
+                let layoutInsets = LayoutInsets(
+                    top: Double(insets.top),
+                    leading: Double(insets.leading),
+                    bottom: Double(insets.bottom),
+                    trailing: Double(insets.trailing)
+                )
+                let screenFold = FoldReader.read(from: screen, size: layoutSize)
+                let split = PlayerSplitLayout.resolve(
+                    size: layoutSize,
+                    insets: layoutInsets,
+                    fold: screenFold,
+                    horizontalPadding: 24,
+                    topChromeHeight: Double(Self.topLineHeight),
+                    isRTL: layoutDirection == .rightToLeft
+                )
+                let sideways = split.isSideBySide
                 let cap = size.height * Self.pullShare
                 ZStack {
                     PlayerBackground(prefs: settings.player.background, colors: colors, cover: look.cover,
@@ -131,25 +150,24 @@ struct NowPlayingView: View {
                                       lyricsOpen: lyrics.open, covers: { backdropCovers = $0 },
                                       looked: { loopLooks = $0 })
                     }
-                    Group {
-                        if sideways {
-                            sidewaysLayout(insets, roomy: roomy)
-                        } else {
-                            uprightLayout(insets)
-                        }
-                    }
-                    .foregroundStyle(ink)
-                    .animation(.octoTween(fixed: 500), value: colors.dark)
-                    // An upright drag that starts on a line pulls the player down too.
-                    .environment(\.passedDrag, PassedDrag(moved: { dragMoved($0, cap: cap, onCard: false) },
-                                                          ended: { dragEnded($0, $1, cap: cap) },
-                                                          cancelled: dragTakenOver))
+                    HiddenRoutePicker(trigger: airPlay)
+                        .frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                    playerStage(insets: insets, split: split, sideways: sideways)
+                        .foregroundStyle(ink)
+                        .animation(.octoTween(fixed: 500), value: colors.dark)
+                        // An upright drag that starts on a line pulls the player down too.
+                        .environment(\.passedDrag, PassedDrag(moved: { dragMoved($0, cap: cap, onCard: false) },
+                                                              ended: { dragEnded($0, $1, cap: cap) },
+                                                              cancelled: dragTakenOver))
                 }
                 .frame(width: size.width, height: size.height)
                 .coordinateSpace(.named(Self.space))
                 .modifier(PulledFrame(pull: pull, cap: cap))
                 .contentShape(Rectangle())
                 .gesture(playerDrag(cap: cap, folded: lyrics.open && !sideways))
+                .onChange(of: sideways) { _, _ in showLyrics(lyrics.open, animated: false) }
+                .onChange(of: size.height, initial: true) { _, next in if next > 0 { stageHeight = next } }
             }
             .ignoresSafeArea()
         }
@@ -244,80 +262,95 @@ struct NowPlayingView: View {
     /// The wash slows to 10 frames a second while a card is open over it or the app is not in
     /// front.
     private var focused: Bool {
-        scenePhase == .active && libraryActions.songFix == nil && !(showsQueue || showsSleep || showsSpeed || showsTiming || showsChooser || showsStationInfo || showsStations || showsVersions || showsRadioMix)
+        scenePhase == .active && libraryActions.songFix == nil && !(showsQueue || showsSleep || showsSpeed || showsTiming || showsChooser || showsStationInfo || showsStations || showsVersions || showsRadioMix || devicesOpen)
     }
 
     // MARK: Layouts
 
-    private func uprightLayout(_ insets: EdgeInsets) -> some View {
+    /// Single stable view tree (`AnyLayout`) across portrait, landscape, iPad Split View and iPhone
+    /// Duo folds so folding or resizing never tears down artwork, controls, sheets or playback state.
+    private func playerStage(insets: EdgeInsets, split: PlayerSplitLayout, sideways: Bool) -> some View {
         let open = lyrics.open
-        return VStack(spacing: 0) {
-            topLine
-            artStage(maxSide: .infinity, folds: true)
-            ZStack(alignment: .bottom) {
-                if open {
-                    LyricsBar(ink: ink, close: toggleLyrics, timing: $showsTiming) { showsChooser = true }
-                        .padding(.horizontal, -12)
-                        .padding(.bottom, 12)
-                        .transition(swap)
-                } else {
-                    controls(roomy: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minY } action: { top in
-                            if abs((backdropFit.top ?? -1) - top) > 0.5 { backdropFit.top = top }
-                        }
-                        .padding(.bottom, 16)
-                        .modifier(Rising(entrance: entrance))
-                        .transition(swap)
-                }
+        let horizontalFold = !sideways && split.stackedArtMaxHeight != nil
+        let stageLayout: AnyLayout = sideways
+            ? AnyLayout(HStackLayout(alignment: .center, spacing: CGFloat(split.horizontalGap)))
+            : AnyLayout(VStackLayout(spacing: CGFloat(split.verticalFoldGap)))
+        return stageLayout {
+            // Permanent child 1: artwork stage (and upright topLine).
+            VStack(spacing: 0) {
+                if !sideways { topLine }
+                artStage(maxSide: CGFloat(split.artMaxSide), folds: !sideways)
+                    .padding(.vertical, sideways ? 12 : 0)
             }
-        }
-        .padding(.horizontal, 24)
-        .padding(.top, insets.top)
-        .padding(.bottom, insets.bottom)
-        .overlay {
-            if lyricsLayer {
-                LyricsPane(edgeBleed: 24, ink: ink)
-                    .padding(.top, insets.top + Self.topLineHeight + 8)
-                    .padding(.bottom, insets.bottom + 76 + 8)
-                    .padding(.horizontal, 24)
-                    .opacity(lyricsAlpha)
-            }
-        }
-    }
+            .frame(
+                minWidth: sideways ? split.leadingPaneWidth.map { CGFloat($0) } : nil,
+                maxWidth: sideways ? (split.leadingPaneWidth.map { CGFloat($0) } ?? .infinity) : nil,
+                minHeight: horizontalFold ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil,
+                maxHeight: horizontalFold ? split.stackedArtMaxHeight.map { CGFloat($0) } : nil
+            )
 
-    private func sidewaysLayout(_ insets: EdgeInsets, roomy: Bool) -> some View {
-        HStack(spacing: 32) {
-            artStage(maxSide: 420, folds: false)
-                .padding(.vertical, 12)
-            ZStack {
-                if lyrics.open {
+            // Permanent child 2: controls / lyrics bar (plus sideways lyrics pane).
+            // Keep one single `LyricsBar` instance across upright and sideways so open popovers
+            // (such as Lyrics Timing) survive fold/unfold and iPad Split View resizes.
+            ZStack(alignment: sideways ? .center : .bottom) {
+                if open {
                     VStack(spacing: 0) {
-                        topLine
-                        LyricsPane(edgeBleed: 0, ink: ink)
-                            .padding(.vertical, 4)
+                        if sideways {
+                            topLine
+                            LyricsPane(edgeBleed: 0, ink: ink)
+                                .padding(.vertical, 4)
+                        }
                         LyricsBar(ink: ink, close: toggleLyrics, timing: $showsTiming) { showsChooser = true }
                             .padding(.horizontal, -12)
-                            .padding(.bottom, 8)
+                            .padding(.bottom, sideways ? 8 : 12)
                     }
                     .transition(swap)
                 } else {
                     VStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        topLine
-                        controls(roomy: roomy)
+                        if sideways {
+                            Spacer(minLength: 0)
+                            topLine
+                        }
+                        controls(roomy: split.roomy)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minY } action: { top in
+                                if abs((backdropFit.top ?? -1) - top) > 0.5 { backdropFit.top = top }
+                            }
+                            .padding(.bottom, sideways ? 0 : 16)
                             .modifier(Rising(entrance: entrance))
-                        Spacer(minLength: 0)
+                        if sideways || horizontalFold {
+                            Spacer(minLength: 0)
+                        }
                     }
                     .transition(swap)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(
+                minWidth: sideways ? split.trailingPaneWidth.map { CGFloat($0) } : nil,
+                maxWidth: sideways ? (split.trailingPaneWidth.map { CGFloat($0) } ?? .infinity) : .infinity,
+                maxHeight: (sideways || horizontalFold) ? .infinity : nil,
+                alignment: horizontalFold && open ? .bottom : (sideways ? .center : .top)
+            )
         }
         .padding(.horizontal, 24)
         .padding(.top, insets.top)
         .padding(.bottom, insets.bottom)
         .padding(.leading, insets.leading)
         .padding(.trailing, insets.trailing)
+        .overlay(alignment: .top) {
+            if !sideways && lyricsLayer {
+                LyricsPane(edgeBleed: 24, ink: ink)
+                    .padding(.top, insets.top + Self.topLineHeight + 8)
+                    .padding(.bottom, horizontalFold ? 0 : (insets.bottom + 76 + 8))
+                    .padding(.leading, insets.leading + 24)
+                    .padding(.trailing, insets.trailing + 24)
+                    .frame(
+                        maxHeight: horizontalFold ? split.stackedArtMaxHeight.map { insets.top + CGFloat($0) } : .infinity,
+                        alignment: .top
+                    )
+                    .opacity(lyricsAlpha)
+                    .allowsHitTesting(lyrics.open)
+            }
+        }
     }
 
     /// The controls going and coming as lyrics open and close: out over 160 ms, in over 240 ms a
@@ -337,9 +370,6 @@ struct NowPlayingView: View {
             if !backdropCovers, let song = player.current, let name = albumLabel(song.album, song.title, facts.albumSongs) {
                 albumName(name, song: song)
             }
-            HiddenRoutePicker(trigger: airPlay)
-                .frame(width: 1, height: 1)
-                .accessibilityHidden(true)
         }
         .frame(height: Self.topLineHeight)
     }
@@ -444,6 +474,9 @@ struct NowPlayingView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, roomy ? 10 : 6)
                 }
+                DevicesPill(ink: ink, open: openDevices)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, roomy ? 10 : 6)
                 switches
                     .padding(.top, player.data != nil && player.activeRadio != nil ? 8 : gap)
                     .padding(.bottom, gap)
@@ -491,7 +524,7 @@ struct NowPlayingView: View {
                     LiveMenuItems(trackId: item.trackId, onAir: live.onAir, showInfo: { showsStationInfo = true }, openSearch: openSearch)
                 }
                 Section {
-                    PlayerMenuExtras(airPlay: airPlay) { route in close { router.go(route) } }
+                    PlayerMenuExtras(airPlay: airPlay, openDevices: openDevices) { route in close { router.go(route) } }
                 }
             }
             .preferredColorScheme(.dark)
@@ -582,7 +615,7 @@ struct NowPlayingView: View {
                                 Label(StreamVersionWords.menuRow, systemImage: "arrow.left.arrow.right")
                             }
                         }
-                        PlayerMenuExtras(airPlay: airPlay) { route in close { router.go(route) } }
+                        PlayerMenuExtras(airPlay: airPlay, openDevices: openDevices) { route in close { router.go(route) } }
                     }
                 }
             }
@@ -695,6 +728,7 @@ struct NowPlayingView: View {
         #if DEBUG
         FlightProbe.note("player arrives")
         #endif
+        entrance.closing = false
         PlayerMotion.shared.moved(for: PlayerMotionClock.openSeconds)
         flight.playerOpening(flightKey(player.current))
         showLyrics(lyrics.open, animated: false)
@@ -725,6 +759,9 @@ struct NowPlayingView: View {
 
     /// Folds the artwork and fades the lyrics in, or the other way.
     private func showLyrics(_ open: Bool, animated: Bool) {
+        lyricsTransitionId += 1
+        let transitionId = lyricsTransitionId
+        let resumingOpen = open && lyricsLayer
         if open { lyricsLayer = true }
         guard animated, !calm else {
             fold = open ? 1 : 0
@@ -734,12 +771,12 @@ struct NowPlayingView: View {
         }
         withAnimation(.octoTween(fixed: 300, OctoEasing.standard)) { fold = open ? 1 : 0 }
         if open {
-            withAnimation(.octoTween(fixed: 360, OctoEasing.standard, delay: 120)) { lyricsAlpha = 1 }
+            withAnimation(.octoTween(fixed: 360, OctoEasing.standard, delay: resumingOpen ? 0 : 120)) { lyricsAlpha = 1 }
         } else {
             withAnimation(.octoTween(fixed: 360, OctoEasing.standard)) {
                 lyricsAlpha = 0
             } completion: {
-                if !lyrics.open { lyricsLayer = false }
+                if self.lyricsTransitionId == transitionId, !lyrics.open { lyricsLayer = false }
             }
         }
     }
@@ -961,7 +998,7 @@ struct NowPlayingView: View {
         case "pulltest", "swipetest":
             // A finger's moves fed to the drag one display frame apart: down to a third of the
             // screen (or sideways), held, then let go without closing or skipping.
-            let height = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds.height ?? 852
+            let height = stageHeight > 0 ? stageHeight : 852
             let cap = height * Self.pullShare
             let sideways = request.name == "swipetest"
             Task {
@@ -1143,7 +1180,7 @@ private struct PlayerCardCover: View {
         if let live {
             LiveCover(live, coverArt: coverId, size: side, radius: side * entrance.corner / 100)
         } else {
-            Cover(id: coverId, size: side, radius: side * entrance.corner / 100, online: online)
+            Cover(id: coverId, size: side, radius: side * entrance.corner / 100, online: online, fallback: .songs)
         }
     }
 }

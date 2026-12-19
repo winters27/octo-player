@@ -64,6 +64,7 @@ data class NowPlaying(
     // While a play just asked for is starting, what shows in place of the
     // artist ("Starting"); the title and cover are the tapped song's.
     val starting: String? = null,
+    val controlling: String? = null,
 )
 
 // The app's line to the playback service. Screens ask it to play things and
@@ -76,8 +77,11 @@ open class PlaybackConnection @Inject constructor(
     private val queue: QueueStore,
     private val startingPlays: StartingPlays,
     private val feedback: dagger.Lazy<Feedback>,
+    private val route: dagger.Lazy<app.winters.octo.connect.ConnectRouting>? = null,
 ) {
     private val scope = MainScope()
+
+    private val routing: app.winters.octo.connect.ConnectRouting? get() = route?.get()?.takeIf { it.routes }
 
     // The play the app is starting, shown at once until its first song is
     // the player's.
@@ -204,6 +208,8 @@ open class PlaybackConnection @Inject constructor(
         val token = SessionToken(context, ComponentName(context, OctoPlaybackService::class.java))
         MediaController.Builder(context, token).setListener(heard).buildAsync()
     }
+
+    fun connectQuietly() = open()
 
     // Called when the app comes to the front.
     fun connect() {
@@ -352,6 +358,7 @@ open class PlaybackConnection @Inject constructor(
     // station that is connecting counts as playing, so the button stops it.
     fun togglePlayPause() = withController { c ->
         when {
+            c.isConnectFace -> if (c.playWhenReady) c.pause() else c.play()
             c.mediaItemCount == 0 -> playList(ListSpec.Songs(SongScope.All, SortOrder(SongSort.Title, false)), null, shuffle = true)
             c.isPlaying -> c.pause()
             c.playWhenReady && c.currentMediaItem?.mediaId?.let(::isRadio) == true -> c.pause()
@@ -406,6 +413,19 @@ open class PlaybackConnection @Inject constructor(
     // Moves from the "Up next" list, by position in the window. Taking songs
     // out goes through QueueEditor, by each song's key.
     fun moveInQueue(from: Int, to: Int) = withController { it.moveMediaItem(from, to) }
+
+    // Moves the queue entry drawn under `key` to just before the one under
+    // `beforeKey` in queue order (last for null), by the entries' own ids.
+    fun moveEntry(key: String, beforeKey: String?) {
+        val entry = entryOfKey(key) ?: return
+        val before = beforeKey?.let(::entryOfKey)
+        withController { c ->
+            tracked(c.sendCustomCommand(MOVE_ENTRY, Bundle().apply {
+                putLong(ARG_ENTRY, entry)
+                if (before != null) putLong(ARG_BEFORE, before)
+            }))
+        }
+    }
 
     fun playAt(index: Int) = withController { c ->
         c.seekToDefaultPosition(index)
@@ -510,6 +530,11 @@ open class PlaybackConnection @Inject constructor(
         word: String? = null,
         answered: ((PlayAnswer) -> Unit)? = null,
     ) {
+        routing?.let { there ->
+            there.playList(spec, start, shuffle)
+            answered?.invoke(PlayAnswer(true))
+            return
+        }
         noteAction()
         scope.launch {
             val token = withContext(Dispatchers.IO) { queue.claimList() }
@@ -549,6 +574,20 @@ open class PlaybackConnection @Inject constructor(
         source: String? = null,
         inserted: (count: Int, undo: () -> Unit) -> Unit = { _, _ -> },
         shownOverWindow: Boolean = false,
+    ) {
+        routing?.let { there ->
+            there.addList(spec, next)
+            return
+        }
+        addListHere(spec, next, source, inserted, shownOverWindow)
+    }
+
+    private fun addListHere(
+        spec: ListSpec,
+        next: Boolean,
+        source: String?,
+        inserted: (count: Int, undo: () -> Unit) -> Unit,
+        shownOverWindow: Boolean,
     ) = withController { c ->
         val result = tracked(c.sendCustomCommand(if (next) ADD_NEXT else ADD_LAST, addListArgs(spec, source, shownOverWindow)))
         result.addListener(
@@ -587,6 +626,8 @@ open class PlaybackConnection @Inject constructor(
         val live = station?.let {
             liveNowOf(it.mediaId, meta?.icyRead(), List(player.mediaItemCount) { i -> player.getMediaItemAt(i).mediaId }, player.currentMediaItemIndex, since)
         }
+        val controlling = meta?.extras?.getString(EXTRA_CONNECT_DEVICE)
+        val remote = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
         _now.value = NowPlaying(
             trackId = item?.mediaId,
             entryId = item?.entryId,
@@ -596,17 +637,21 @@ open class PlaybackConnection @Inject constructor(
             album = meta?.albumTitle?.toString(),
             albumId = meta?.extra(EXTRA_ALBUM_ID),
             artistId = meta?.extra(EXTRA_ARTIST_ID),
-            quality = audioQuality(meta?.extra(EXTRA_MIME), player.currentTracks)
-                ?.playingAt(if (player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) null else outputRate()),
+            quality = if (controlling != null) {
+                null
+            } else {
+                audioQuality(meta?.extra(EXTRA_MIME), player.currentTracks)?.playingAt(if (remote) null else outputRate())
+            },
             isPlaying = player.isPlaying,
             durationMs = songLengthMs(listedLengthMs(item), player.duration, player.currentPosition.coerceAtLeast(0)),
             shuffle = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
-            casting = player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE,
+            casting = remote && controlling == null,
             deviceVolume = deviceVolumeOf(player),
             explicit = meta?.isExplicit() == true,
             playWhenReady = player.playWhenReady,
             live = live,
+            controlling = controlling,
         )
     }
 
@@ -657,6 +702,10 @@ open class PlaybackConnection @Inject constructor(
     private fun outputRate(): Int? =
         context.getSystemService(AudioManager::class.java)?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
 }
+
+// Whether the session shows another device now (Octo Connect, ConnectFace).
+private val Player.isConnectFace: Boolean
+    get() = currentMediaItem?.mediaMetadata?.extras?.getString(EXTRA_CONNECT_DEVICE) != null
 
 // At most QUEUE_WINDOW of a list of songs, those around `startIndex`, and
 // where that one is among them.

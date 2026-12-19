@@ -1,7 +1,8 @@
 import Foundation
+import OctoWords
 
 // The words and rules of the family sheets (an invite, a sign-in handed to another device, and
-// the Your login card), the same on the phone and the desktop.
+// the Use Octo in another app card), the same on the phone and the desktop.
 
 /// A new member's invite sheet, or the new sign-in link after a manager resets a member's
 /// password: who it is for, their link once made, and how asking for a new one goes.
@@ -35,10 +36,18 @@ public struct InviteSheet: Sendable, Equatable, CustomStringConvertible {
         self.reset = reset
     }
 
-    public var title: String { reset ? "New sign-in link for \(name)" : "Invite \(name)" }
+    public var title: String {
+        reset ? OctoStrings.t("family.invite.title_reset", ["name": name]) : OctoStrings.t("family.invite.title", ["name": name])
+    }
 
     public var options: LinkOptions {
         inviteLinkOptions(url: url, choices: links, anywhereAvailable: anywhereAvailable, homeOnly: homeOnly, awayAllowed: awayAllowed)
+    }
+
+    /// The link the sheet shows for a choice: the home one when the chosen one cannot be had.
+    public func link(_ reach: LinkReach) -> String? {
+        let options = options
+        return options.linkFor(reach) ?? options.linkFor(.home)
     }
 
     public var description: String { "InviteSheet(name=\(name), loading=\(loading), reset=\(reset))" }
@@ -62,9 +71,9 @@ public func minutesSeconds(_ seconds: Int64) -> String {
 /// The header's line under the title: "Works once · expires in 1:42", or without an expiry
 /// "Works once". At the end a new code is on its way.
 public func countdownLine(_ seconds: Int64?) -> String {
-    guard let seconds else { return "Works once" }
-    if seconds <= 0 { return "Works once · getting a new code" }
-    return "Works once · expires in \(minutesSeconds(seconds))"
+    guard let seconds else { return OctoStrings.t("family.handover.works_once") }
+    if seconds <= 0 { return OctoStrings.t("family.handover.works_once_renewing") }
+    return OctoStrings.t("family.handover.works_once_expires", ["time": minutesSeconds(seconds)])
 }
 
 /// Under 30 seconds the countdown shows in the warning color.
@@ -73,8 +82,8 @@ public func countdownWarns(_ seconds: Int64?) -> Bool { seconds.map { $0 < 30 } 
 /// What a screen reader is told about the countdown: only near the end.
 public func countdownAnnouncement(_ seconds: Int64?) -> String? {
     guard let seconds else { return nil }
-    if seconds <= 0 { return "This code expired. Getting a new one." }
-    if seconds <= 30 { return "Thirty seconds left" }
+    if seconds <= 0 { return OctoStrings.t("family.handover.code_expired") }
+    if seconds <= 30 { return OctoStrings.t("family.handover.thirty_seconds") }
     return nil
 }
 
@@ -122,51 +131,104 @@ public func linkServer(_ url: String) -> String? {
 }
 
 public enum FamilySheetText {
-    public static let inviteSubtitle = "The link works once and expires in 7 days"
-    public static let sendNewLink = "Send a new link"
-    public static let copied = "Copied"
-    public static let linkFailed = "Couldn't make a new link. Try again."
-    public static let tryAgain = "Try again"
-    public static let moreBelow = "More below"
-    public static let makeNewCode = "Make a new code"
-    public static let stillThere = "Still there?"
-    public static let newCode = "New code"
-    public static let renewFailed = "Couldn't get a new code. Trying again."
-    public static let setOutsideFirst = "Set your outside address first"
-    public static let askOwnerOutside = "Ask your family owner to set an outside address"
-    public static let openStatus = "Open the Status page"
-    public static let allowAway = "Allow listening away from home"
-    public static let allowAwayLine = "Off keeps them to your home network; their links work only there."
+    public static var inviteSubtitle: String { OctoStrings.t("family.invite.subtitle") }
+    public static var sendNewLink: String { OctoStrings.t("family.invite.new_link") }
+    public static var copied: String { OctoStrings.t("action.copied") }
+    public static var linkFailed: String { OctoStrings.t("family.invite.link_failed") }
+    public static var tryAgain: String { OctoStrings.t("family.common.try_again") }
+    public static var moreBelow: String { OctoStrings.t("family.common.more_below") }
+    public static var makeNewCode: String { OctoStrings.t("family.handover.make_new_code") }
+    public static var stillThere: String { OctoStrings.t("family.handover.still_there") }
+    public static var newCode: String { OctoStrings.t("family.handover.new_code") }
+    public static var renewFailed: String { OctoStrings.t("family.handover.renew_failed") }
+    public static var setOutsideFirst: String { OctoStrings.t("family.invite.set_address_first") }
+    public static var askOwnerOutside: String { OctoStrings.t("family.invite.ask_owner_address") }
+    public static var openStatus: String { OctoStrings.t("family.invite.open_status") }
+    public static var allowAway: String { OctoStrings.t("family.add.allow_away") }
+    public static var allowAwayLine: String { OctoStrings.t("family.add.allow_away_line") }
     /// How long "Copied" shows after a copy, and "New code" after a renewal.
     public static let copiedMs = 2_000
     public static let newCodeMs = 3_000
 }
 
-public func inviteCaption(_ name: String) -> String { "\(name) scans this with their phone" }
+/// The line under the invite's code: who scans it, and how.
+public func inviteCaption(_ name: String) -> String { OctoStrings.t("family.invite.scans", ["name": name]) }
 
-public func inviteNext(_ name: String) -> String { "\(name) picks a password, then signs in on any app." }
+/// What happens next: a new member signs up and sees how to bring their music; after a reset
+/// they pick a new password and sign in again.
+public func inviteNext(_ name: String, reset: Bool = false) -> String {
+    reset ? OctoStrings.t("family.invite.next_reset", ["name": name]) : OctoStrings.t("family.invite.next_join", ["name": name])
+}
 
 /// Which of a link's two forms shows: through the outside address, or through the home one.
 public enum LinkReach: String, CaseIterable, Sendable {
     case anywhere = "Anywhere", home = "Home"
 
-    public var label: String { self == .anywhere ? "Anywhere" : "At home" }
+    public var label: String { (self == .anywhere ? OctoStrings.t("family.reach.anywhere") : OctoStrings.t("family.reach.home")) }
 }
 
 /// The question over the two choices: the new device is one's own, or someone else's.
-public func reachQuestion(own: Bool) -> String { own ? "Where will you use it?" : "Where will they use it?" }
+public func reachQuestion(own: Bool) -> String { (own ? OctoStrings.t("family.reach.question_own") : OctoStrings.t("family.reach.question_other")) }
+
+/// The invite's question over its two choices, naming who it is for.
+public func inviteReachQuestion(_ name: String) -> String { OctoStrings.t("family.invite.away_question", ["name": name]) }
+
+/// The invite's words for each choice.
+public func inviteReachLabel(_ reach: LinkReach) -> String {
+    (reach == .anywhere ? OctoStrings.t("family.invite.anywhere") : OctoStrings.t("family.invite.only_home"))
+}
+
+/// The line under the invite's choices: Only at home says what that means for them; Anywhere
+/// says which address the link goes through.
+public func inviteReachLine(_ name: String, _ reach: LinkReach, _ options: LinkOptions) -> String? {
+    if reach == .home && options.home != nil { return OctoStrings.t("family.invite.home_line", ["name": name]) }
+    return reachLine(reach, options)
+}
 
 /// The line under the choices: which address the link goes through.
 public func reachLine(_ reach: LinkReach, _ options: LinkOptions) -> String? {
     guard let link = options.linkFor(reach), let server = linkServer(link) else { return nil }
-    if reach == .home && options.home != nil { return "Uses your home network (\(shownServer(server)))" }
-    return "Uses \(originOf(server))"
+    if reach == .home && options.home != nil { return OctoStrings.t("family.ios.reach.uses_home", ["server": shownServer(server)]) }
+    return OctoStrings.t("family.ios.reach.uses", ["server": originOf(server)])
 }
 
 private func originOf(_ server: String) -> String {
     let scheme = server.range(of: "://").map { String(server[..<$0.lowerBound]) } ?? "https"
     let rest = server.range(of: "://").map { String(server[$0.upperBound...]) } ?? server
     return "\(scheme)://" + (rest.range(of: "/").map { String(rest[..<$0.lowerBound]) } ?? rest)
+}
+
+/// The invite's two ways, of equal weight: here with you (the code to scan) and somewhere else
+/// (the link to send). `farNeedsOutside` asks for the outside address block in the far way.
+public struct InviteWays: Sendable, Equatable {
+    public var nearTitle: String
+    public var nearLine: String
+    public var farTitle: String
+    public var farLine: String
+    public var farNeedsOutside: Bool
+}
+
+/// The invite's two ways for the choice in front of it. When the link it shows works only on
+/// the home Wi-Fi, the far way says so: they may not listen away at all; anywhere has no
+/// outside address yet; or Only at home is picked while Yes, anywhere could be.
+public func inviteWays(name: String, reach: LinkReach, options: LinkOptions) -> InviteWays {
+    let nearTitle = OctoStrings.t("family.invite.here", ["name": name])
+    let nearLine = inviteCaption(name)
+    let homeTitle = OctoStrings.t("family.invite.send_to", ["name": name])
+    if options.home != nil && !options.awayAllowed {
+        return InviteWays(nearTitle: nearTitle, nearLine: nearLine, farTitle: homeTitle,
+                          farLine: OctoStrings.t("family.invite.home_only_member", ["name": name]), farNeedsOutside: false)
+    }
+    if options.home != nil && !options.anywhereAvailable {
+        return InviteWays(nearTitle: nearTitle, nearLine: nearLine, farTitle: homeTitle,
+                          farLine: OctoStrings.t("family.invite.home_wifi"), farNeedsOutside: true)
+    }
+    if options.home != nil && reach == .home {
+        return InviteWays(nearTitle: nearTitle, nearLine: nearLine, farTitle: homeTitle,
+                          farLine: OctoStrings.t("family.invite.far_pick_anywhere"), farNeedsOutside: false)
+    }
+    return InviteWays(nearTitle: nearTitle, nearLine: nearLine, farTitle: OctoStrings.t("family.invite.elsewhere", ["name": name]),
+                      farLine: OctoStrings.t("family.invite.send_message"), farNeedsOutside: false)
 }
 
 /// A link's two forms, as the server answered them, and whether the person it is for may
@@ -225,33 +287,34 @@ public struct AppSteps: Sendable, Equatable {
 }
 
 public func loginSteps(server: String, username: String) -> [AppSteps] {
-    [
+    let both = ["server": server, "username": username]
+    return [
         AppSteps(app: "Octo", steps: [
-            "Open Octo and choose Sign in.",
-            "Type \(server) as the server and \(username) as the username.",
-            "Type your password and sign in.",
+            OctoStrings.t("family.login.octo_step_open"),
+            OctoStrings.t("family.login.octo_step_type", both),
+            OctoStrings.t("family.login.octo_step_password"),
         ]),
         AppSteps(app: "Symfonium", steps: [
-            "Open Settings, then Media providers, then Add media provider, and pick Subsonic.",
-            "Type \(server) as the server address and \(username) as the username.",
-            "Type your password, then tap Test and Save.",
+            OctoStrings.t("family.login.symfonium_step_open"),
+            OctoStrings.t("family.login.symfonium_step_type", both),
+            OctoStrings.t("family.login.symfonium_step_password"),
         ]),
         AppSteps(app: "Feishin", steps: [
-            "Choose Add server and pick Subsonic (or Navidrome).",
-            "Type \(server) as the URL and \(username) as the username.",
-            "Type your password and save.",
+            OctoStrings.t("family.login.feishin_step_open"),
+            OctoStrings.t("family.login.feishin_step_type", both),
+            OctoStrings.t("family.login.feishin_step_password"),
         ]),
         AppSteps(app: "Amperfy", steps: [
-            "On the login screen, type \(server) as the server URL.",
-            "Type \(username) as the username and your password, then log in.",
+            OctoStrings.t("family.login.amperfy_step_server", both),
+            OctoStrings.t("family.login.amperfy_step_login", both),
         ]),
         AppSteps(app: "Substreamer", steps: [
-            "Choose Add server, then Subsonic.",
-            "Type \(server), \(username) and your password, then connect.",
+            OctoStrings.t("family.login.substreamer_step_open"),
+            OctoStrings.t("family.login.substreamer_step_type", both),
         ]),
         AppSteps(app: "Tempo", steps: [
-            "On the login screen, type \(server) as the server and \(username) as the username.",
-            "Type your password and log in.",
+            OctoStrings.t("family.login.tempo_step_type", both),
+            OctoStrings.t("family.login.tempo_step_password"),
         ]),
     ]
 }
@@ -311,7 +374,8 @@ public func familyNotices(_ memory: NoticeMemory, mine: [FamilyRequest], waiting
     }
     let count = waiting ?? 0
     if count > 0 && count > memory.waitingTold {
-        notices.append(FamilyNotice(key: waitingNoticeKey, title: "\(plural(count, "request")) waiting", text: "Open Family to approve or decline."))
+        notices.append(FamilyNotice(key: waitingNoticeKey, title: OctoStrings.pGrouped("family.notice.waiting", count: count),
+                                    text: OctoStrings.t("family.notice.waiting_line")))
     }
     var told: [String: String] = [:]
     for request in mine { told[request.id] = request.state.rawValue }
@@ -321,15 +385,21 @@ public func familyNotices(_ memory: NoticeMemory, mine: [FamilyRequest], waiting
 public func requestNotice(_ request: FamilyRequest) -> FamilyNotice {
     let what = requestTitle(request)
     switch request.state {
-    case .approved: return FamilyNotice(key: request.id, title: "Approved", text: "\(what) is on its way to your library.")
+    case .approved:
+        return FamilyNotice(key: request.id, title: OctoStrings.t("family.notice.approved"),
+                            text: OctoStrings.t("family.notice.approved_line", ["title": what]))
     case .declined:
-        let note = request.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? what : "\(what). \"\(request.note)\""
-        return FamilyNotice(key: request.id, title: "Declined", text: note)
-    case .done: return FamilyNotice(key: request.id, title: "Added", text: "\(what). \(outcomeLine(request.outcome)).")
+        let note = request.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return FamilyNotice(key: request.id, title: OctoStrings.t("family.notice.declined"),
+                            text: note.isEmpty ? what : OctoStrings.t("family.notice.declined_note", ["title": what, "note": request.note]))
+    case .done:
+        return FamilyNotice(key: request.id, title: OctoStrings.t("family.notice.added"),
+                            text: OctoStrings.t("family.notice.added_line", ["title": what, "outcome": outcomeLine(request.outcome)]))
     case .failed:
-        let failure = request.failure.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? "Ask for it again later."
-        return FamilyNotice(key: request.id, title: "Could not get it", text: "\(what). \(failure)")
-    default: return FamilyNotice(key: request.id, title: "Request", text: what)
+        let failure = request.failureWords.flatMap { $0.isBlank ? nil : $0 }?.shown("family.notice.ask_again") ?? OctoStrings.t("family.notice.ask_again")
+        return FamilyNotice(key: request.id, title: OctoStrings.t("family.notice.failed"),
+                            text: OctoStrings.t("family.ios.notice.failed_line", ["title": what, "why": failure]))
+    default: return FamilyNotice(key: request.id, title: OctoStrings.t("family.notice.request"), text: what)
     }
 }
 

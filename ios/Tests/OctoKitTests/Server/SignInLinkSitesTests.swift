@@ -64,7 +64,7 @@ import Testing
         let raw = try SourceText.read(Self.view)
         let view = SourceText.squashed(raw)
         #expect(view.contains(
-            "GlazeButton(\"Scan a family QR code\", icon: .camera, size: .small, enabled: !model.busy) { model.scanFamilyCode() }"))
+            "GlazeButton(OctoStrings.t(\"signin.join.scan_family\"), icon: .camera, size: .small, enabled: !model.busy, lines: 2) { model.scanFamilyCode() }"))
         // The page never opens the join part and the camera by itself.
         #expect(!view.contains("model.startJoin() model.scanning = true"))
         #expect(SourceText.count("model.scanFamilyCode()", in: raw) == 2)
@@ -218,7 +218,7 @@ import Testing
         let view = SourceText.squashed(try SourceText.read(Self.view))
         #expect(view.contains("guard !model.committing else { return } if model.holdsSignUp { model.stopJoin() } else { dismiss() }"))
         #expect(view.contains(".buttonBorderShape(.circle) .disabled(model.committing)"))
-        #expect(view.contains("GlazeButton(\"Sign in with a password\", size: .small, enabled: !model.committing, fillWidth: true) { model.stopJoin() }"))
+        #expect(view.contains("GlazeButton(OctoStrings.t(\"signin.join.with_password\"), size: .small, enabled: !model.committing, fillWidth: true, lines: 2) { model.stopJoin() }"))
     }
 
     /// Red when a link from outside can replace an open sign-in, an ask buries a link's form or opens
@@ -226,7 +226,7 @@ import Testing
     @Test func noOutsideLinkOrAskReplacesAnOpenSignIn() throws {
         let hub = SourceText.squashed(try SourceText.read("Octo/Family/FamilyHub.swift"))
         #expect(hub.contains(
-            "guard !router.hasOpenSignIn else { router.noteLink(SignInWords.linkWhileSignInOpen) router.show(SignInWords.linkWhileSignInOpen, action: \"Use it\") { [weak self] in self?.open(.join(link)) } return } joinOpens += 1 router.setAside() router.signIn = .join(familyAppLink(link), opened: joinOpens)"))
+            "guard !router.hasOpenSignIn else { router.noteLink(SignInWords.linkWhileSignInOpen) router.show(SignInWords.linkWhileSignInOpen, action: OctoStrings.t(\"family.clipboard.use_it\")) { [weak self] in self?.open(.join(link)) } return } joinOpens += 1 router.setAside() router.signIn = .join(familyAppLink(link), opened: joinOpens)"))
         let router = SourceText.squashed(try SourceText.read("Octo/App/Router.swift"))
         for anchor in [
             "@ObservationIgnored weak var session: Session?",

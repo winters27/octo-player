@@ -156,14 +156,17 @@ extension BackupShape {
         BackupField("radioDiscoveryPercent", .int), BackupField("radioDiscovery", .choice),
         BackupField("radioAdventure", .choice), BackupField("radioVariety", .choice), BackupField("radioFavorites", .flag),
         BackupField("resumeWired", .flag), BackupField("resumeBluetooth", .flag), BackupField("resumeAlways", .flag),
+        BackupField("resumeWindow", .choice),
         BackupField("ambient", fields(
             BackupField("strength", .choice), BackupField("home", .flag), BackupField("library", .flag), BackupField("search", .flag),
             BackupField("settings", .flag), BackupField("bar", .flag), BackupField("pageArtwork", .flag)
         )),
         BackupField("reduceMotion", .flag), BackupField("castRenderers", .flag), BackupField("castKeepPlaying", .flag),
+        BackupField("remoteControl", .flag), BackupField("remotePauseElsewhere", .flag),
         BackupField("libraryOnly", .flag), BackupField("swipeAction", .choice), BackupField("accent", .choice), BackupField("glassTint", .flag),
         BackupField("animatedArt", .choice),
-        BackupField("theme", .choice), BackupField("themeLight", .choice), BackupField("themeDark", .choice), BackupField("themeMatch", .flag)
+        BackupField("theme", .choice), BackupField("themeLight", .choice), BackupField("themeDark", .choice), BackupField("themeMatch", .flag),
+        BackupField("language", .choice)
     )
 
     static let streaming = fields(

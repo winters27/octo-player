@@ -40,10 +40,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import app.winters.octo.ui.common.SongTitle
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.offline.DownloadRow
 import app.winters.octo.offline.DownloadStatus
 import app.winters.octo.offline.OfflineDownloads
@@ -54,12 +54,13 @@ import app.winters.octo.sort.SortOrder
 import app.winters.octo.sort.SortSettings
 import app.winters.octo.sort.Sorted
 import app.winters.octo.sort.sortDownloads
-import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.ListRowSide
 import app.winters.octo.ui.common.SongRowCover
-import app.winters.octo.ui.common.SongRowCoverCorner
+import app.winters.octo.ui.common.SongRowDownloadedMark
+import app.winters.octo.ui.common.SongRowEnd
+import app.winters.octo.ui.common.SongRowFailedMark
 import app.winters.octo.ui.common.SongRowGap
-import app.winters.octo.ui.common.SongRowMinHeight
+import app.winters.octo.ui.common.SongRowPlaces
 import androidx.compose.foundation.layout.heightIn
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.ui.common.RemoveBackground
@@ -179,18 +180,36 @@ fun sizeLabel(bytes: Long): String = when {
 
 // The line under a download: where it is, or why it is kept.
 fun downloadDetail(row: DownloadRow, playlistNames: Map<String, String>): String = when (row.state) {
-    DownloadStatus.Queued -> "Waiting"
-    DownloadStatus.Downloading -> "Downloading, ${Math.round(row.progress * 100)}%"
-    DownloadStatus.Failed -> "Could not download. Tap to try again"
+    DownloadStatus.Queued -> OctoStrings.t("downloads.waiting")
+    DownloadStatus.Downloading -> OctoStrings.t("downloads.progress", "percent" to Math.round(row.progress * 100))
+    DownloadStatus.Failed -> OctoStrings.t("downloads.failed_retry")
     DownloadStatus.Done -> listOfNotNull(sizeLabel(row.sizeBytes), keptBy(Reasons.parse(row.reason), playlistNames)).joinToString(" · ")
 }
 
 // Which rule keeps a download that was not asked for by hand, if one does.
 fun keptBy(reasons: Set<String>, playlistNames: Map<String, String>): String? {
     if (Reasons.MANUAL in reasons) return null
-    if (Reasons.LIKED in reasons) return "Kept with Liked songs"
-    val playlist = reasons.firstNotNullOfOrNull { Reasons.playlistOf(it) } ?: return null
-    return playlistNames[playlist]?.let { "Kept with $it" } ?: "Kept with a playlist"
+    val liked = Reasons.LIKED in reasons
+    val playlists = reasons.mapNotNull { Reasons.playlistOf(it) }.distinct()
+    val named = playlists.mapNotNull { playlistNames[it] }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    val unnamed = playlists.size - named.size
+    val labels = (if (liked) listOf(OctoStrings.t("library.liked_songs")) else emptyList()) + named
+    if (labels.isEmpty()) {
+        return when (unnamed) {
+            0 -> null
+            1 -> OctoStrings.t("downloads.kept_with_a_playlist")
+            else -> OctoStrings.p("downloads.kept_with_playlists", unnamed)
+        }
+    }
+    val first = labels[0]
+    val rest = labels.size + unnamed - 1
+    return when {
+        rest == 0 -> OctoStrings.t("downloads.kept_with", "name" to first)
+        rest == 1 && labels.size == 2 && labels[0] != labels[1] -> OctoStrings.t("downloads.kept_with_two", "first" to first, "second" to labels[1])
+        rest == 1 && liked -> OctoStrings.t("downloads.kept_with_and_a_playlist", "name" to first)
+        liked -> OctoStrings.p("downloads.kept_with_more", rest, "name" to first)
+        else -> OctoStrings.p("downloads.kept_with_more_other", rest, "name" to first)
+    }
 }
 
 private val RowShape = RoundedCornerShape(12.dp)
@@ -344,23 +363,26 @@ private fun DownloadLine(
                     },
                 ),
         ) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = SongRowMinHeight).padding(horizontal = ListRowSide, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SongRowGap),
-            ) {
-                Artwork(row.artwork, SongRowCover, shape = RoundedCornerShape(SongRowCoverCorner))
-                Column(Modifier.weight(1f)) {
-                    SongTitle(row.title, explicit = row.explicit == true, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
-                    Text(
-                        listOf(row.artist, detail(progress)).filter { it.isNotEmpty() }.joinToString(" · "),
-                        style = OctoType.caption,
-                        color = if (row.state == DownloadStatus.Failed) OctoColors.TextSecondary else OctoColors.TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            SongRowPlaces(
+                row.artwork,
+                row.title,
+                row.explicit == true,
+                if (row.state == DownloadStatus.Failed) {
+                    detail(progress)
+                } else {
+                    listOf(row.artist, detail(progress)).filter { it.isNotEmpty() }.joinToString(" · ")
+                },
+                lengthMs = null,
+                modifier = Modifier.padding(start = ListRowSide, end = SongRowEnd, top = 4.dp, bottom = 4.dp),
+                subtitleColor = if (row.state == DownloadStatus.Failed) OctoColors.TextSecondary else OctoColors.TextMuted,
+                status = {
+                    when (row.state) {
+                        DownloadStatus.Done -> SongRowDownloadedMark()
+                        DownloadStatus.Failed -> SongRowFailedMark()
+                        else -> Unit
+                    }
+                },
+            )
             // A hairline of progress at the foot of a download on its way,
             // under its words, inside the row so the row keeps its height.
             if (row.state == DownloadStatus.Downloading) {

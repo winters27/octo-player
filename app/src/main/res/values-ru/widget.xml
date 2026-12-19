@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_now_playing_description">Текущий трек с кнопками паузы и переключения.</string>
+    <string name="widget_quick_play_label">Быстрый запуск</string>
+    <string name="widget_quick_play_description">Любимые треки, новые альбомы, микс альбомов или последняя очередь в одно касание.</string>
+    <string name="widget_nothing_playing">Ничего не играет</string>
+    <string name="widget_open_player">Открыть плеер</string>
+    <string name="widget_play">Слушать</string>
+    <string name="widget_pause">Пауза</string>
+    <string name="widget_previous">Назад</string>
+    <string name="widget_next">Вперед</string>
+    <string name="widget_quick_liked">Любимые треки</string>
+    <string name="widget_quick_recent">Новые</string>
+    <string name="widget_quick_mix">Микс альбомов</string>
+    <string name="widget_quick_resume">Продолжить</string>
+</resources>

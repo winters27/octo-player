@@ -18,6 +18,8 @@ import app.winters.octo.backup.describeBackup
 import app.winters.octo.backup.describePlan
 import app.winters.octo.data.userMessage
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.settings.rows.ActionRow
 import app.winters.octo.ui.settings.rows.NoteRow
 import app.winters.octo.ui.settings.rows.SettingsGroup
@@ -76,8 +78,8 @@ class BackupViewModel @Inject constructor(private val backups: Backups) : ViewMo
                     backups.close(read.file)
                     BackupState.Problem(e.userMessage())
                 }
-                BackupOpened.TooNew -> BackupState.Problem("This backup was made by a newer Octo. Update the app to restore it.")
-                BackupOpened.NotABackup -> BackupState.Problem("That file isn't an Octo backup.")
+                BackupOpened.TooNew -> BackupState.Problem(OctoStrings.t("backup.too_new"))
+                BackupOpened.NotABackup -> BackupState.Problem(OctoStrings.t("backup.not_backup"))
                 is BackupOpened.Problem -> BackupState.Problem(read.words)
             }
         }
@@ -122,30 +124,31 @@ fun BackupPage(onBack: () -> Unit, highlight: String?, vm: BackupViewModel = hil
     }
     val working = state == BackupState.Working
 
-    SettingsPageFrame("Backup and restore", onBack, highlight) {
+    val strings = LocalOctoStrings.current
+    SettingsPageFrame(SettingsPage.Backup.title, onBack, highlight) {
         when (val now = state) {
             is BackupState.Ready -> {
                 SettingsGroup(
-                    title = "In this backup",
+                    title = strings["backup.in_this"],
                     icon = OctoIcons.Backup,
-                    footer = "Restoring replaces your settings and adds the rest to what you have.",
+                    footer = strings["backup.in_this_footer"],
                 ) {
                     (describeBackup(now.file.header, now.file.sizes) + describePlan(now.plan)).forEach { line -> NoteRow(line) }
                 }
                 SettingsGroup {
-                    ActionRow(null, title = "Restore", onClick = vm::restore, chevron = false)
-                    ActionRow(null, title = "Cancel", onClick = vm::cancel, chevron = false)
+                    ActionRow(null, title = strings["action.restore"], onClick = vm::restore, chevron = false)
+                    ActionRow(null, title = strings["action.cancel"], onClick = vm::cancel, chevron = false)
                 }
             }
             else -> {
                 val note = when (now) {
-                    is BackupState.Saved -> now.problem ?: "Backup saved."
-                    is BackupState.Restored -> (listOf("Restored.") + describePlan(now.plan)).joinToString("\n")
+                    is BackupState.Saved -> now.problem ?: strings["backup.saved"]
+                    is BackupState.Restored -> (listOf(strings["backup.restored"]) + describePlan(now.plan)).joinToString("\n")
                     is BackupState.Problem -> now.message
                     else -> null
                 }
                 SettingsGroup(
-                    footer = "Settings, sound, playlists, likes and ratings, in one file. Never passwords or keys.",
+                    footer = strings["backup.footer"],
                 ) {
                     ActionRow(
                         SettingsIndex.SaveBackup,

@@ -53,6 +53,11 @@ import UIKit
 /// - `settings:PAGE`, `settings:PAGE@ROW`, `settings-search:TEXT`, `popup:ROW`, `whatsnew`,
 ///   `settings-state:NAME`: see `SettingsNavigator.drive`
 /// - `account:WHAT`: the account pages, sheets, sign-in modes and ways in; see `AccountDrive`
+/// - `import_headsup` opens Bring your music and taps its first service, showing the heads-up
+///   before the service's page
+/// - `family_remove` opens Family and the Remove sheet for the first member this account may
+///   remove; `family_leave` opens Family and the Leave sheet (an account that may leave)
+/// - `family_start` opens Family with Getting started shown again for the account in use
 /// - `keychainProbe` checks the keychain's in-place update on a scratch item and leaves none behind
 ///   (see `KeychainProbe`)
 /// - `signin:STATE` opens the sign-in page in a sign-in page state, with sample values only:
@@ -135,6 +140,17 @@ enum Drive {
             case "settings", "settings-search", "popup", "whatsnew", "settings-state": await SettingsNavigator.shared.drive(name, value, router: router)
             case "signin": GatewayDrive.signIn(value, router: router)
             case "servers": await GatewayDrive.servers(value, router: router)
+            case "import_headsup":
+                router.openInSettings(.imports)
+                try? await Task.sleep(for: .milliseconds(700))
+                SettingsNavigator.shared.popup = "import_headsup"
+            case "family_remove", "family_leave":
+                router.openInSettings(.family)
+                try? await Task.sleep(for: .milliseconds(700))
+                SettingsNavigator.shared.popup = name
+            case "family_start":
+                SystemEntries.shared?.accounts.family.showStart()
+                router.openInSettings(.family)
             case "keychainProbe": KeychainProbe.run()
             case "memorywarning":
                 NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: UIApplication.shared)
@@ -300,7 +316,7 @@ enum DriveSamples {
                                     message: "This takes it off the server's disk and out of your library.", preferredStyle: .actionSheet)
         ask.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in router.done("Deleted") })
         ask.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        ask.popoverPresentationController?.sourceView = top.view
+        SafePopoverAnchor.configure(ask.popoverPresentationController, in: top.view)
         top.present(ask, animated: true)
     }
 }

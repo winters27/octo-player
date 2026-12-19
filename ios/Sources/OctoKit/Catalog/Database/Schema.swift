@@ -10,7 +10,7 @@ public struct NewerCatalogFile: Error, Equatable, Sendable {
 /// The library database's tables. Raise `version` and add a step to `migrations` when a table
 /// changes; a step runs once on a file made by the version before it.
 enum Schema {
-    static let version = 5
+    static let version = 6
 
     static let create = """
     CREATE TABLE IF NOT EXISTS track (
@@ -97,7 +97,8 @@ enum Schema {
         serverId TEXT, sourceId TEXT, syncedAt INTEGER, syncedName TEXT, serverStamp TEXT, octoNotice TEXT,
         family INTEGER NOT NULL DEFAULT 0, syncedSongs TEXT, familyMayAdd INTEGER NOT NULL DEFAULT 0,
         familyMayRemove INTEGER NOT NULL DEFAULT 0, familyMayRename INTEGER NOT NULL DEFAULT 0,
-        familyMayDelete INTEGER NOT NULL DEFAULT 0, upkeep TEXT, octoImport INTEGER NOT NULL DEFAULT 0);
+        familyMayDelete INTEGER NOT NULL DEFAULT 0, upkeep TEXT, octoImport INTEGER NOT NULL DEFAULT 0,
+        serverReadOnly INTEGER NOT NULL DEFAULT 0);
 
     CREATE TABLE IF NOT EXISTS playlist_item (
         id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, playlistId TEXT NOT NULL, trackId TEXT NOT NULL,
@@ -174,6 +175,8 @@ enum Schema {
         // Playlists carry the server's upkeep kind and whether they are an imported playlist's copy;
         // the folder tables and the base step's mark come with `create`. Nothing is copied or seeded.
         4: "ALTER TABLE playlist ADD COLUMN upkeep TEXT; ALTER TABLE playlist ADD COLUMN octoImport INTEGER NOT NULL DEFAULT 0;",
+        // Read-only server playlists (smart playlists, file-backed playlists, other users' public playlists) follow the server only.
+        5: "ALTER TABLE playlist ADD COLUMN serverReadOnly INTEGER NOT NULL DEFAULT 0;",
     ]
 
     /// Makes the tables, or brings a file from an older version up to `version`. A file written

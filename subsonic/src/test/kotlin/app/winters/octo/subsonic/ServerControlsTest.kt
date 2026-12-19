@@ -59,6 +59,14 @@ class ServerControlsTest {
     }
 
     @Test
+    fun aSaveReturnsTheServersOctoChangedOrNull() = runTest {
+        answer(""""octoChanged":"2026-12-16T18:00:00.123Z"""")
+        answer()
+        assertEquals("2026-12-16T18:00:00.123Z", client().savePlayQueueByIndex(listOf("s1"), 0, 0))
+        assertNull(client().savePlayQueue(listOf("s1"), 0, 0))
+    }
+
+    @Test
     fun savesTheQueueEitherWay() = runTest {
         answer()
         answer()

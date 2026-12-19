@@ -1,8 +1,14 @@
 package app.winters.octo.desktop.a11y
 
+import app.winters.octo.design.DesktopType
+import app.winters.octo.design.MonoFontFamily
 import app.winters.octo.desktop.nav.SettingsKey
 import app.winters.octo.desktop.pages.DesktopSettingsIndex
 import app.winters.octo.desktop.pages.SettingsHere
+import app.winters.octo.desktop.pages.legalFace
+import app.winters.octo.desktop.pages.readOctoLicenseText
+import app.winters.octo.desktop.pages.readOctoTrademarkText
+import app.winters.octo.legal.LegalText
 import app.winters.octo.desktop.pages.searchDesktopSettings
 import app.winters.octo.desktop.pages.settingsCardOf
 import app.winters.octo.desktop.pages.settingsIndexFor
@@ -13,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 // Settings' search index: how it ranks, where a hit lands, what each
 // computer and build shows, and that every row the pages draw is in it.
@@ -176,6 +183,51 @@ class DesktopSettingsIndexTest {
         assertFalse("Send crash reports to your Octo server" in shown(everything))
         assertTrue("Crash reports" in titles("crash", octo))
         assertTrue("Send crash reports to your Octo server" in titles("freeze", octo))
+    }
+
+    @Test
+    fun theOctoLicenseRowIsFoundByItsWords() {
+        for (word in listOf("license", "polyform", "noncommercial", "trademark", "legal", "terms")) {
+            val hit = searchDesktopSettings(word, everything).firstOrNull { it.entry.title == "Octo license" }
+            assertTrue("\"$word\" finds Octo license: ${titles(word)}", hit != null)
+            assertEquals(SettingsKey.About to "licenses.octo-license", hit!!.entry.page to hit.entry.row)
+            assertEquals("About Octo · Licenses", hit.place)
+        }
+        for (word in listOf("license", "polyform", "noncommercial", "trademark")) {
+            assertTrue("\"$word\" finds About Octo page", "About Octo" in titles(word))
+        }
+    }
+
+    @Test
+    fun theBundledOctoLicenseMatchesTheRepoRootLicense() {
+        val canonical = LegalText.lines(File("../LICENSE").readText())
+        val bundled = readOctoLicenseText()
+        assertTrue(bundled.isNotBlank())
+        assertTrue(bundled.contains("PolyForm Noncommercial License 1.0.0"))
+        assertTrue("the repo LICENSE still points at TRADEMARK.md", canonical.contains("TRADEMARK.md"))
+        assertFalse("the app's copy points at the sheet's Trademarks section instead", bundled.contains("TRADEMARK.md"))
+        assertEquals(
+            canonical
+                .replace("; see TRADEMARK.md.", "; see Trademarks below.")
+                .replace("of their own in TRADEMARK.md.", "of their own under Trademarks below."),
+            bundled,
+        )
+    }
+
+    @Test
+    fun theBundledTrademarkNoticeMatchesTheRepoTrademarkFile() {
+        val canonical = File("../TRADEMARK.md").readText()
+        assertEquals(LegalText.trademark(canonical), readOctoTrademarkText())
+        assertTrue(readOctoTrademarkText().contains("trademarks of Brandon Winters"))
+        assertFalse("links read as their words", readOctoTrademarkText().contains("]("))
+    }
+
+    @Test
+    fun theLicenseReadsInMonospaceUpToThirtyPercentLargerTextThenInTheBodyFace() {
+        assertEquals(MonoFontFamily, legalFace(1.0f).fontFamily)
+        assertEquals(MonoFontFamily, legalFace(1.3f).fontFamily)
+        assertEquals(DesktopType.meta.fontFamily, legalFace(1.5f).fontFamily)
+        assertEquals(legalFace(1.0f).fontSize, legalFace(1.5f).fontSize)
     }
 
     private companion object {

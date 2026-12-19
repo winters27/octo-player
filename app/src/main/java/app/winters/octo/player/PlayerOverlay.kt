@@ -49,6 +49,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import app.winters.octo.ui.connect.DevicesPillWords
+import app.winters.octo.ui.connect.DevicesPopup
+import app.winters.octo.ui.connect.devicesPillWords
+import app.winters.octo.ui.connect.platformIcon
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -998,7 +1004,9 @@ private fun BarBlock(now: NowPlaying, model: PlayerViewModel, onOpenSpeed: () ->
 
 // The row of switches under the controls. A station has no lyrics,
 // shuffle or repeat: its queue button lists the stations being surfed, and
-// the sleep timer stays.
+// the sleep timer stays. Above them, where the music plays (Octo Connect)
+// and a radio's mix.
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SwitchRow(
     now: NowPlaying,
@@ -1013,19 +1021,32 @@ private fun SwitchRow(
     val globalDiscoveryPercent by model.globalDiscoveryPercent.collectAsStateWithLifecycle()
     val libraryOnly by model.libraryOnly.collectAsStateWithLifecycle()
     val session = activeRadio
+    val devices = devicesPillWords()
+    val shellOpenDevices = app.winters.octo.ui.connect.LocalOpenDevices.current
+    var devicesOpen by remember { mutableStateOf(false) }
+    if (shellOpenDevices == null) DevicesPopup(devicesOpen, onDismiss = { devicesOpen = false })
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (live == null && session != null) {
-            val effective = effectiveDiscoveryPercent(globalDiscoveryPercent, session.overridePercent, libraryOnly)
-            RadioMixPill(
-                effectivePercent = effective,
-                isRetuning = session.isRetuning,
-                hasNotice = session.shownNotice != null,
-                onClick = onOpenRadioMix,
-            )
+        val radioMix = live == null && session != null
+        if (devices != null || radioMix) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (devices != null) DevicesPill(devices) { shellOpenDevices?.invoke() ?: run { devicesOpen = true } }
+                if (radioMix && session != null) {
+                    val effective = effectiveDiscoveryPercent(globalDiscoveryPercent, session.overridePercent, libraryOnly)
+                    RadioMixPill(
+                        effectivePercent = effective,
+                        isRetuning = session.isRetuning,
+                        hasNotice = session.shownNotice != null,
+                        onClick = onOpenRadioMix,
+                    )
+                }
+            }
         }
         Row(
             Modifier.fillMaxWidth(),
@@ -1075,6 +1096,40 @@ private fun SwitchRow(
                     onClick = model::cycleRepeat,
                 )
             }
+        }
+    }
+}
+
+// Where the music plays and is steered (Octo Connect), in the radio mix
+// pill's grammar: this device, or the one being controlled, lit.
+@Composable
+private fun DevicesPill(words: DevicesPillWords, onClick: () -> Unit) {
+    Glaze(
+        Modifier
+            .heightIn(min = 28.dp)
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = words.spoken },
+        backdrop = LocalHaze.current,
+        film = GlazeClearFilm,
+        picture = LocalGlassBackdrop.current,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val ink = if (words.remote) accentInk else LocalContentColor.current
+            Icon(
+                painterResource(if (words.remote) platformIcon(words.platform.orEmpty()) else OctoIcons.Phone),
+                contentDescription = null,
+                tint = ink,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = words.label,
+                style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = ink,
+            )
         }
     }
 }
@@ -1690,7 +1745,7 @@ private fun LightOnDarkBars(darkIcons: Boolean, darkStatus: Boolean = darkIcons)
 }
 
 // The song's name in the player.
-private val TitleStyle = OctoType.title.copy(fontWeight = FontWeight.Bold)
+private val TitleStyle = OctoType.headings.title.copy(fontWeight = FontWeight.Bold)
 
 // The room between the player's content and the screen's sides.
 private val PlayerSideMargin = 24.dp

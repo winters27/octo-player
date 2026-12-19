@@ -266,7 +266,7 @@ struct LiveListEditView: View {
             .padding(.top, pageTopGap)
         }
         .barClearance()
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
         .task(id: library.stamp(.library, .likes, .plays)) { await liveLibrary.read() }
         .task(id: PickKey(version: liveLibrary.version, query: query)) {
             let tracks = await liveLibrary.preview(query)

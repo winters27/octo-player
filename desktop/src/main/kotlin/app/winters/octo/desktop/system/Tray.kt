@@ -14,6 +14,7 @@ import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.TrayState
 import app.winters.octo.desktop.ui.readLine
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.CopyRunState
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
@@ -48,18 +49,21 @@ fun songLine(now: NowPlaying): String = if (now.artist.isBlank()) now.title else
 
 // The tray menu for what is playing: the song, the transport, then the
 // window, the mini player and Quit.
-fun trayMenu(now: NowPlaying?, miniPlayerOpen: Boolean): List<TrayEntry> = listOf(
-    TrayEntry.Heading(now?.let { shortLabel(songLine(it)) } ?: "Nothing playing"),
-    TrayEntry.Divider,
-    TrayEntry.Action(TrayAction.PlayPause, if (now?.playing == true) "Pause" else "Play", enabled = now != null),
-    TrayEntry.Action(TrayAction.Next, "Next", enabled = now?.canNext == true),
-    TrayEntry.Action(TrayAction.Previous, "Previous", enabled = now != null),
-    TrayEntry.Divider,
-    TrayEntry.Action(TrayAction.ShowWindow, "Show Octo"),
-    TrayEntry.Action(TrayAction.MiniPlayer, if (miniPlayerOpen) "Close the mini player" else "Mini player"),
-    TrayEntry.Divider,
-    TrayEntry.Action(TrayAction.Quit, "Quit Octo"),
-)
+fun trayMenu(now: NowPlaying?, miniPlayerOpen: Boolean): List<TrayEntry> {
+    val strings = app.winters.octo.i18n.OctoStrings.currentNonReactive()
+    return listOf(
+        TrayEntry.Heading(now?.let { shortLabel(songLine(it)) } ?: strings["player.nothing_playing"]),
+        TrayEntry.Divider,
+        TrayEntry.Action(TrayAction.PlayPause, strings[if (now?.playing == true) "tray.pause" else "tray.play"], enabled = now != null),
+        TrayEntry.Action(TrayAction.Next, strings["tray.next"], enabled = now?.canNext == true),
+        TrayEntry.Action(TrayAction.Previous, strings["tray.previous"], enabled = now != null),
+        TrayEntry.Divider,
+        TrayEntry.Action(TrayAction.ShowWindow, strings["tray.open"]),
+        TrayEntry.Action(TrayAction.MiniPlayer, strings[if (miniPlayerOpen) "tray.close_mini_player" else "player.mini_player"]),
+        TrayEntry.Divider,
+        TrayEntry.Action(TrayAction.Quit, strings["tray.quit"]),
+    )
+}
 
 // The words shown when the pointer rests on the tray icon: the read of the
 // library while one runs and the window is hidden (`read`), its step and
@@ -238,6 +242,8 @@ private fun screenDensity(): Density = Density(
 // OctoTray below, drawn at the size Compose's tray uses on Linux.
 @Composable
 fun KeptTray(tray: AwtTray, keeper: TrayKeeper, icon: Painter, now: NowPlaying?, miniPlayerOpen: Boolean, read: CopyRunState? = null) {
+    @Suppress("UNUSED_VARIABLE")
+    val locale = OctoStrings.currentLocale
     val image = remember(icon) { icon.toAwtImage(screenDensity(), LayoutDirection.Ltr, Size(22f, 22f)) }
     val entries = trayMenu(now, miniPlayerOpen)
     val tooltip = trayTooltip(now, read)
@@ -257,6 +263,8 @@ fun ApplicationScope.OctoTray(
     onAction: (TrayAction) -> Unit,
     read: CopyRunState? = null,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val locale = OctoStrings.currentLocale
     Tray(
         icon = icon,
         state = state,

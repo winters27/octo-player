@@ -48,7 +48,7 @@ class LinkSitesTest {
         assertFalse(select.contains("while (stack.size > 1)"))
         assertEquals(4, Regex(Regex.escape("onDone = { stack.removeOwn(route) }")).findAll(shell).count())
         assertTrue(all.contains("stack.openJoin(FamilyJoinRoute(familyAppLink(what.link), opened = nextOpening()))"))
-        assertTrue(all.contains("feedback.show(SignInWords.LINK_WHILE_SIGN_IN_OPEN, \"Use it\", { reopen(what) })"))
+        assertTrue(all.contains("feedback.show(SignInWords.LINK_WHILE_SIGN_IN_OPEN, OctoStrings.t(\"family.page.use_it\"), { reopen(what) })"))
     }
 
     // Red when the open set is made more than once (each form would mark its
@@ -90,7 +90,7 @@ class LinkSitesTest {
             "vm.committing -> Unit",
             "vm.holdsSignUp -> vm.stopJoin()",
             "onDone()",
-            "GlazeButton(\"Sign in with a password\", vm::stopJoin, enabled = !vm.committing,",
+            "GlazeButton(OctoStrings.t(\"signin.page.with_password\"), vm::stopJoin, enabled = !vm.committing,",
             "readOnly = vm.holdsSignUp,",
             "SchemeButton(vm.address, vm.scheme, enabled = !vm.holdsSignUp, onClick = vm::toggleScheme)",
             "Modifier.bringIntoViewRequester(seen)",

@@ -1,8 +1,10 @@
 package app.winters.octo.playlists
 
 import app.winters.octo.catalog.FIND_PREFIX
+import app.winters.octo.catalog.isDrawnCoverId
 import app.winters.octo.catalog.isFind
 import app.winters.octo.subsonic.Playlist
+import app.winters.octo.subsonic.PlaylistWithSongs
 import app.winters.octo.subsonic.isFamilyPlaylist
 
 // Keeps playlists on the phone and on the server the same, both ways.
@@ -72,25 +74,67 @@ sealed interface PlaylistStep {
     data class ForgetDeletion(val serverId: String) : PlaylistStep
 }
 
-fun stampOf(changed: String?, songCount: Int) = "${changed.orEmpty()}|$songCount"
+fun stampOf(changed: String?, songCount: Int, duration: Int? = null): String =
+    if (duration != null) "${changed.orEmpty()}|$songCount|$duration" else "${changed.orEmpty()}|$songCount"
 
-// Server playlists worth a copy on the phone: the signed-in user's own and
-// the family's, leaving out other read-only ones and stations, which the
-// stations shelf shows. A family playlist a listener without editing may not
-// change is kept as a copy that only follows the server.
-// An imported playlist's copy (octoImport) comes too, as a copy that only
-// follows the server.
-fun importable(playlists: List<Playlist>, stationIds: Set<String>, username: String): List<Playlist> =
-    playlists.filter {
+// The sync stamp for a server playlist: read-only server playlists also carry
+// duration so fixed-limit smart playlists refresh whenever their live songs swap.
+fun playlistStamp(playlist: Playlist, username: String): String =
+    stampOf(playlist.changed, playlist.songCount, if (isServerReadOnly(playlist, username)) playlist.duration else null)
+
+fun playlistStamp(playlist: PlaylistWithSongs, username: String): String =
+    stampOf(playlist.changed, playlist.songCount, if (isServerReadOnly(playlist, username)) playlist.duration else null)
+
+// Whether a server playlist is read-only for `username` (smart playlists,
+// file-backed playlists, imported copies, and other users' public playlists).
+// Family playlists govern rights through their own `familyMay*` fields.
+fun isServerReadOnly(playlist: Playlist, username: String): Boolean =
+    isServerReadOnly(playlist.owner, playlist.octoFamily, playlist.octoImport, playlist.octoSmart, playlist.readonly, username)
+
+fun isServerReadOnly(playlist: PlaylistWithSongs, username: String): Boolean =
+    isServerReadOnly(playlist.owner, playlist.octoFamily, playlist.octoImport, playlist.octoSmart, playlist.readonly, username)
+
+private fun isServerReadOnly(
+    owner: String?,
+    octoFamily: Boolean?,
+    octoImport: Boolean,
+    octoSmart: Boolean,
+    readonly: Boolean,
+    username: String,
+): Boolean {
+    if (isFamilyPlaylist(owner, username, octoFamily)) return false
+    return octoImport || octoSmart || readonly || !ownedBy(owner, username)
+}
+
+// Whether `playlist` is one of Octo's own generated lists (Made for you,
+// Liked Songs, stations, mixes, charts), which belong on Favorites / From Octo
+// rather than synced into the Playlists table.
+internal fun isOctoGenerated(playlist: Playlist, guess: Boolean): Boolean {
+    if (playlist.octoImport || playlist.octoSmart) return false
+    if (playlist.octoGroup != null || playlist.octoList != null) return true
+    return guess && playlist.readonly && isDrawnCoverId(playlist.id)
+}
+
+// Server playlists worth a copy on the phone: the signed-in user's own
+// (writable or smart/read-only), the family's, imported copies (octoImport),
+// and other users' read-only or public playlists, leaving out Octo-generated
+// lists and stations.
+fun importable(playlists: List<Playlist>, stationIds: Set<String>, username: String): List<Playlist> {
+    val guess = playlists.none { it.octoGroup != null }
+    return playlists.filter {
         it.id !in stationIds &&
-            (isFamilyPlaylist(it.owner, username, it.octoFamily) || it.octoImport || (!it.readonly && ownedBy(it.owner, username)))
+            !isOctoGenerated(it, guess) &&
+            (isFamilyPlaylist(it.owner, username, it.octoFamily) || it.octoImport || ownedBy(it.owner, username) || it.readonly || it.public)
     }
+}
 
-// The playlists a new one made on a server too old to answer with it
-// can be: the user's own by that name not linked yet, never the family's.
+// The playlists a new one made on a server too old to answer with it can be:
+// the user's own writable ones by that name not linked yet, never family,
+// imported, smart, or read-only ones.
 fun newestNamedCandidates(playlists: List<Playlist>, name: String, username: String, linked: Set<String>): List<Playlist> =
     importable(playlists, emptySet(), username).filter {
-        it.name == name && it.id !in linked && !it.octoImport && !isFamilyPlaylist(it.owner, username, it.octoFamily)
+        it.name == name && it.id !in linked && !it.octoImport && !it.octoSmart && !it.readonly &&
+            ownedBy(it.owner, username) && !isFamilyPlaylist(it.owner, username, it.octoFamily)
     }
 
 // How long the phone's copy of the server's playlists counts as fresh when
@@ -100,10 +144,15 @@ const val PLAYLISTS_FRESH_MS = 60_000L
 // Whether the server's playlists are worth bringing in again now.
 fun playlistsStale(now: Long, lastMs: Long): Boolean = now - lastMs >= PLAYLISTS_FRESH_MS
 
-// Playlists that could be stations the server did not mark read-only, so
-// the list of stations is worth asking for.
-fun stationSuspects(playlists: List<Playlist>): List<Playlist> =
-    playlists.filter { !it.readonly && it.id.startsWith(STATION_PREFIX) }
+// Playlists that could be stations on an older server that does not send
+// `octoGroup`, so the list of stations is worth asking for.
+fun stationSuspects(playlists: List<Playlist>): List<Playlist> {
+    if (playlists.any { it.octoGroup != null }) return emptyList()
+    return playlists.filter {
+        it.id.startsWith(STATION_PREFIX) && it.octoGroup == null && it.octoList == null &&
+            !it.octoImport && !it.octoSmart && !(it.readonly && isDrawnCoverId(it.id))
+    }
+}
 
 // A playlist with no owner named, or when the user is not known (an API
 // key the server did not name), counts as the user's own.
@@ -139,7 +188,7 @@ fun planLinked(server: ServerPlaylist?, playlist: LinkedPlaylist, stillThere: Bo
     }
     val serverChanged = server.stamp != playlist.syncedStamp
     if (playlist.pullOnly) {
-        return if (serverChanged || playlist.edited) {
+        return if (serverChanged || playlist.edited || server.name != playlist.name) {
             PlaylistStep.Pull(playlist.localId, server.id, server.stamp, keepName = false)
         } else {
             null
@@ -189,7 +238,7 @@ fun outsideSongFor(row: Row, copies: List<String>, libraryIds: Set<String>): Str
 
 // The changed time a stamp (stampOf) holds, as the server sent it; null
 // when it holds none.
-fun changedOf(stamp: String?): String? = stamp?.substringBeforeLast('|', "")?.takeIf { it.isNotEmpty() }
+fun changedOf(stamp: String?): String? = stamp?.substringBefore('|', "")?.takeIf { it.isNotEmpty() }
 
 // A server playlist's songs as phone rows: each server song with the
 // library song or find it is. `trackIds` line up with `serverSongIds`.

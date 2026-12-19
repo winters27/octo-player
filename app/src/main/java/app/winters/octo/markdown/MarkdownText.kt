@@ -38,7 +38,7 @@ import app.winters.octo.design.OctoType
 // The body's words: the muted secondary ink, with room between the lines.
 private val BodyStyle = OctoType.bodySmall.copy(lineHeight = 21.sp)
 
-private val Heading1 = OctoType.headline.copy(lineHeight = 26.sp)
+private val Heading1 = OctoType.headings.headline.copy(lineHeight = 26.sp)
 private val Heading2 = OctoType.body.copy(fontWeight = FontWeight.Bold, lineHeight = 22.sp)
 private val Heading3 = OctoType.label.copy(lineHeight = 19.sp)
 

@@ -167,7 +167,7 @@ private fun PlaylistMenu(target: CollectionTarget.Playlist, state: CollectionMen
     val pin = PinKey(PinKind.Playlist, target.id)
     val foldersOn by vm.foldersOffered.collectAsStateWithLifecycle()
     val publicMap by vm.publicPlaylists.collectAsStateWithLifecycle()
-    val canTogglePublic = !shown.family && !shown.octoImport && !shown.upkeep && shown.octoNotice == null
+    val canTogglePublic = !shown.family && !shown.octoImport && !shown.serverReadOnly && !shown.upkeep && shown.octoNotice == null
     val isPublic = if (canTogglePublic) shown.serverId?.let { publicMap[it] } else null
     // An imported playlist's copy is never renamed or deleted here; one that
     // can be filed moves to a folder while folders are offered.

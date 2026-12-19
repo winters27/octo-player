@@ -16,6 +16,7 @@ import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.catalog.followAll
 import app.winters.octo.catalog.marks
 import app.winters.octo.catalog.read
+import app.winters.octo.connect.ConnectSettings
 import app.winters.octo.data.Exports
 import app.winters.octo.data.SessionStore
 import app.winters.octo.data.copyExport
@@ -43,6 +44,7 @@ import app.winters.octo.sort.SortSettings
 import app.winters.octo.sound.EqPreset
 import app.winters.octo.sound.SoundEngine
 import app.winters.octo.sound.UserPresets
+import app.winters.octo.i18n.LanguageStore
 import app.winters.octo.theme.ThemeStore
 import app.winters.octo.home.encodeHomeSections
 import app.winters.octo.home.homeSectionOrder
@@ -106,6 +108,7 @@ class Backups @Inject constructor(
     private val sorts: SortSettings,
     private val home: HomePrefs,
     private val themes: ThemeStore,
+    private val languages: LanguageStore,
     private val db: CatalogDatabase,
     merge: CatalogMerge,
     sets: PlaylistSets,
@@ -114,8 +117,10 @@ class Backups @Inject constructor(
     exports: Exports,
     freeSpace: FreeSpace,
     liveRadioStore: LiveRadioStore,
+    connectSettings: ConnectSettings,
 ) {
     private val liveRadio = LiveRadioBackup(liveRadioStore)
+    private val remoteControl = RemoteControlSettingsBackup(connectSettings)
     private val songs = BackupSongs(db, merge, sets, owners, jobs, exports, freeSpace)
 
     // Everything but the songs as it is now: the backup's own small values,
@@ -125,7 +130,10 @@ class Backups @Inject constructor(
         val (playerPrefs, streamPrefs) = player.snapshot()
         val (perOutput, profiles) = sound.saved()
         val playlistNames = userDao.playlists().first().associate { it.id to it.name }
-        val look = themes.settings.value
+        val theme = themes.settings.value
+        val appLook = themes.look.value
+        val materialColor = themes.materialColor.value
+        val appLanguage = languages.language.value
         val likedAlbums = favouritesDao.likedAlbumRows().sortedBy { it.likedAt }
         val likedArtists = favouritesDao.likedArtistRows().sortedBy { it.likedAt }
         val pinned = favouritesDao.pins()
@@ -135,7 +143,17 @@ class Backups @Inject constructor(
         val keyed = songKeysOf(offsets.keys.toList())
         Backup(
             createdAt = now,
-            player = PlayerBackup(playerPrefs, look.theme.name, look.light.name, look.dark.name, look.match),
+            player = PlayerBackup(
+                prefs = playerPrefs,
+                theme = theme.theme.name,
+                themeLight = theme.light.name,
+                themeDark = theme.dark.name,
+                themeMatch = theme.match,
+                look = appLook.name,
+                materialColor = materialColor.choice.name,
+                materialCustomColor = materialColor.customArgb.takeIf { materialColor.hasCustom || materialColor.choice == app.winters.octo.theme.MaterialColorChoice.Custom },
+                language = appLanguage.code,
+            ),
             streaming = streamPrefs,
             sound = SoundBackup(perOutput, profiles),
             presets = presets.saved().map { PresetBackup(it.name, it.gains) },
@@ -166,6 +184,7 @@ class Backups @Inject constructor(
             homeSections = encodeHomeSections(home.homeSections.first()),
             sortOrders = sorts.saved(),
             keptStations = liveRadio.saved(),
+            remoteControl = remoteControl.saved(),
         )
     }
 
@@ -226,7 +245,12 @@ class Backups @Inject constructor(
             val (currentPlayer, currentStream) = player.snapshot()
             player.restore(playerPrefs ?: currentPlayer, streamPrefs ?: currentStream)
         }
-        backup.player?.let { themes.write(it.themes()) }
+        backup.player?.let {
+            themes.write(it.themes())
+            themes.pickLook(it.appLook())
+            themes.writeMaterialColor(it.materialColorSettings())
+            languages.restoreFromBackup(it.language)
+        }
         backup.sound?.let { sound.restore(it.perOutput, it.profiles) }
         presets.restore(backup.presets.map { EqPreset(it.name, it.gains) })
         backup.library?.let { library ->
@@ -238,6 +262,7 @@ class Backups @Inject constructor(
         backup.homeSections?.let { home.setHomeSections(homeSectionOrder(it)) }
         sorts.restore(backup.sortOrders)
         liveRadio.restore(backup)
+        remoteControl.restore(backup)
         backup.lyrics?.let { lyrics.setKeepScreenOn(it.keepScreenOn) }
         backup.lyrics?.look?.let { lyricsLook.restore(it) }
         // Each song's timing under the song it is now.

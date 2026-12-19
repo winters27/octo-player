@@ -67,9 +67,11 @@ internal fun <T> PictureChoiceRow(
     selected: T,
     label: (T) -> String,
     onSelect: (T) -> Unit,
+    stable: String? = null,
+    id: String? = null,
     picture: @Composable (T) -> Unit,
 ) {
-    Column(Modifier.settingsRow(title).fillMaxWidth().padding(horizontal = RowInset, vertical = Space.L)) {
+    Column(Modifier.settingsRow(title, stable = stable, id = id).fillMaxWidth().padding(horizontal = RowInset, vertical = Space.L)) {
         Txt(title, RowTitleWords, OctoColors.TextPrimary, maxLines = 2)
         if (caption != null) Txt(caption, DesktopType.meta, OctoColors.TextMuted, Modifier.padding(top = Space.Xxs), maxLines = 3)
         Row(Modifier.fillMaxWidth().padding(top = Space.L).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Space.L)) {

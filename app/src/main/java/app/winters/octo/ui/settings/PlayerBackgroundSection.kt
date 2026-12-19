@@ -9,6 +9,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.winters.octo.animated.AnimatedArtSetting
 import app.winters.octo.design.OctoIcons
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.player.LiveBackgroundSupported
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.PlayerSettings
@@ -33,11 +34,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-private val ModeChoices = mapOf(
-    BackgroundMode.Default to Choice("Immersive", "The artwork torn into drifting layers, blurred into a slow wash of its colors."),
-    BackgroundMode.Artwork to Choice("Artwork", "The artwork, blurred and still."),
-    BackgroundMode.Colour to Choice("Color", "A flat fill of the artwork's main color."),
-    BackgroundMode.Classic to Choice("Classic", "Four of the artwork's colors, flowing into each other."),
+private fun modeChoices(): Map<BackgroundMode, Choice> = mapOf(
+    BackgroundMode.Default to Choice(OctoStrings.t("background.mode.immersive"), OctoStrings.t("background.mode.immersive_help")),
+    BackgroundMode.Artwork to Choice(OctoStrings.t("background.mode.artwork"), OctoStrings.t("background.mode.artwork_help")),
+    BackgroundMode.Colour to Choice(OctoStrings.t("background.mode.color"), OctoStrings.t("background.mode.color_help")),
+    BackgroundMode.Classic to Choice(OctoStrings.t("background.mode.classic"), OctoStrings.t("background.mode.classic_help")),
 )
 
 @HiltViewModel
@@ -71,11 +72,12 @@ fun PlayerBackgroundSection(vm: PlayerBackgroundViewModel = hiltViewModel()) {
         else -> false
     }
 
-    SettingsGroup(title = "Player", icon = OctoIcons.Playback) {
-        ChoiceRow(SettingsIndex.PlayerBackground, value = ModeChoices.getValue(background.mode).label, answers = BackgroundMode.entries.map { ModeChoices.getValue(it).label }, onClick = {
+    val choices = modeChoices()
+    SettingsGroup(title = OctoStrings.t("settings.full_player"), icon = OctoIcons.Playback) {
+        ChoiceRow(SettingsIndex.PlayerBackground, value = choices.getValue(background.mode).label, answers = BackgroundMode.entries.map { choices.getValue(it).label }, onClick = {
             val options = BackgroundMode.entries
             sheet.show(
-                ChoiceRequest(SettingsIndex.PlayerBackground.title, options.map(ModeChoices::getValue), options.indexOf(background.mode)) {
+                ChoiceRequest(SettingsIndex.PlayerBackground.title, options.map(choices::getValue), options.indexOf(background.mode)) {
                     vm.update { prefs -> prefs.copy(mode = options[it]) }
                 },
             )
@@ -86,9 +88,9 @@ fun PlayerBackgroundSection(vm: PlayerBackgroundViewModel = hiltViewModel()) {
             onChange = vm::setLiveBackground,
             enabled = moves,
             helper = when {
-                background.mode == BackgroundMode.Default && !washes -> "Needs Android 13 or newer."
-                background.mode == BackgroundMode.Classic && !LiveBackgroundSupported -> "Needs Android 13 or newer."
-                !moves -> "This background stays still."
+                background.mode == BackgroundMode.Default && !washes -> OctoStrings.t("background.needs_android_13")
+                background.mode == BackgroundMode.Classic && !LiveBackgroundSupported -> OctoStrings.t("background.needs_android_13")
+                !moves -> OctoStrings.t("background.stays_still")
                 else -> null
             },
         )
@@ -109,7 +111,7 @@ fun PlayerBackgroundSection(vm: PlayerBackgroundViewModel = hiltViewModel()) {
                 SettingsIndex.BackgroundUseBpm,
                 checked = background.useBpm,
                 onChange = { on -> vm.update { it.copy(useBpm = on) } },
-                helper = "Drifts with the song's tempo, when it's known.",
+                helper = OctoStrings.t("background.use_bpm_help"),
             )
         }
         AnimatedArtRow(player.animatedArt, vm::setAnimatedArt)
@@ -121,7 +123,7 @@ fun PlayerBackgroundSection(vm: PlayerBackgroundViewModel = hiltViewModel()) {
 private fun AnimatedArtRow(setting: AnimatedArtSetting, onChange: (AnimatedArtSetting) -> Unit) {
     val sheet = LocalChoiceSheet.current
     val options = AnimatedArtSetting.entries
-    ChoiceRow(SettingsIndex.AnimatedArt, value = setting.label, helper = AnimatedArtSetting.ABOUT, answers = options.map { it.label }, onClick = {
+    ChoiceRow(SettingsIndex.AnimatedArt, value = setting.label, helper = OctoStrings.t("animated_art.about"), answers = options.map { it.label }, onClick = {
         sheet.show(
             ChoiceRequest(SettingsIndex.AnimatedArt.title, options.map { Choice(it.label, it.about) }, options.indexOf(setting)) {
                 onChange(options[it])

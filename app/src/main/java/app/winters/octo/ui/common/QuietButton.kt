@@ -12,9 +12,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoInk
 import app.winters.octo.design.OctoType
+import app.winters.octo.ui.material.MaterialTextButton
 
 // A small text button for a lesser action beside a title, like "See all"
 // or "Clear all": set like the sort line, with no border and no fill.
@@ -26,6 +28,10 @@ fun QuietButton(text: String, onClick: () -> Unit) = QuietButton(text, enabled =
 // in a softer ink, for an action a step quieter than its neighbor.
 @Composable
 fun QuietButton(text: String, enabled: Boolean, style: TextStyle = OctoType.label, color: Color = OctoColors.TextSecondary, onClick: () -> Unit) {
+    if (LocalLookKit.current != null && style == OctoType.label) {
+        MaterialTextButton(text, enabled, onClick)
+        return
+    }
     Text(
         text,
         style = style,

@@ -630,11 +630,15 @@ final class LibraryActions {
         let state = state
         let router = router
         withSongs(of: target) { tracks in
-            let wanted = tracks.filter { !$0.onPhone && !$0.isFound && state.kept($0.id) == nil }
-            if wanted.isEmpty {
-                router.show("Every song here is on this phone already")
-            } else {
+            let serverOnly = tracks.filter { !$0.onPhone && !$0.isFound }
+            let wanted = serverOnly.filter { state.kept($0.id).map { $0.status == .failed } ?? true }
+            let coming = serverOnly.filter { [.queued, .downloading].contains(state.kept($0.id)?.status) }.count
+            if !wanted.isEmpty {
                 state.offline.download(wanted.map(\.id))
+            } else if coming > 0 {
+                router.show(OctoStrings.p("downloads.already_coming", count: coming))
+            } else {
+                router.show(OctoStrings.t("keep.all_local"))
             }
         }
     }

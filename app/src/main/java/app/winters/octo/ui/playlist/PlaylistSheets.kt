@@ -52,6 +52,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.PopupPager
 import app.winters.octo.design.PopupPages
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.livelists.LiveListSongs
 import app.winters.octo.livelists.LiveListStore
 import app.winters.octo.offline.OfflineDownloads
@@ -86,6 +87,7 @@ import app.winters.octo.ui.livelists.nothingToCopy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -199,6 +201,9 @@ class PlaylistSheetsViewModel @Inject constructor(
     }
     val playlists: StateFlow<List<PlaylistSummary>> =
         store.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val playlistsLoaded: StateFlow<Boolean> =
+        store.playlists.map { true }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     // Whether folders are offered, and the folders.
     val folderView: StateFlow<FolderView> =
@@ -354,7 +359,11 @@ class PlaylistSheetsViewModel @Inject constructor(
 
 // The playlist pop-up, beside what opened it.
 @Composable
-fun PlaylistSheetsHost(sheets: PlaylistSheets, vm: PlaylistSheetsViewModel = hiltViewModel()) {
+fun PlaylistSheetsHost(
+    sheets: PlaylistSheets,
+    vm: PlaylistSheetsViewModel = hiltViewModel(),
+    keep: KeepDownloadedViewModel = hiltViewModel(),
+) {
     // Closing puts the keyboard away with it.
     val focus = LocalFocusManager.current
     LaunchedEffect(sheets.open) { if (sheets.open == null) focus.clearFocus() }
@@ -400,13 +409,25 @@ fun PlaylistSheetsHost(sheets: PlaylistSheets, vm: PlaylistSheetsViewModel = hil
                             sheets.close()
                         })
                     }
-                    if (sheet.canDownload) {
-                        GlassMenuAction(OctoIcons.Download, "Download", onClick = {
+                    val keptNow = sheet.id in keep.prefs.collectAsStateWithLifecycle().value.keptPlaylists
+                    val liveCounts by remember(sheet.id) { keep.playlistCounts(sheet.id) }.collectAsStateWithLifecycle(null)
+                    val offersDownloadNow = if (sheet.keep) offersDownload(keptNow, liveCounts) else sheet.canDownload
+                    if (offersDownloadNow) {
+                        GlassMenuAction(OctoIcons.Download, OctoStrings.t("action.download"), onClick = {
                             vm.download(sheet.id)
+                            keep.retryPlaylistFailed(sheet.id)
                             sheets.close()
                         })
                     }
-                    if (sheet.keep) keepPlaylistItem(sheet.id)?.let { GlassMenuSwitch(it) }
+                    if (sheet.keep) {
+                        keepPlaylistItem(sheet.id, keep)?.let { GlassMenuSwitch(it) }
+                        keepPlaylistRetryItem(sheet.id, keep)?.let { retry ->
+                            GlassMenuAction(retry.icon, retry.label, onClick = {
+                                retry.onClick()
+                                sheets.close()
+                            })
+                        }
+                    }
                     sheet.placeKey?.let { key ->
                         GlassMenuAction(OctoIcons.PlaylistFolder, PlaylistFolderWords.MOVE_TO_FOLDER, opensPage = true, onClick = {
                             sheets.show(PlaylistSheet.MoveToFolder(FolderMoveTarget.Playlists(listOf(key), sheet.name)))
@@ -543,6 +564,7 @@ fun PlaylistPickerPage(
     start: String? = null,
 ) {
     val all by vm.playlists.collectAsStateWithLifecycle()
+    val loaded by vm.playlistsLoaded.collectAsStateWithLifecycle()
     val recent by vm.recentIds.collectAsStateWithLifecycle()
     val folders by vm.folderView.collectAsStateWithLifecycle()
     // Songs found online among what the add brings: the upkeep lists that
@@ -582,11 +604,15 @@ fun PlaylistPickerPage(
         }
         Unit
     }
-    LaunchedEffect(start, offered) {
+    LaunchedEffect(start, offered, loaded) {
         if (started) return@LaunchedEffect
-        val playlist = offered.firstOrNull { it.id == start } ?: return@LaunchedEffect
-        started = true
-        tap(playlist)
+        val playlist = offered.firstOrNull { it.id == start }
+        if (playlist != null) {
+            started = true
+            tap(playlist)
+        } else if (loaded) {
+            started = true
+        }
     }
     asking?.let { (playlist, counts, plan) ->
         ConfirmAgain(

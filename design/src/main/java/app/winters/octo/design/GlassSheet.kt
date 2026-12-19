@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableIntState
@@ -120,19 +122,21 @@ private fun SheetBody(
                 val scope = rememberCoroutineScope()
                 val density = LocalDensity.current
                 var pull by remember { mutableFloatStateOf(0f) }
+                val own = LocalLookKit.current == null
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = if (tall) maxHeight else maxHeight * 0.7f)
                         .graphicsLayer { translationY = pull }
-                        .dropShadow(SheetShape, Shadow(radius = shadowBlur(32f), color = shadowColor(0.4f)))
+                        .then(if (own) Modifier.dropShadow(SheetShape, Shadow(radius = shadowBlur(32f), color = shadowColor(0.4f))) else Modifier)
                         .clip(SheetShape)
                         .background(SheetFill)
                         // Light along the top edge, as on the other glass.
-                        .innerShadow(SheetShape, Shadow(radius = 0.dp, color = glassRim(0.10f), offset = DpOffset(0.dp, 1.dp)))
+                        .then(if (own) Modifier.innerShadow(SheetShape, Shadow(radius = 0.dp, color = glassRim(0.10f), offset = DpOffset(0.dp, 1.dp))) else Modifier)
                         // Swallows taps so they do not reach the dim area.
                         .clickable(interactionSource = null, indication = null) {}
-                        .navigationBarsPadding(),
+                        .navigationBarsPadding()
+                        .imePadding(),
                 ) {
                     // The handle: pulling it down closes the sheet.
                     Box(
@@ -159,7 +163,11 @@ private fun SheetBody(
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(OctoColors.TextMuted))
+                        if (own) {
+                            Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(OctoColors.TextMuted))
+                        } else {
+                            Box(Modifier.size(width = 32.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
+                        }
                     }
                     // The lines scroll under the handle when there are more
                     // than fit.

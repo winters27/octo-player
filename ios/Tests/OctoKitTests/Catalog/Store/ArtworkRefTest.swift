@@ -74,6 +74,43 @@ import Testing
 
     @Test func unknownIsNull() {
         #expect(ArtworkRef.decode("ftp:x") == nil)
+        #expect(ArtworkRef.decode("server") == nil)
+        #expect(ArtworkRef.decode("online") == nil)
+        #expect(ArtworkRef.decode("device:only-key") == nil)
+        #expect(ArtworkRef.decode("online:server:navidrome.winters.app") == nil)
+        #expect(ArtworkRef.decode("server:server:navidrome.winters.app|") == nil)
+        #expect(ArtworkRef.decode("online:|al-1") == nil)
+        #expect(ArtworkRef.decode("online:server:host|online:server:host") == nil)
+        #expect(ArtworkRef.decode("online:server:host|device:album:5|file:///a") == nil)
         #expect(ArtworkRef.decode(nil) == nil)
+    }
+
+    @Test func doubleEncodedServerRefsUnwrapCleanlyAndOnlineArtworkIsIdempotent() throws {
+        let doubleEncoded = "online:server:navidrome.winters.app|online:server:navidrome.winters.app|al-123"
+        let decoded = try #require(server(ArtworkRef.decode(doubleEncoded)))
+        #expect(decoded.sourceId == "server:navidrome.winters.app")
+        #expect(decoded.coverId == "al-123")
+        #expect(decoded.online)
+        #expect(decoded.fallbackId == nil)
+
+        let withFallback = "online:server:navidrome.winters.app|server:server:navidrome.winters.app|al-123|mf-456"
+        let decodedFallback = try #require(server(ArtworkRef.decode(withFallback)))
+        #expect(decodedFallback.coverId == "al-123")
+        #expect(decodedFallback.fallbackId == "mf-456")
+
+        #expect(bareCoverId("al-123") == "al-123")
+        #expect(bareCoverId("server:server:navidrome.winters.app|al-123") == "al-123")
+        #expect(bareCoverId(doubleEncoded) == "al-123")
+        #expect(bareCoverId("online:server:navidrome.winters.app") == nil)
+        #expect(bareCoverId("device:album:5|file:///a") == nil)
+        #expect(bareCoverId("") == nil)
+        #expect(bareCoverId(nil) == nil)
+
+        let once = onlineArtwork("server:navidrome.winters.app", "al-123")
+        #expect(once == "online:server:navidrome.winters.app|al-123")
+        #expect(onlineArtwork("server:navidrome.winters.app", once) == once)
+        #expect(onlineArtwork("server:navidrome.winters.app", "server:server:navidrome.winters.app|al-123") == once)
+        #expect(onlineArtwork("server:navidrome.winters.app", "online:server:navidrome.winters.app") == nil)
+        #expect(onlineArtwork("server:navidrome.winters.app", "device:album:5|file:///a") == nil)
     }
 }

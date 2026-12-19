@@ -560,4 +560,56 @@ abstract class DesktopPlayerContract {
         assertTrue(p.state.value.moves > moves)
         assertEquals(listOf("s3", "s4", "s5"), p.coming())
     }
+
+    private fun DesktopPlayer.level() = state.value.volume to state.value.muted
+
+    @Test
+    fun muteKeepsTheLevelAndUnmuteBringsItBack() {
+        val p = newPlayer()
+        p.setVolume(0.6f)
+        p.setMuted(true)
+        assertEquals(0.6f to true, p.level())
+        p.setMuted(false)
+        assertEquals(0.6f to false, p.level())
+    }
+
+    @Test
+    fun aLevelOfZeroIsMutedAndUnmuteNeverLandsOnSilence() {
+        val p = newPlayer()
+        p.setVolume(0.7f)
+        p.setVolume(0f)
+        assertEquals(0f to true, p.level())
+        p.setMuted(false)
+        assertEquals(0.7f to false, p.level())
+        val fresh = newPlayer()
+        fresh.setVolume(0f)
+        fresh.setMuted(false)
+        assertTrue(fresh.state.value.volume > 0f)
+        assertFalse(fresh.state.value.muted)
+    }
+
+    @Test
+    fun steppingDownWhileMutedStaysMutedAndUpComesBackQuietly() {
+        val p = newPlayer()
+        p.setVolume(0.9f)
+        p.setMuted(true)
+        p.stepVolume(-0.05f)
+        assertEquals(0.9f to true, p.level())
+        p.stepVolume(0.05f)
+        assertEquals(VolumeLevel.UNMUTE_FLOOR to false, p.level())
+        p.setVolume(0.1f)
+        p.setMuted(true)
+        p.stepVolume(0.05f)
+        assertEquals(0.1f to false, p.level())
+    }
+
+    @Test
+    fun steppingDownToNothingMutesAndAnyLevelAboveUnmutes() {
+        val p = newPlayer()
+        p.setVolume(0.05f)
+        p.stepVolume(-0.05f)
+        assertTrue(p.state.value.muted)
+        p.setVolume(0.4f)
+        assertEquals(0.4f to false, p.level())
+    }
 }

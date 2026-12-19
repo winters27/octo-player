@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// A song's length as a clock, like 3:07 or 1:02:45.
 public func asClock(_ seconds: Int) -> String {
@@ -12,12 +13,14 @@ public func asClock(_ seconds: Int) -> String {
 /// 1 hr 12 min.
 public func asLength(_ seconds: Int) -> String {
     let minutes = (seconds + 30) / 60
-    return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
+    let hr = OctoStrings.t("time.hr_short")
+    let min = OctoStrings.t("time.min_short")
+    return minutes >= 60 ? "\(minutes / 60) \(hr) \(minutes % 60) \(min)" : "\(minutes) \(min)"
 }
 
-public func songsCount(_ count: Int) -> String { count == 1 ? "1 song" : "\(count) songs" }
+public func songsCount(_ count: Int) -> String { OctoStrings.p("count.songs", count: count) }
 
-public func albumsCount(_ count: Int) -> String { count == 1 ? "1 album" : "\(count) albums" }
+public func albumsCount(_ count: Int) -> String { OctoStrings.p("count.albums", count: count) }
 
 /// What a proxy or tunnel answers while the server behind it is restarting or down.
 public let busyStatuses: Set<Int> = [502, 503, 504, 520, 521, 522, 523, 524, 530]

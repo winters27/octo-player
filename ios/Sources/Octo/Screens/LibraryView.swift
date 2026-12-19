@@ -4,21 +4,21 @@ import SwiftUI
 /// One way into the library, like Albums or Songs.
 private struct LibrarySection {
     let icon: OctoIcon
-    let label: String
+    let labelKey: String
     let route: Route
 }
 
 private let librarySections = [
-    LibrarySection(icon: .playlists, label: "Playlists", route: .playlists),
-    LibrarySection(icon: .like, label: "Favorites", route: .favorites),
-    LibrarySection(icon: .artist, label: "Artists", route: .artists),
-    LibrarySection(icon: .album, label: "Albums", route: .albums),
-    LibrarySection(icon: .songs, label: "Songs", route: .library(.songs)),
-    LibrarySection(icon: .genres, label: "Genres", route: .library(.genres)),
-    LibrarySection(icon: .folder, label: "Folders", route: .library(.folders)),
-    LibrarySection(icon: .downloaded, label: "Downloads", route: .library(.downloads)),
-    LibrarySection(icon: .history, label: "History", route: .library(.history(mostPlayed: false))),
-    LibrarySection(icon: .check, label: "Library health", route: .library(.health)),
+    LibrarySection(icon: .playlists, labelKey: "library.playlists", route: .playlists),
+    LibrarySection(icon: .like, labelKey: "library.favorites", route: .favorites),
+    LibrarySection(icon: .artist, labelKey: "library.artists", route: .artists),
+    LibrarySection(icon: .album, labelKey: "library.albums", route: .albums),
+    LibrarySection(icon: .songs, labelKey: "library.songs", route: .library(.songs)),
+    LibrarySection(icon: .genres, labelKey: "library.genres", route: .library(.genres)),
+    LibrarySection(icon: .folder, labelKey: "library.folders", route: .library(.folders)),
+    LibrarySection(icon: .downloaded, labelKey: "library.downloads", route: .library(.downloads)),
+    LibrarySection(icon: .history, labelKey: "library.history", route: .library(.history(mostPlayed: false))),
+    LibrarySection(icon: .check, labelKey: "library.health", route: .library(.health)),
 ]
 
 /// The library's front page: a menu of ways in, then the newest albums, two covers to a row.
@@ -27,16 +27,25 @@ struct LibraryView: View {
     @Environment(ServerDownloads.self) private var serverDownloads
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
+    @Environment(\.duoFold) private var fold
+    @State private var language = LanguageState.shared
     @State private var recent: [LibraryAlbum] = []
+    @State private var gridWidth: CGFloat = 390
 
     var body: some View {
+        let _ = language.locale
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ScreenTitle("Library")
+                HStack(alignment: .center, spacing: 0) {
+                    ScreenTitle(language.t("nav.library"))
+                    DevicesButton()
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 8)
+                }
                 ForEach(Array(librarySections.enumerated()), id: \.offset) { index, section in
                     if index > 0 { LibraryHairline() }
                     NavigationLink(value: section.route) {
-                        SectionRow(icon: section.icon, label: section.label)
+                        SectionRow(icon: section.icon, label: language.t(section.labelKey))
                     }
                     .buttonStyle(SqueezeStyle())
                 }
@@ -45,19 +54,22 @@ struct LibraryView: View {
                     LibraryHairline()
                     Button { router.showServerDownloads() } label: {
                         // "2 on the way, 1 waits for you".
-                        SectionRow(icon: .cloud, label: "Server downloads", detail: drawerState(serverDownloads.watch.rows))
+                        SectionRow(icon: .cloud, label: language.t("library.server_downloads"), detail: drawerState(serverDownloads.watch.rows))
                     }
                     .buttonStyle(SqueezeStyle())
                 }
                 if !recent.isEmpty {
-                    SectionTitle("Recently added").padding(.top, 24)
-                    ForEach(Array(stride(from: 0, to: recent.count, by: 2)), id: \.self) { start in
+                    let grid = AdaptiveGrid.layout(containerWidth: Double(gridWidth), fold: fold)
+                    let step = max(1, grid.columns)
+                    SectionTitle(language.t("library.recently_added")).padding(.top, 24)
+                    ForEach(Array(stride(from: 0, to: recent.count, by: step)), id: \.self) { start in
                         HStack(alignment: .top, spacing: 14) {
-                            GridAlbumCard(album: recent[start])
-                            if start + 1 < recent.count {
-                                GridAlbumCard(album: recent[start + 1])
-                            } else {
-                                Color.clear.frame(maxWidth: .infinity)
+                            ForEach(start..<(start + step), id: \.self) { index in
+                                if index < recent.count {
+                                    GridAlbumCard(album: recent[index])
+                                } else {
+                                    Color.clear.frame(maxWidth: .infinity)
+                                }
                             }
                         }
                         .padding(.horizontal, 20)
@@ -66,7 +78,8 @@ struct LibraryView: View {
                 }
             }
         }
-        .inlineTitle("Library")
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+        .inlineTitle(language.t("nav.library"))
         .barClearance()
         .libraryRefreshable {}
         .task(id: library.stamp(.library)) { recent = await library.recentAlbums(limit: 20) }
@@ -189,9 +202,14 @@ struct AlbumsView: View {
     @Environment(LibraryState.self) private var state
     @Environment(LibraryActions.self) private var actions
     @Environment(Router.self) private var router
+    @Environment(\.duoFold) private var fold
     @State private var sorted: Sorted<LibraryAlbum>?
+    @State private var gridWidth: CGFloat = 390
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
+    private var columns: [GridItem] {
+        let count = AdaptiveGrid.layout(containerWidth: Double(gridWidth), fold: fold).columns
+        return Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: count)
+    }
 
     var body: some View {
         let order = state.order(.albums)
@@ -229,6 +247,7 @@ struct AlbumsView: View {
                     }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .letterRail(sorted?.headings, count: sorted?.items.count ?? 0, byName: order.by.byName) { index in
                 if let items = sorted?.items, let headings = sorted?.headings {
                     let runs = letterRuns(headings)
@@ -347,8 +366,13 @@ struct FavoritesView: View {
     /// The orders the lists shown are in.
     @State private var songsOrder: ListOrder?
     @State private var favoritesOrder: ListOrder?
+    @State private var gridWidth: CGFloat = 390
+    @Environment(\.duoFold) private var fold
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
+    private var columns: [GridItem] {
+        let count = AdaptiveGrid.layout(containerWidth: Double(gridWidth), fold: fold).columns
+        return Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: count)
+    }
 
     /// Liked songs sit in a list, for their swipes; albums and artists in a plain scroll.
     var body: some View {
@@ -379,8 +403,8 @@ struct FavoritesView: View {
             }
         }
         .barClearance()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .inlineTitle("Favorites")
-        .backStopsPicking()
         .selectableSongs(state.pickables(songs ?? []), tracks: songs ?? [])
         .libraryRefreshable {}
         .task(id: "\(library.stamp(.library, .likes, .favorites))|\(state.order(.liked).by.id)|\(state.order(.liked).descending)|\(state.order(.favorites).by.id)|\(state.order(.favorites).descending)") {
@@ -402,8 +426,10 @@ struct FavoritesView: View {
                     if segment == .songs, let songs, !songs.isEmpty {
                         RoundPlayShuffle {
                             actions.play(songs, source: "Favorites")
+                            LikedSongsSiriTipRow.notePlayed()
                         } shuffle: {
                             actions.play(songs, shuffled: true, source: "Favorites")
+                            LikedSongsSiriTipRow.notePlayed()
                         }
                     }
                 }
@@ -476,9 +502,11 @@ struct FavoritesView: View {
                 }
             } else {
                 FirstRowMark().id("liked-top")
+                LikedSongsSiriTipRow()
                 ForEach(Array(songs.enumerated()), id: \.element.id) { position, track in
                     TrackRow(track: track, swipe: .remove { unlike(track) }) {
                         actions.play(songs, from: position, source: "Favorites")
+                        LikedSongsSiriTipRow.notePlayed()
                     }
                 }
             }

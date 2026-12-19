@@ -8,6 +8,7 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.innerShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,7 @@ internal fun Modifier.settingsSurface(shape: Shape, key: Color): Modifier {
     val fill = OctoColors.TextPrimary.copy(alpha = CARD_FILL)
     val top = glassRim(0.08f)
     return this
+        .graphicsLayer()
         .dropShadow(shape, Shadow(radius = 0.dp, spread = 0.5.dp, color = shadowColor(0.40f)))
         .dropShadow(shape, Shadow(radius = 6.dp, color = shadowColor(0.20f), offset = DpOffset(0.dp, 6.dp)))
         .dropShadow(shape, Shadow(radius = 20.dp, color = shadowColor(0.10f)))

@@ -281,7 +281,7 @@ class EngineSyncTest {
     fun aSongThatFailsSaysWhyUntilTheNextStarts() {
         val (p, engine) = setUp()
         p.play(songs)
-        engine.emit(EngineEvent.Error(ErrorKind.NETWORK, "timed out", itemId(p.key("s1"))))
+        engine.emit(EngineEvent.Error(ErrorKind.NETWORK, "timed out", itemId(p.key("s1")), null))
         assertEquals("Couldn't reach the server to play that song.", p.state.value.problem?.words)
         engine.emit(EngineEvent.TrackStarted(itemId(p.key("s2")), 1u, null))
         assertEquals("s2", p.state.value.current?.song?.id)
@@ -295,7 +295,7 @@ class EngineSyncTest {
     fun playOnASongThatFailedTriesItAgain() {
         val (p, engine) = setUp()
         p.play(songs, 4)
-        engine.emit(EngineEvent.Error(ErrorKind.NETWORK, "timed out", itemId(p.key("s5"))))
+        engine.emit(EngineEvent.Error(ErrorKind.NETWORK, "timed out", itemId(p.key("s5")), null))
         engine.emit(EngineEvent.QueueEnded)
         engine.engineState = PlaybackState.ENDED
         engine.calls.clear()
@@ -315,7 +315,7 @@ class EngineSyncTest {
     fun aFailureNamesTheSongAndKeepsTheEnginesWords() {
         val (p, engine) = setUp()
         p.play(songs)
-        engine.emit(EngineEvent.Error(ErrorKind.NOT_FOUND, "404 from server", itemId(p.key("s1"))))
+        engine.emit(EngineEvent.Error(ErrorKind.NOT_FOUND, "404 from server", itemId(p.key("s1")), null))
         val problem = p.state.value.problem!!
         assertEquals("s1", problem.song?.id)
         assertEquals("404 from server", problem.detail)
@@ -326,9 +326,9 @@ class EngineSyncTest {
     fun aNotFoundOnAnOutsideSongIsARefusal() {
         val (p, engine) = setUp()
         p.play(listOf(songs[0].copy(id = "ext1", isExternal = true)) + songs.drop(1))
-        engine.emit(EngineEvent.Error(ErrorKind.NOT_FOUND, "404 from server", itemId(p.key("ext1"))))
+        engine.emit(EngineEvent.Error(ErrorKind.NOT_FOUND, "404 from server", itemId(p.key("ext1")), null))
         assertEquals("The server wouldn't send that song.", p.state.value.problem?.words)
-        engine.emit(EngineEvent.Error(ErrorKind.NOT_FOUND, "404 from server", itemId(p.key("s2"))))
+        engine.emit(EngineEvent.Error(ErrorKind.NOT_FOUND, "404 from server", itemId(p.key("s2")), null))
         assertEquals("That song isn't on the server any more.", p.state.value.problem?.words)
     }
 
@@ -692,7 +692,7 @@ class EngineSyncTest {
         p.play(songs)
         engine.emit(EngineEvent.TrackStarted(itemId(p.key("s1")), 0u, null))
         p.next() // expecting s2
-        engine.emit(EngineEvent.Error(ErrorKind.DEVICE, "output failed", null))
+        engine.emit(EngineEvent.Error(ErrorKind.DEVICE, "output failed", null, null))
         // Immediately after a global error, whatever track actually starts wins.
         engine.emit(EngineEvent.TrackStarted(itemId(p.key("s3")), 2u, null))
         assertEquals("s3", p.state.value.current?.song?.id)

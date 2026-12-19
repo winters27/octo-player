@@ -330,7 +330,55 @@ final class ManualClock: PlaybackClock {
         #expect(decide(lostOutputAt: now - resumeWindowMs))
     }
 
-    @Test func notAfterHalfAnHour() { #expect(!decide(lostOutputAt: now - resumeWindowMs - 1)) }
+    @Test func notPastTheDefaultWindow() { #expect(!decide(lostOutputAt: now - resumeWindowMs - 1)) }
+
+    @Test func eachConfiguredResumeWindowEnforcesItsOwnCutoff() {
+        let five = ResumePrefs(resumeWired: true, resumeBluetooth: true, resumeWindow: .min5)
+        #expect(decide(prefs: five, lostOutputAt: now - 5 * 60_000))
+        #expect(!decide(prefs: five, lostOutputAt: now - 5 * 60_000 - 1))
+
+        let thirty = ResumePrefs(resumeWired: true, resumeBluetooth: true, resumeWindow: .min30)
+        #expect(decide(prefs: thirty, lostOutputAt: now - 30 * 60_000))
+        #expect(!decide(prefs: thirty, lostOutputAt: now - 30 * 60_000 - 1))
+
+        let hour = ResumePrefs(resumeWired: true, resumeBluetooth: true, resumeWindow: .hour1)
+        #expect(decide(prefs: hour, lostOutputAt: now - 60 * 60_000))
+        #expect(!decide(prefs: hour, lostOutputAt: now - 60 * 60_000 - 1))
+
+        let anyway = ResumePrefs(resumeWired: true, resumeBluetooth: true, resumeWindow: .always)
+        #expect(decide(prefs: anyway, lostOutputAt: .none))
+        #expect(decide(prefs: anyway, lostOutputAt: now - 24 * 60 * 60_000))
+        #expect(!decide(prefs: ResumePrefs(resumeWindow: .always), lostOutputAt: .none))
+        // Active phone or VoIP call suppresses auto-resume even when Resume anyway is selected.
+        #expect(!shouldResumeOnConnect(.bluetooth, prefs: anyway, playing: false, hasQueue: true, lostOutputAt: now - 5_000, now: now, inCall: true))
+    }
+
+    @Test func migrationReconcileAndSilentKeepaliveMatchTheChosenWindow() {
+        // Active existing iOS users without resume_window keep their 30-minute window.
+        #expect(firstReadIosResumeWindow(rawWindow: nil, wired: true, bluetooth: false, legacyAlways: false) == .min30)
+        #expect(firstReadIosResumeWindow(rawWindow: nil, wired: false, bluetooth: true, legacyAlways: nil) == .min30)
+        #expect(firstReadIosResumeWindow(rawWindow: nil, wired: false, bluetooth: false, legacyAlways: false) == nil)
+        #expect(firstReadIosResumeWindow(rawWindow: nil, wired: true, bluetooth: false, legacyAlways: true) == nil)
+        #expect(firstReadIosResumeWindow(rawWindow: "Min10", wired: true, bluetooth: false, legacyAlways: false) == nil)
+
+        // Legacy fallback and downgrade reconciliation.
+        #expect(resolveResumeWindow(rawWindow: nil, rawLegacyAlways: nil) == .min10)
+        #expect(resolveResumeWindow(rawWindow: nil, rawLegacyAlways: true) == .always)
+        #expect(resolveResumeWindow(rawWindow: "Min30", rawLegacyAlways: false) == .min30)
+        #expect(needsResumeWindowReconcile(rawWindow: "Min30", rawLegacyAlways: true))
+        #expect(resolveResumeWindow(rawWindow: "Min30", rawLegacyAlways: true) == .always)
+        #expect(needsResumeWindowReconcile(rawWindow: "Always", rawLegacyAlways: false))
+        #expect(resolveResumeWindow(rawWindow: "Always", rawLegacyAlways: false) == .min10)
+        #expect(!needsResumeWindowReconcile(rawWindow: "Min30", rawLegacyAlways: nil))
+
+        // Background silent keepalive scales with chosen window and caps at 1 hour.
+        #expect(silentWaitSecondsForHeadset(anyOn: false, window: .hour1) == 600)
+        #expect(silentWaitSecondsForHeadset(anyOn: true, window: .min5) == 600)
+        #expect(silentWaitSecondsForHeadset(anyOn: true, window: .min10) == 600)
+        #expect(silentWaitSecondsForHeadset(anyOn: true, window: .min30) == 1_800)
+        #expect(silentWaitSecondsForHeadset(anyOn: true, window: .hour1) == 3_600)
+        #expect(silentWaitSecondsForHeadset(anyOn: true, window: .always) == 3_600)
+    }
 
     @Test func notWhenPausedSomeOtherWay() { #expect(!decide(lostOutputAt: .none)) }
 

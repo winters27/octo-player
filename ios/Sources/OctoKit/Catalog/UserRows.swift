@@ -119,14 +119,18 @@ public struct PlaylistRow: TableRow, Hashable, Identifiable {
     /// An imported playlist's read-only copy (octoImport): it only follows the server, takes no
     /// songs here, and is never renamed or deleted here.
     public var octoImport: Bool
+    /// A read-only server playlist (smart playlist, file-backed playlist, or another user's public
+    /// playlist): it only follows the server, takes no songs here, and is never renamed or deleted here.
+    public var serverReadOnly: Bool
 
     public init(id: String, name: String, createdAt: Int64, updatedAt: Int64, serverId: String? = nil,
                 sourceId: String? = nil, syncedAt: Int64? = nil, syncedName: String? = nil, serverStamp: String? = nil,
                 octoNotice: String? = nil, family: Bool = false, syncedSongs: String? = nil, familyMayAdd: Bool = false,
                 familyMayRemove: Bool = false, familyMayRename: Bool = false, familyMayDelete: Bool = false,
-                upkeep: String? = nil, octoImport: Bool = false) {
+                upkeep: String? = nil, octoImport: Bool = false, serverReadOnly: Bool = false) {
         self.upkeep = upkeep
         self.octoImport = octoImport
+        self.serverReadOnly = serverReadOnly
         self.id = id
         self.name = name
         self.createdAt = createdAt
@@ -148,10 +152,11 @@ public struct PlaylistRow: TableRow, Hashable, Identifiable {
     public static let table = "playlist"
     public static let columns = ["id", "name", "createdAt", "updatedAt", "serverId", "sourceId", "syncedAt", "syncedName",
                                  "serverStamp", "octoNotice", "family", "syncedSongs", "familyMayAdd", "familyMayRemove",
-                                 "familyMayRename", "familyMayDelete", "upkeep", "octoImport"]
+                                 "familyMayRename", "familyMayDelete", "upkeep", "octoImport", "serverReadOnly"]
     public var values: [any SQLBindable] {
         [id, name, createdAt, updatedAt, serverId, sourceId, syncedAt, syncedName, serverStamp, octoNotice, family ? 1 : 0, syncedSongs,
-         familyMayAdd ? 1 : 0, familyMayRemove ? 1 : 0, familyMayRename ? 1 : 0, familyMayDelete ? 1 : 0, upkeep, octoImport ? 1 : 0]
+         familyMayAdd ? 1 : 0, familyMayRemove ? 1 : 0, familyMayRename ? 1 : 0, familyMayDelete ? 1 : 0, upkeep, octoImport ? 1 : 0,
+         serverReadOnly ? 1 : 0]
     }
 
     public init(row: SQLRow) {
@@ -173,6 +178,7 @@ public struct PlaylistRow: TableRow, Hashable, Identifiable {
         familyMayDelete = row.int("familyMayDelete") != 0
         upkeep = row.optionalString("upkeep")
         octoImport = row.int("octoImport") != 0
+        serverReadOnly = row.int("serverReadOnly") != 0
     }
 
     /// Whether this playlist shows while this server is in use (nil for none): a phone-only one

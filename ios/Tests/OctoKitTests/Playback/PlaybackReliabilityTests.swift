@@ -47,6 +47,18 @@ import Testing
         #expect(gone.contains("OnlineWatch.shared.removeObserver(id)"))
     }
 
+    @Test func webWaitUsesDedicatedStateSoOnlineWatchNeverCutsItShort() throws {
+        let player = try MemorySourceTests.code("Octo/Player/Player.swift")
+        let waitWeb = try SourceText.slice(player, from: "    private func waitForWeb(_ item: QueueItem, seconds: Int) {", to: "\n    }\n")
+        #expect(waitWeb.contains("waitingForWeb = true"))
+        #expect(!waitWeb.contains("waitingForConnection = true"))
+        #expect(!waitWeb.contains("try? await Task.sleep"))
+        #expect(waitWeb.contains("try await Task.sleep(for: .seconds(seconds))"))
+        #expect(waitWeb.contains("guard !Task.isCancelled, let self, self.waitingForWeb"))
+        let gone = try SourceText.slice(player, from: "    deinit {", to: "\n    }\n")
+        #expect(gone.contains("webWaitTask.withLock"))
+    }
+
     @Test func releasingConditionDuringSlowCacheReadNeverBlocksSharedDelegateQueue() {
         final class StreamLock: @unchecked Sendable {
             let condition = NSCondition()

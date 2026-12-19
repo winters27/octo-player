@@ -545,7 +545,8 @@ internal fun finalLoadError(error: IOException, online: Boolean): Boolean =
         error is StreamChanged ||
         !online ||
         signInPageIn(error) ||
-        permanentHttpErrorIn(error)
+        permanentHttpErrorIn(error) ||
+        webWaitIn(error) != null
 
 internal fun permanentHttpErrorIn(error: Throwable): Boolean =
     generateSequence(error) { it.cause }.take(16).any {

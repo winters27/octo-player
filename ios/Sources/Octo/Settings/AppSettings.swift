@@ -54,6 +54,7 @@ final class AppSettings {
         let playerKeys = playerStore
         Self.apply(betweenSongsFirstReadWrites(playerKeys.object(forKey:)), to: playerKeys)
         Self.reconcileRadioDiscoveryIfNeeded(playerKeys)
+        Self.reconcileResumeWindowIfNeeded(playerKeys)
         player = Self.readPlayer(playerKeys)
         stream = Self.readStream(playerStore)
         offline = Self.readOffline(offlineStore)
@@ -172,8 +173,31 @@ final class AppSettings {
     func setRadioFavorites(_ on: Bool) { update { $0.radioFavorites = on } }
     func setResumeWired(_ on: Bool) { update { $0.resumeWired = on } }
     func setResumeBluetooth(_ on: Bool) { update { $0.resumeBluetooth = on } }
-    func setResumeAlways(_ on: Bool) { update { $0.resumeAlways = on } }
+    func setResumeAlways(_ on: Bool) { setResumeWindow(on ? .always : .min10) }
+    func setResumeWindow(_ window: ResumeWindow) {
+        update {
+            $0.resumeWindow = window
+            $0.resumeAlways = window == .always
+        }
+    }
     func setCastKeepPlaying(_ on: Bool) { update { $0.castKeepPlaying = on } }
+    func setRemoteControl(_ on: Bool) { update { $0.remoteControl = on } }
+    func setRemotePauseElsewhere(_ on: Bool) { update { $0.remotePauseElsewhere = on } }
+
+    private static let deviceNameFile = ConnectDeviceName(folder: ConnectDeviceName.defaultFolder(),
+                                                          legacy: UserDefaults(suiteName: "player"), legacyKey: Keys.connectDeviceName)
+
+    /// The name this phone shows to the person's other devices; empty means the phone's own name.
+    /// It belongs to this phone, so it is kept where no backup, Octo's or the system's, reaches.
+    private(set) var connectDeviceName: String = AppSettings.deviceNameFile.read()
+
+    func setConnectDeviceName(_ name: String) {
+        let kept = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ConnectPrefs.nameMax))
+        guard kept != connectDeviceName else { return }
+        connectDeviceName = kept
+        Self.deviceNameFile.write(kept)
+    }
+
     func setLiveBackground(_ on: Bool) { update { $0.liveBackground = on } }
     func setReduceMotion(_ on: Bool) { update { $0.reduceMotion = on } }
 
@@ -539,6 +563,7 @@ final class AppSettings {
         static let resumeWired = "resume_wired"
         static let resumeBluetooth = "resume_bluetooth"
         static let resumeAlways = "resume_always"
+        static let resumeWindow = "resume_window"
         static let copies = "copies"
         static let ambientStrength = "ambient_strength"
         static let ambientHome = "ambient_home"
@@ -561,6 +586,9 @@ final class AppSettings {
         static let reduceMotion = "reduce_motion"
         static let castRenderers = "cast_renderers"
         static let castKeepPlaying = "cast_keep_playing"
+        static let remoteControl = "connect_enabled"
+        static let remotePauseElsewhere = "connect_pause_elsewhere"
+        static let connectDeviceName = "connect_device_name"
         static let libraryOnly = "library_only"
         static let swipeAction = "swipe_action"
         static let accent = "accent_color"
@@ -569,6 +597,7 @@ final class AppSettings {
         static let themeLight = "theme_light"
         static let themeDark = "theme_dark"
         static let themeMatch = "theme_match"
+        static let language = "language"
 
         static let cacheSize = "cache_size"
         static let prefetchWifi = "prefetch_wifi"
@@ -614,6 +643,27 @@ final class AppSettings {
         s.set(legacyRadioDiscoveryMirror(resolved).storedName, forKey: Keys.radioDiscovery)
     }
 
+    /// One-time migration and downgrade reconciliation on launch:
+    /// 1. Existing iOS users with wired or Bluetooth resume enabled (and Always off) before
+    ///    `resume_window` existed keep their previous 30-minute window instead of shrinking to 10m.
+    /// 2. If both persisted keys exist and an older build edited `resume_always` away from the
+    ///    mirror of `resume_window`, honor the legacy edit and rewrite both keys atomically.
+    private static func reconcileResumeWindowIfNeeded(_ s: UserDefaults) {
+        let rawWindow = s.string(forKey: Keys.resumeWindow)
+        let rawAlways = s.object(forKey: Keys.resumeAlways) as? Bool
+        let wired = s.object(forKey: Keys.resumeWired) as? Bool ?? false
+        let bluetooth = s.object(forKey: Keys.resumeBluetooth) as? Bool ?? false
+        if let migrated = firstReadIosResumeWindow(rawWindow: rawWindow, wired: wired, bluetooth: bluetooth, legacyAlways: rawAlways) {
+            s.set(migrated.storedName, forKey: Keys.resumeWindow)
+            s.set(migrated == .always, forKey: Keys.resumeAlways)
+            return
+        }
+        guard needsResumeWindowReconcile(rawWindow: rawWindow, rawLegacyAlways: rawAlways) else { return }
+        let resolved = resolveResumeWindow(rawWindow: rawWindow, rawLegacyAlways: rawAlways)
+        s.set(resolved.storedName, forKey: Keys.resumeWindow)
+        s.set(resolved == .always, forKey: Keys.resumeAlways)
+    }
+
     private static func readPlayer(_ s: UserDefaults) -> PlayerPrefs {
         func bool(_ key: String, _ fallback: Bool) -> Bool { s.object(forKey: key) as? Bool ?? fallback }
         func int(_ key: String, _ fallback: Int) -> Int { s.object(forKey: key) as? Int ?? fallback }
@@ -643,7 +693,11 @@ final class AppSettings {
         p.radioFavorites = bool(Keys.radioFavorites, d.radioFavorites)
         p.resumeWired = bool(Keys.resumeWired, d.resumeWired)
         p.resumeBluetooth = bool(Keys.resumeBluetooth, d.resumeBluetooth)
-        p.resumeAlways = bool(Keys.resumeAlways, d.resumeAlways)
+        let rawResumeWindow = s.string(forKey: Keys.resumeWindow)
+        let rawResumeAlways = s.object(forKey: Keys.resumeAlways) as? Bool
+        let resolvedResume = resolveResumeWindow(rawWindow: rawResumeWindow, rawLegacyAlways: rawResumeAlways)
+        p.resumeWindow = resolvedResume
+        p.resumeAlways = resolvedResume == .always
         p.ambient.strength = AmbientStrength.stored(s.string(forKey: Keys.ambientStrength), or: d.ambient.strength)
         p.ambient.home = bool(Keys.ambientHome, true)
         p.ambient.library = bool(Keys.ambientLibrary, true)
@@ -654,6 +708,8 @@ final class AppSettings {
         p.reduceMotion = bool(Keys.reduceMotion, d.reduceMotion)
         p.castRenderers = bool(Keys.castRenderers, d.castRenderers)
         p.castKeepPlaying = bool(Keys.castKeepPlaying, d.castKeepPlaying)
+        p.remoteControl = bool(Keys.remoteControl, d.remoteControl)
+        p.remotePauseElsewhere = bool(Keys.remotePauseElsewhere, d.remotePauseElsewhere)
         p.libraryOnlyChoice = bool(Keys.libraryOnly, d.libraryOnlyChoice)
         p.swipeAction = SwipeAction.stored(s.string(forKey: Keys.swipeAction), or: d.swipeAction)
         p.accent = AccentChoice.stored(s.string(forKey: Keys.accent), or: d.accent)
@@ -661,6 +717,7 @@ final class AppSettings {
         p.animatedArt = AnimatedArtSetting.from(key: s.string(forKey: AnimatedArtSetting.prefKey))
         p.themes = themeSettings(s.string(forKey: Keys.theme), s.string(forKey: Keys.themeLight), s.string(forKey: Keys.themeDark),
                                  bool(Keys.themeMatch, d.themeMatch))
+        p.language = AppLanguage.fromCode(s.string(forKey: Keys.language)).code
         return p.withStoredBetweenSongs(s.object(forKey:)).sane()
     }
 
@@ -710,7 +767,12 @@ final class AppSettings {
         put(\.radioFavorites, Keys.radioFavorites)
         put(\.resumeWired, Keys.resumeWired)
         put(\.resumeBluetooth, Keys.resumeBluetooth)
-        put(\.resumeAlways, Keys.resumeAlways)
+        let seedResumeWindow = (new.resumeWired || new.resumeBluetooth) && s.string(forKey: Keys.resumeWindow) == nil
+        if old == nil || old!.resumeWindow != new.resumeWindow || old!.resumeAlways != new.resumeAlways || seedResumeWindow {
+            let resolved = effectiveResumeWindow(new)
+            s.set(resolved.storedName, forKey: Keys.resumeWindow)
+            s.set(resolved == .always, forKey: Keys.resumeAlways)
+        }
         put(\.ambient.strength, Keys.ambientStrength) { $0.storedName }
         put(\.ambient.home, Keys.ambientHome)
         put(\.ambient.library, Keys.ambientLibrary)
@@ -721,6 +783,8 @@ final class AppSettings {
         put(\.reduceMotion, Keys.reduceMotion)
         put(\.castRenderers, Keys.castRenderers)
         put(\.castKeepPlaying, Keys.castKeepPlaying)
+        put(\.remoteControl, Keys.remoteControl)
+        put(\.remotePauseElsewhere, Keys.remotePauseElsewhere)
         put(\.libraryOnlyChoice, Keys.libraryOnly)
         put(\.swipeAction, Keys.swipeAction) { $0.storedName }
         put(\.accent, Keys.accent) { $0.storedName }
@@ -730,6 +794,7 @@ final class AppSettings {
         put(\.themeLight, Keys.themeLight) { $0.storedName }
         put(\.themeDark, Keys.themeDark) { $0.storedName }
         put(\.themeMatch, Keys.themeMatch)
+        put(\.language, Keys.language)
     }
 
     private func writeBackground(_ b: BackgroundPrefs) {

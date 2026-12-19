@@ -39,8 +39,10 @@ val PlaylistSummary.placeKey: String get() = serverId ?: PlaylistFolderTree.loca
 val PlaylistSummary.fileable: Boolean get() = !upkeep && PlaylistFolderTree.fileable(placeKey)
 
 // Whether songs can be added to it here: not an imported playlist's copy,
-// not a family playlist the listener may only hear.
-val PlaylistSummary.takesSongs: Boolean get() = !octoImport && !(family && !familyMayAdd)
+// not a read-only server playlist, and not a family playlist the listener may only hear.
+val PlaylistSummary.takesSongs: Boolean get() = !octoImport && !serverReadOnly && !(family && !familyMayAdd)
+
+val PlaylistEntity.takesSongsHere: Boolean get() = !octoImport && !serverReadOnly && !(family && !familyMayAdd)
 
 // An upkeep list that refuses songs found online: a library action list or
 // a notice list, by the kind the server names (an upkeep list without one
@@ -49,12 +51,12 @@ val PlaylistSummary.takesSongs: Boolean get() = !octoImport && !(family && !fami
 val PlaylistSummary.refusesFinds: Boolean get() = upkeepRefusesFinds(upkeep, upkeepKind)
 
 // Whether it can be renamed or deleted here: never an imported playlist's
-// copy (the server refuses both); a family playlist as its rights say.
-val PlaylistSummary.renames: Boolean get() = !octoImport && (!family || familyMayRename)
-val PlaylistSummary.deletes: Boolean get() = !octoImport && (!family || familyMayDelete)
+// copy or a read-only server playlist; a family playlist as its rights say.
+val PlaylistSummary.renames: Boolean get() = !octoImport && !serverReadOnly && (!family || familyMayRename)
+val PlaylistSummary.deletes: Boolean get() = !octoImport && !serverReadOnly && (!family || familyMayDelete)
 
-val PlaylistEntity.renamesHere: Boolean get() = !octoImport && (!family || familyMayRename)
-val PlaylistEntity.deletesHere: Boolean get() = !octoImport && (!family || familyMayDelete)
+val PlaylistEntity.renamesHere: Boolean get() = !octoImport && !serverReadOnly && (!family || familyMayRename)
+val PlaylistEntity.deletesHere: Boolean get() = !octoImport && !serverReadOnly && (!family || familyMayDelete)
 
 // A playlist's placement key from its row.
 val PlaylistEntity.placeKey: String get() = serverId ?: PlaylistFolderTree.localKey(id)

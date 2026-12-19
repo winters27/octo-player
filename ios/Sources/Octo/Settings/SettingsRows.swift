@@ -25,6 +25,7 @@ enum SettingsIcon {
     static let radio = "dot.radiowaves.left.and.right"
     static let headphones = "headphones"
     static let cast = "airplay.audio"
+    static let voice = "waveform"
     static let queue = "list.bullet"
     static let layout = "rectangle.3.group"
     static let home = "house"
@@ -44,6 +45,7 @@ enum SettingsIcon {
     static let close = "xmark"
     static let check = "checkmark"
     static let liked = "heart.fill"
+    static let globe = "globe"
 }
 
 // MARK: Highlight of a searched-for row
@@ -120,11 +122,13 @@ struct SettingsPageFrame<Content: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PageHeader(title)
                     VStack(spacing: 24) { content() }
+                        .readableColumn()
                 }
                 .padding(.top, pageTopGap)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .barClearance()
             .environment(\.settingsHighlight, SettingsHighlight(
                 id: shown ? nil : highlight,
@@ -153,9 +157,14 @@ struct SettingsGroup<Content: View, Mark: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let title {
+                let shownTitle = switch title {
+                case "Updates": OctoStrings.t("about.updates")
+                case "Licenses": OctoStrings.t("about.licenses")
+                default: title
+                }
                 HStack(spacing: 7) {
                     mark()
-                    Text(title.uppercased())
+                    Text(shownTitle.uppercased())
                         .font(.settingsLabel)
                         .tracking(0.6)
                         .foregroundStyle(OctoColor.textMuted)
@@ -163,7 +172,7 @@ struct SettingsGroup<Content: View, Mark: View>: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(title)
+                .accessibilityLabel(shownTitle)
                 .accessibilityAddTraits(.isHeader)
             }
             Group(subviews: content()) { rows in

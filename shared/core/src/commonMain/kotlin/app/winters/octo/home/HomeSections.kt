@@ -1,27 +1,31 @@
 package app.winters.octo.home
 
+import app.winters.octo.i18n.OctoStrings
+
 // One of Home's shelves, by the id it is stored under, with its name as
 // Home shows it. The entries are in the default order.
-enum class HomeSection(val id: String, val title: String) {
-    Pinned("pinned", "Pinned"),
-    RecentlyPlayed("recentlyPlayed", "Recently played"),
-    MadeForYou("madeForYou", "Made for you"),
-    Stations("stations", "Radio"),
-    InternetRadio("internetRadio", "Live radio"),
-    YearMixes("yearMixes", "Year mixes"),
-    GenreMixes("genreMixes", "Genre mixes"),
-    ArtistMixes("artistMixes", "Artist mixes"),
-    CountryMixes("countryMixes", "Country mixes"),
-    RecentlyAdded("recentlyAdded", "Recently added"),
-    MostPlayed("mostPlayed", "Most played"),
-    FavoriteAlbums("favoriteAlbums", "Favorite albums"),
-    Charts("charts", "Charts"),
-    Artists("artists", "Artists"),
-    SomethingDifferent("somethingDifferent", "Something different"),
-    NotPlayedLately("notPlayedLately", "Not played in 6 months"),
-    NeverFinished("neverFinished", "Albums you never finished"),
-    NeverPlayed("neverPlayed", "Unplayed albums"),
+enum class HomeSection(val id: String, private val titleKey: String) {
+    Pinned("pinned", "home.section.pinned"),
+    RecentlyPlayed("recentlyPlayed", "home.section.recently_played"),
+    MadeForYou("madeForYou", "home.section.made_for_you"),
+    Stations("stations", "home.section.stations"),
+    InternetRadio("internetRadio", "home.section.internet_radio"),
+    YearMixes("yearMixes", "home.section.year_mixes"),
+    GenreMixes("genreMixes", "home.section.genre_mixes"),
+    ArtistMixes("artistMixes", "home.section.artist_mixes"),
+    CountryMixes("countryMixes", "home.section.country_mixes"),
+    RecentlyAdded("recentlyAdded", "home.section.recently_added"),
+    MostPlayed("mostPlayed", "home.section.most_played"),
+    FavoriteAlbums("favoriteAlbums", "home.section.favorite_albums"),
+    Charts("charts", "home.section.charts"),
+    Artists("artists", "home.section.artists"),
+    SomethingDifferent("somethingDifferent", "home.section.something_different"),
+    NotPlayedLately("notPlayedLately", "home.section.not_played_lately"),
+    NeverFinished("neverFinished", "home.section.never_finished"),
+    NeverPlayed("neverPlayed", "home.section.never_played"),
     ;
+
+    val title: String get() = OctoStrings.t(titleKey)
 
     companion object {
         fun ofId(id: String): HomeSection? = entries.firstOrNull { it.id == id }
@@ -134,9 +138,9 @@ fun homeSectionsSummary(entries: List<HomeSectionEntry>): String {
     val hidden = entries.count { !it.shown }
     val moved = entries.map { it.section } != HomeSection.entries
     return when {
-        hidden == 0 && !moved -> "Every section, in the usual order"
-        hidden == 0 -> "Every section, in your order"
-        moved -> "$hidden hidden, in your order"
-        else -> "$hidden hidden"
+        hidden == 0 && !moved -> OctoStrings.t("home.sections_summary_all_default")
+        hidden == 0 -> OctoStrings.t("home.sections_summary_all_moved")
+        moved -> OctoStrings.t("home.sections_summary_hidden_moved", "count" to hidden)
+        else -> OctoStrings.t("home.sections_summary_hidden", "count" to hidden)
     }
 }

@@ -698,7 +698,7 @@ def stage(tree: Path, unsigned: Path, build: int, work: Path, sideload: bool) ->
         if plist.parent.resolve() in executables:
             info["CFBundleShortVersionString"] = version
             info["CFBundleVersion"] = str(build)
-            info["UIDeviceFamily"] = [1]
+            info["UIDeviceFamily"] = [1, 2]
             if plist.parent.resolve() != app.resolve():
                 info["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
         with open(plist, "wb") as f:
@@ -1161,8 +1161,19 @@ def validate_problems(tree: Path, ipa: Path, sideload: bool, dt: dict, dist_der:
             if info.get("CFBundleShortVersionString") != version:
                 problems.append(f"{b['id']}: version {info.get('CFBundleShortVersionString')}, the tree says {version}")
             builds.add(info.get("CFBundleVersion"))
-            if info.get("UIDeviceFamily") != [1]:
-                problems.append(f"{b['id']}: UIDeviceFamily {info.get('UIDeviceFamily')}, want [1] (iPhone)")
+            if info.get("UIDeviceFamily") != [1, 2]:
+                problems.append(f"{b['id']}: UIDeviceFamily {info.get('UIDeviceFamily')}, want [1, 2] (iPhone + iPad)")
+            if not b["path"] and not info.get("UIRequiresFullScreen"):
+                ipad_orients = set(info.get("UISupportedInterfaceOrientations~ipad")
+                                   or info.get("UISupportedInterfaceOrientations") or [])
+                need_orients = {
+                    "UIInterfaceOrientationPortrait",
+                    "UIInterfaceOrientationPortraitUpsideDown",
+                    "UIInterfaceOrientationLandscapeLeft",
+                    "UIInterfaceOrientationLandscapeRight",
+                }
+                if not need_orients.issubset(ipad_orients):
+                    problems.append(f"{b['id']}: Info.plist lacks all four iPad orientations for multitasking (ITMS-90474)")
             if b["path"] and "arm64" not in (info.get("UIRequiredDeviceCapabilities") or []):
                 problems.append(f"{b['id']}: Info.plist lacks UIRequiredDeviceCapabilities arm64 (ITMS-90502)")
             exe = Path(temp) / b["exe"]

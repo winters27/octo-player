@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +50,7 @@ import app.winters.octo.design.glassPanel
 import app.winters.octo.liveradio.LiveStation
 import app.winters.octo.liveradio.detailLine
 import app.winters.octo.liveradio.streamLine
+import app.winters.octo.ui.common.QuietIconAction
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -110,9 +110,7 @@ fun LiveStationRow(station: LiveStation, miles: Boolean, onPlay: () -> Unit, onM
                 Text(it, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1)
             }
         }
-        IconButton(onClick = onMenu) {
-            Icon(painterResource(OctoIcons.More), contentDescription = "More for ${station.name}", tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
-        }
+        QuietIconAction(OctoIcons.More, "More for ${station.name}", onMenu, iconSize = 20.dp, tint = OctoColors.TextMuted)
     }
 }
 
@@ -133,8 +131,12 @@ fun FindNearRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
             Icon(painterResource(OctoIcons.Radio), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(24.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(FIND_NEAR_TITLE, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
-            Text("Stations on the air around you", style = OctoType.caption, color = OctoColors.TextMuted)
+            Text(app.winters.octo.i18n.OctoStrings.t("radio.find_near"), style = OctoType.bodySmall, color = OctoColors.TextPrimary)
+            Text(
+                app.winters.octo.i18n.OctoStrings.t("radio.near_subtitle"),
+                style = OctoType.caption,
+                color = OctoColors.TextMuted,
+            )
         }
         Icon(painterResource(OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
     }
@@ -155,7 +157,7 @@ fun FindNearCard(onClick: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            FIND_NEAR_TITLE,
+            app.winters.octo.i18n.OctoStrings.t("radio.find_near"),
             style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold),
             color = OctoColors.TextPrimary,
             maxLines = 2,

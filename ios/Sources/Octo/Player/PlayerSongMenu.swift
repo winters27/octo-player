@@ -7,12 +7,27 @@ import UIKit
 /// how it sounds, each with its state under it.
 struct PlayerMenuExtras: View {
     let airPlay: AirPlayTrigger
+    /// Opens Devices & AirPlay, on a server with Octo Connect.
+    var openDevices: (() -> Void)?
     /// Closes the player, then opens a page.
     let leave: (Route) -> Void
     @Environment(SoundStore.self) private var sound
+    @Environment(ConnectBridge.self) private var connect
     @State private var route = AudioRoute()
 
     var body: some View {
+        if let openDevices, connect.state.supported {
+            let words = OctoStrings.shared.forLocale(LanguageState.shared.locale)
+            let view = connect.state.view
+            let activeOther = view.active.flatMap { $0.deviceId != view.selfDeviceId && $0.online && $0.playing ? $0 : nil }
+            let elsewhere = (activeOther ?? view.others.first(where: { $0.online && $0.playing }))?.name
+            Button(action: openDevices) {
+                Label {
+                    Text(words.get("connect.devices"))
+                    Text(elsewhere.map { words.get("connect.playing_on", ["device": $0]) } ?? words.get("connect.ready_here"))
+                } icon: { Image(systemName: OctoIcon.castConnected.symbol) }
+            }
+        }
         Button { airPlay.open() } label: {
             Label {
                 Text("AirPlay")

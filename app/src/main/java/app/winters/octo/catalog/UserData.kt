@@ -90,6 +90,10 @@ data class PlaylistEntity(
     // An imported playlist's read-only copy (octoImport): it only follows
     // the server, takes no songs here, and is never renamed or deleted here.
     @ColumnInfo(defaultValue = "0") val octoImport: Boolean = false,
+    // A read-only server playlist (smart playlist, file-backed playlist, or
+    // another user's public playlist): it only follows the server, takes no
+    // songs here, and is never renamed or deleted here.
+    @ColumnInfo(defaultValue = "0") val serverReadOnly: Boolean = false,
 )
 
 @Entity(

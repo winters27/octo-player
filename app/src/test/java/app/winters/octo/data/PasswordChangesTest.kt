@@ -187,7 +187,7 @@ class PasswordChangesTest {
         ).forEach { assertTrue(it, page.contains(it)) }
         val family = source("ui/family/FamilyScreen.kt")
         listOf(
-            "class FamilyShellViewModel @Inject constructor(val hub: FamilyHub, val passwords: PasswordChanges) : ViewModel()",
+            "class FamilyShellViewModel @Inject constructor(\n    val hub: FamilyHub,\n    val passwords: PasswordChanges,\n",
             "onDismiss = { if (!passwords.changing.value) changingPassword = false }",
             "passwords.change(current, new, family = model.me?.managed == true, words = { passwordChangeWords(it, family = true) }, answered = answered)",
         ).forEach { assertTrue(it, family.contains(it)) }
@@ -197,7 +197,7 @@ class PasswordChangesTest {
             "if (changing.value) return\n        passwordDraftProblem(draft)?.let { problem = it; return }",
             "scope.launch(start = CoroutineStart.UNDISPATCHED) {\n            change(sent.current, sent.new) answer@{ result, words ->\n                if (!drawn()) return@answer false",
             "close = leave, avatar = false)",
-            "GlazeButton(\"Cancel\", leave,",
+            "GlazeButton(CANCEL, leave,",
         ).forEach { assertTrue(it, sheet.contains(it)) }
         // The sign-in kept for the client takes the new password only while
         // its server is still the one in use.

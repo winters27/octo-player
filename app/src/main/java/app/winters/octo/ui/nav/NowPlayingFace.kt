@@ -1,6 +1,7 @@
 package app.winters.octo.ui.nav
 
 import androidx.compose.foundation.Canvas
+import app.winters.octo.i18n.OctoStrings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -59,9 +60,10 @@ fun isPaused(now: NowPlaying): Boolean = now.trackId != null && !now.playWhenRea
 // What the round button says: whether it plays and the song, or what a tap
 // does with nothing loaded.
 fun nowPlayingWords(now: NowPlaying): String {
-    if (now.trackId == null) return "Shuffle your library"
+    val controlling = now.controlling?.let { OctoStrings.t("connect.controlling_device", "device" to it) + ". " }.orEmpty()
+    if (now.trackId == null) return controlling + "Shuffle your library"
     val song = listOfNotNull(now.title?.takeIf(String::isNotBlank), now.artist?.takeIf(String::isNotBlank)).joinToString(", ")
-    return if (song.isEmpty()) "Now playing" else "Now playing: $song"
+    return controlling + if (song.isEmpty()) "Now playing" else "Now playing: $song"
 }
 
 fun nowPlayingState(now: NowPlaying): String = when {

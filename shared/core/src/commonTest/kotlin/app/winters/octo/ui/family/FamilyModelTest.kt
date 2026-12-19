@@ -54,7 +54,7 @@ class FamilyModelTest {
 
         assertEquals("Alex, Listener", planTitle(model.me!!))
         assertFalse(model.manages)
-        assertEquals(listOf(FamilySection.Plan, FamilySection.Saved, FamilySection.Requests, FamilySection.Devices), model.sections())
+        assertEquals(listOf(FamilySection.Plan, FamilySection.Requests, FamilySection.Saved, FamilySection.Devices), model.sections())
         assertEquals(listOf("r1", "r2"), model.requests.map { it.id })
         assertEquals("Already in the family library", requestStateLine(model.requests[1]))
         assertEquals("Pixel 9", model.devices.single().name)
@@ -78,7 +78,7 @@ class FamilyModelTest {
         }
         model.refresh()
         assertTrue(model.manages)
-        assertEquals(FamilySection.entries - FamilySection.Login, model.sections())
+        assertEquals(FamilySection.entries - FamilySection.Start - FamilySection.Login - FamilySection.Leave, model.sections())
         assertEquals("Listener · 2 devices · Playing now · 1 request waiting", memberLine(model.info!!.manager!!.members.single()))
         assertEquals(listOf("r9"), model.inbox.map { it.id })
         assertEquals("Pending", server.called("getFamilyRequests").first { it.url.queryParameter("all") == "true" }.url.queryParameter("state"))
@@ -133,7 +133,7 @@ class FamilyModelTest {
         }
         model.refresh()
         assertEquals("alex", model.login!!.username)
-        assertEquals(FamilySection.Login, model.sections().first())
+        assertEquals(FamilySection.Login, model.sections().last())
         model.forget()
         assertNull(model.login)
     }

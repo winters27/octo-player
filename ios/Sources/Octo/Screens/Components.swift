@@ -10,9 +10,10 @@ struct BadgedCover: View {
     var size: CGFloat
     var radius: CGFloat = OctoRadius.artM
     var external = false
+    var fallback: OctoIcon? = nil
 
     var body: some View {
-        let cover = Cover(id: id, size: size, radius: radius, online: external)
+        let cover = Cover(id: id, size: size, radius: radius, online: external, fallback: fallback)
         if external {
             cover.accessibilityElement().accessibilityLabel(notInLibraryText)
         } else {
@@ -97,13 +98,12 @@ struct TrackRow: View {
     /// The row's key for picking: its id, or its playlist row on a playlist page.
     var selectKey: String?
     var swipe: SwipeKind = .queue
-    /// Whether this list offers add: a find ends with the add button, and a library song keeps
-    /// the same space empty when `addSpace` so lengths line up.
+    /// Whether this list offers add: a find gets the add button in the row's status place.
     var offersAdd = false
-    var addSpace = false
-    /// A list mixing library songs with finds: the cloud or the add button after the number.
+    /// A list mixing library songs with finds, such as an album with songs found online: a find
+    /// gets the add button whether or not the list offers it elsewhere.
     var ownership = false
-    /// An album's main song, starred.
+    /// An album's main song, starred before its number.
     var highlighted = false
     var trailing: AnyView?
     /// A song found online turns into the library song it became, in the same place; the turned
@@ -225,55 +225,20 @@ struct TrackRow: View {
     }
 
     private var face: some View {
-        HStack(alignment: stacksTail ? .top : .center, spacing: 12) {
+        SongRowLayout(title: track.title, explicit: track.explicit == true, subtitle: shownSubtitle,
+                      lengthMs: shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init))) {
             leadView
-            if ownership { OwnershipMark(song: song, track: track) }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 0) {
-                    if highlighted {
-                        IconView(.starFilled, size: 14, color: OctoColor.complement)
-                            .padding(.trailing, 6)
-                            .accessibilityLabel("Most popular")
-                    }
-                    Text(track.title)
-                        .font(.octoBodySmall)
-                        .foregroundStyle(OctoColor.textPrimary)
-                        .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
-                    if track.explicit == true {
-                        ExplicitMark().padding(.leading, 6).layoutPriority(1)
-                    }
-                }
-                if !shownSubtitle.isEmpty {
-                    Text(stacksTail ? stackedSubtitle(shownSubtitle) : shownSubtitle)
-                        .font(.octoCaption)
-                        .foregroundStyle(OctoColor.textMuted)
-                        .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
-                }
-                if stacksTail {
-                    HStack(spacing: 6) {
-                        sourceAndLength
-                        Spacer(minLength: 0)
-                        end
-                    }
-                }
-            }
-            .frame(maxWidth: stacksTail ? .infinity : nil, alignment: .leading)
-            if !stacksTail {
-                Spacer(minLength: 0)
-                sourceAndLength
-                end
-            }
+        } status: {
+            RowStatusPlace(status: status, song: song, ownership: ownership)
+        } trailing: {
+            if let trailing { trailing }
         }
     }
 
-    private var sourceAndLength: some View {
-        SourceAndLength(track: track, lengthMs: shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init)),
-                        marked: !ownership)
+    private var status: RowStatus {
+        rowStatus(rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd, add: outsideAdd), isFind: track.isFound,
+                  ownership: ownership, downloaded: actions.state.kept(track.id)?.status == .done, onPhone: track.onPhone)
     }
-
-    /// At the accessibility text sizes the length and the button sit on a second line under the
-    /// title, so neither is cut beside it.
-    private var stacksTail: Bool { songRowStacksTail(accessibilitySize: textSize.isAccessibilitySize) }
 
     @ViewBuilder
     private var leadView: some View {
@@ -289,18 +254,7 @@ struct TrackRow: View {
                 artwork
             }
         case .number(let number):
-            ZStack(alignment: .trailing) {
-                if picked {
-                    IconView(.select, size: 22, color: OctoColor.selectedWords)
-                } else if isNow {
-                    NowPlayingBars(playing: player.isPlaying, size: 14)
-                } else {
-                    Text(number.map(String.init) ?? "")
-                        .font(.octoCaption.monospacedDigit())
-                        .foregroundStyle(OctoColor.textMuted)
-                }
-            }
-            .frame(width: 28, alignment: .trailing)
+            SongRowNumberLead(number: number, starred: highlighted, picked: picked, playingNow: isNow)
         }
     }
 
@@ -324,30 +278,70 @@ struct TrackRow: View {
             }
     }
 
-    @ViewBuilder
-    private var end: some View {
-        if rowAddSign(isFind: track.isFound, adopted: adopted, offersAdd: offersAdd, add: outsideAdd) == .button && !ownership {
-            AddToLibraryButton(song: song, size: 40, iconSize: 22)
-        } else if let trailing {
-            trailing
-        } else if offersAdd && addSpace && outsideAdd != .none {
-            Color.clear.frame(width: 40, height: 40)
-        }
-    }
 }
 
-/// How every song row ends: a cloud for a song that streams from the server, or the mark of a
-/// downloaded one, then the length in a column at least as wide as "00:00", so lengths line up.
-private struct SourceAndLength: View {
-    let track: LibraryTrack
-    let lengthMs: Int64
-    /// False where the row already says where its song is, after the number.
-    var marked = true
-    @Environment(LibraryActions.self) private var actions
+/// A song row's sizes: its status place is as wide as the add button, and a numbered row's lead
+/// holds the star place before the number.
+enum SongRowMetrics {
+    static let statusWidth: CGFloat = 40
+    static let statusIcon: CGFloat = 18
+    /// The filled arrow is drawn smaller than the outline cloud, so both carry the same weight.
+    static let statusDisc: CGFloat = 15
+    /// The length sits close to the status place, as the number sits close to the title.
+    static let statusGap: CGFloat = 4
+    static let starPlace: CGFloat = 14
+    static let star: CGFloat = 12
+    static let numberLead: CGFloat = starPlace + 20
+}
+
+/// The places every song row has, left to right: the lead (artwork, rank, or the star place and the
+/// number), the title and the line under it, the length, the status place at the very end, then
+/// the list's own end such as a drag handle. A list whose songs have no library status, such as the
+/// queue, passes `EmptyView` and has no status place. At the accessibility text sizes the length, status and
+/// end sit on a second line under the title, so none is cut beside it.
+struct SongRowLayout<Lead: View, Status: View, Trailing: View>: View {
+    let title: String
+    let explicit: Bool
+    let subtitle: String
+    let lengthMs: Int64?
+    @ViewBuilder let lead: () -> Lead
+    @ViewBuilder let status: () -> Status
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var stacksTail: Bool { songRowStacksTail(accessibilitySize: textSize.isAccessibilitySize) }
 
     var body: some View {
-        HStack(spacing: 6) {
-            if marked { sourceMark }
+        HStack(alignment: stacksTail ? .top : .center, spacing: 12) {
+            lead()
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.octoBodySmall)
+                        .foregroundStyle(OctoColor.textPrimary)
+                        .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
+                    if explicit { ExplicitMark().layoutPriority(1) }
+                }
+                if !subtitle.isEmpty {
+                    Text(stacksTail ? stackedSubtitle(subtitle) : subtitle)
+                        .font(.octoCaption)
+                        .foregroundStyle(OctoColor.textMuted)
+                        .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
+                }
+                if stacksTail {
+                    HStack(spacing: 12) {
+                        tail
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !stacksTail { tail }
+        }
+    }
+
+    @ViewBuilder
+    private var tail: some View {
+        if let lengthMs {
             ZStack(alignment: .trailing) {
                 Text(lengthSlotSample).hidden()
                 Text(rowLength(lengthMs) ?? "")
@@ -356,19 +350,92 @@ private struct SourceAndLength: View {
             .foregroundStyle(OctoColor.textMuted)
             .lineLimit(1)
         }
+        if Status.self != EmptyView.self {
+            status()
+                .frame(width: SongRowMetrics.statusWidth, height: SongRowMetrics.statusWidth)
+                .padding(.leading, lengthMs == nil ? 0 : SongRowMetrics.statusGap - 12)
+        }
+        trailing()
+    }
+}
+
+extension SongRowLayout where Trailing == EmptyView {
+    init(title: String, explicit: Bool, subtitle: String, lengthMs: Int64?,
+         @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder status: @escaping () -> Status) {
+        self.init(title: title, explicit: explicit, subtitle: subtitle, lengthMs: lengthMs, lead: lead, status: status,
+                  trailing: { EmptyView() })
+    }
+}
+
+/// A numbered row's lead: the star place (the album's most popular song), then the number, or the
+/// pick or playing mark in its place.
+struct SongRowNumberLead: View {
+    let number: Int?
+    var starred = false
+    var picked = false
+    var playingNow = false
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ZStack {
+                if starred {
+                    IconView(.starFilled, size: SongRowMetrics.star, color: OctoColor.complement)
+                        .accessibilityLabel("Most popular")
+                }
+            }
+            .frame(width: SongRowMetrics.starPlace, alignment: .trailing)
+            ZStack(alignment: .trailing) {
+                if picked {
+                    IconView(.select, size: 22, color: OctoColor.selectedWords)
+                } else if playingNow {
+                    NowPlayingBars(playing: player.isPlaying, size: 14)
+                } else {
+                    Text(number.map(String.init) ?? "")
+                        .font(.octoCaption.monospacedDigit())
+                        .foregroundStyle(OctoColor.textMuted)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(width: SongRowMetrics.numberLead)
+    }
+}
+
+/// The one place a song row says what the song is to the library (`RowStatus`). In a list mixing
+/// library songs with finds (`ownership`), an added find's check has its moment, then turns into
+/// the cloud.
+struct RowStatusPlace: View {
+    let status: RowStatus
+    let song: Song
+    var ownership = false
+
+    var body: some View {
+        switch status {
+        case .add:
+            if ownership {
+                FindSlot(serverId: findServerId(song.id)) {
+                    AddToLibraryButton(song: song, size: SongRowMetrics.statusWidth, iconSize: 22)
+                } heart: { _ in
+                    cloud
+                }
+            } else {
+                AddToLibraryButton(song: song, size: SongRowMetrics.statusWidth, iconSize: 22)
+            }
+        case .downloaded:
+            IconView(.downloaded, size: SongRowMetrics.statusDisc, color: OctoColor.textMuted)
+                .accessibilityLabel("Downloaded")
+        case .cloud:
+            cloud
+        case .empty:
+            Color.clear
+        }
     }
 
-    @ViewBuilder
-    private var sourceMark: some View {
-        if !track.isFound && !track.onPhone {
-            if actions.state.kept(track.id)?.status == .done {
-                IconView(.downloaded, size: 14, color: OctoColor.textMuted)
-                    .accessibilityLabel("Downloaded")
-            } else {
-                IconView(.cloud, size: 14, color: OctoColor.textMuted)
-                    .accessibilityLabel("Streams from your server")
-            }
-        }
+    private var cloud: some View {
+        IconView(.cloud, size: SongRowMetrics.statusIcon, color: OctoColor.textMuted)
+            .accessibilityLabel("Streams from your server")
     }
 }
 
@@ -382,19 +449,17 @@ struct SongRow: View {
     var number: Int?
     /// Words under the title in place of "Artist • Album".
     var subtitle: String?
-    /// Whether this list offers add: a find ends with the add button, and a library song keeps
-    /// the same space empty when `addSpace` so lengths line up.
+    /// Whether this list offers add: a find gets the add button in the row's status place.
     var offersAdd = false
-    var addSpace = false
     /// A place in a ranking, shown before the artwork.
     var rank: Int?
     /// The words under the title for the song the row shows, in place of `subtitle`, so a find
     /// that turns into its library song says the library song's.
     var describe: ((Song) -> String)?
-    /// Stars the album's main song.
+    /// Stars the album's main song, before its number.
     var highlight = false
-    /// Every row has a mark after its number: the cloud for a library song, the add button for a
-    /// find.
+    /// A list mixing library songs with finds: a find gets the add button whether or not the list
+    /// offers it elsewhere.
     var ownership = false
     /// What a tap does in place of playing `list` from this song.
     var tap: (() -> Void)?
@@ -434,42 +499,11 @@ struct SongRow: View {
                 player.play(list, from: position, source: .played(listName))
             }
         } label: {
-            HStack(alignment: stacksTail ? .top : .center, spacing: 12) {
+            SongRowLayout(title: shown.title, explicit: shown.explicitStatus == "explicit",
+                          subtitle: describe?(shown) ?? subtitle ?? songSubtitle(shown), lengthMs: lengthMs(shown)) {
                 lead(shown)
-                if ownership { OwnershipMark(song: shown, track: actions.state.provisional(shown)) }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        if highlight {
-                            IconView(.starFilled, size: 14, color: OctoColor.complement)
-                                .accessibilityLabel("Most popular")
-                        }
-                        Text(shown.title)
-                            .font(.octoBodySmall)
-                            .foregroundStyle(OctoColor.textPrimary)
-                            .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
-                        if shown.explicitStatus == "explicit" { ExplicitMark().layoutPriority(1) }
-                    }
-                    let words = describe?(shown) ?? subtitle ?? songSubtitle(shown)
-                    if !words.isEmpty {
-                        Text(stacksTail ? stackedSubtitle(words) : words)
-                            .font(.octoCaption)
-                            .foregroundStyle(OctoColor.textMuted)
-                            .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
-                    }
-                    if stacksTail {
-                        HStack(spacing: 6) {
-                            sourceAndLength(shown)
-                            Spacer(minLength: 0)
-                            end(shown)
-                        }
-                    }
-                }
-                .frame(maxWidth: stacksTail ? .infinity : nil, alignment: .leading)
-                if !stacksTail {
-                    Spacer(minLength: 0)
-                    sourceAndLength(shown)
-                    end(shown)
-                }
+            } status: {
+                RowStatusPlace(status: status(shown), song: shown, ownership: ownership)
             }
             .octoOnSelectedFill(picked)
             .padding(.horizontal, ListRow.side)
@@ -502,25 +536,18 @@ struct SongRow: View {
         .accessibilityAction(named: "Add to queue") { actions.addToQueueUndoable(shown) }
     }
 
-    /// At the accessibility text sizes the length and the button sit on a second line under the
-    /// title, as in `TrackRow`.
-    private var stacksTail: Bool { songRowStacksTail(accessibilitySize: textSize.isAccessibilitySize) }
-
     /// The length learned by playing, when the listing was off, else the listed one.
-    private func sourceAndLength(_ shown: Song) -> some View {
+    private func lengthMs(_ shown: Song) -> Int64 {
         let listedMs = shown.isExternal ? knownLengthMs(shown) : Int64(max(shown.duration, 0)) * 1_000
         let learned = (player.learnedLengths[actions.state.libraryId(shown) ?? shown.id] ?? player.learnedLengths[shown.id])
             .map(Int64.init)
-        return SourceAndLength(track: actions.state.provisional(shown), lengthMs: shownLengthMs(listedMs, learnedMs: learned), marked: !ownership)
+        return shownLengthMs(listedMs, learnedMs: learned)
     }
 
-    @ViewBuilder
-    private func end(_ shown: Song) -> some View {
-        switch rowEnd(sign(shown), librarySpace: addSpace && outsideAdd != .none, hasTrailing: false) {
-        case .addButton: AddToLibraryButton(song: shown, size: 40, iconSize: 22)
-        case .addSpace: Color.clear.frame(width: 40, height: 40)
-        case .trailing: EmptyView()
-        }
+    private func status(_ shown: Song) -> RowStatus {
+        let track = actions.state.provisional(shown)
+        return rowStatus(sign(shown), isFind: shown.isExternal, ownership: ownership,
+                         downloaded: actions.state.kept(track.id)?.status == .done, onPhone: track.onPhone)
     }
 
     /// The song's menu, which offers Select on a list that can pick.
@@ -572,19 +599,7 @@ struct SongRow: View {
                     }
             }
         } else {
-            let isCurrent = isCurrent(shown)
-            ZStack(alignment: .trailing) {
-                if picked {
-                    IconView(.check, size: 18, color: OctoColor.selectedWords)
-                } else if isCurrent {
-                    NowPlayingBars(playing: player.isPlaying, size: 14)
-                } else if let number {
-                    Text("\(number)")
-                        .font(.octoBodySmall.monospacedDigit())
-                        .foregroundStyle(OctoColor.textMuted)
-                }
-            }
-            .frame(width: 28, alignment: .trailing)
+            SongRowNumberLead(number: number, starred: highlight, picked: picked, playingNow: isCurrent(shown))
         }
     }
 }
@@ -930,6 +945,7 @@ struct Shelf<Content: View>: View {
             }
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.viewAligned)
+            .clipped()
         }
     }
 }

@@ -47,6 +47,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
 
 // How brightly a glazed surface is lit. Every glazed surface is the same
 // material; they differ only in these numbers.
@@ -134,12 +135,22 @@ fun statusFrostStops(inset: Float, fade: Float): Pair<Float, Float> {
     return if (tall <= 0f) 0f to 1f else inset / tall to 1f
 }
 
+// Attaches a live blur capture source only while glass surfaces are active.
+// Looks with opaque tonal surfaces (such as Material) bypass capture work.
+@Composable
+fun Modifier.glazeSource(backdrop: HazeState): Modifier =
+    if (LocalLookKit.current != null) this else hazeSource(backdrop)
+
 // The status bar's own glass at the top of every page: what scrolls up under
 // the clock is frosted through the bar's whole height, the frost fading out
 // just below it, so rows never run through the clock and the page's own glow
 // still shows through.
 @Composable
 fun StatusGlaze(backdrop: HazeState, modifier: Modifier = Modifier) {
+    LocalLookKit.current?.let { kit ->
+        kit.StatusCover(modifier)
+        return
+    }
     val density = LocalDensity.current
     val inset = WindowInsets.statusBars.getTop(density).toFloat()
     val fade = with(density) { StatusFrostFade.toPx() }
@@ -223,6 +234,10 @@ fun Glaze(
     picture: GlassBackdrop? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    LocalLookKit.current?.let { kit ->
+        kit.Plate(modifier, shape, if (light.lift > 0f) PlateLevel.Raised else PlateLevel.Resting, content)
+        return
+    }
     val page = OctoColors.Background
     val card = OctoColors.BackgroundTertiary
     val blur = if (frost == GlazeFrost && saturation == GlazeSaturation) {
@@ -329,6 +344,10 @@ fun FloatingGlaze(
     light: GlazeLight = GlazeLight.Rest,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    LocalLookKit.current?.let { kit ->
+        kit.Plate(modifier, shape, PlateLevel.Floating, content)
+        return
+    }
     Box(modifier) {
         if (halo) {
             Box(Modifier.matchParentSize().dropShadow(shape, Shadow(radius = shadowBlur(20f), color = shadowColor(0.5f))))
@@ -364,6 +383,10 @@ fun FloatingGlaze(
 // a list shows; words on it read through SelectedFill.
 @Composable
 fun GlazeSelected(modifier: Modifier = Modifier, shape: Shape = CircleShape) {
+    LocalLookKit.current?.let { kit ->
+        kit.Selected(modifier, shape)
+        return
+    }
     if (LocalOctoSurfaces.current.light) {
         Box(modifier.clip(shape).background(OctoColors.AccentSelected).border(1.dp, OctoColors.Accent.copy(alpha = 0.25f), shape))
     } else {
@@ -376,6 +399,10 @@ fun GlazeSelected(modifier: Modifier = Modifier, shape: Shape = CircleShape) {
 // white words read on it.
 @Composable
 fun SelectedRow(modifier: Modifier = Modifier, shape: Shape = OctoShapes.Row) {
+    LocalLookKit.current?.let { kit ->
+        kit.Selected(modifier, shape)
+        return
+    }
     Box(
         modifier
             .clip(shape)

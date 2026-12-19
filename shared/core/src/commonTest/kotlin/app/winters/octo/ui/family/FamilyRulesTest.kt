@@ -19,6 +19,7 @@ import app.winters.octo.subsonic.FamilyRequestOutcome
 import app.winters.octo.subsonic.FamilyRequestState
 import app.winters.octo.subsonic.FamilyRole
 import app.winters.octo.subsonic.RequestQuality
+import app.winters.octo.subsonic.ServerWords
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -365,7 +366,8 @@ class FamilyRulesTest {
         assertEquals("Downloaded", requestStateLine(done))
         assertEquals("Added from the family library", requestStateLine(done.copy(outcome = FamilyRequestOutcome.AddedFromFamily)))
         assertEquals("Already in the family library", requestStateLine(done.copy(outcome = FamilyRequestOutcome.AlreadyShared)))
-        assertEquals("Failed: No real FLAC copy found", requestStateLine(done.copy(state = FamilyRequestState.Failed, failure = "No real FLAC copy found")))
+        assertEquals("Failed: No real FLAC copy found", requestStateLine(done.copy(state = FamilyRequestState.Failed, failure = ServerWords("No real FLAC copy found"))))
+        assertEquals("Failed", requestStateLine(done.copy(state = FamilyRequestState.Failed, failure = ServerWords("Нет копии FLAC", "ru"))))
         assertEquals("Song · FLAC", requestKindLine(done))
         assertEquals("Song · Artist", requestTitle(done))
         val phone = FamilyDevice(name = "Pixel 9", app = "Octo 1.6 (Android)", place = FamilyPlace.Away, playing = FamilyDevicePlaying("tr-1", "Song", "Artist"))

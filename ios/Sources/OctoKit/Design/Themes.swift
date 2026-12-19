@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// The look the whole app is drawn in. Stored by name, so a name never changes once shipped;
 /// `light` says which Match slot a theme fills.
@@ -11,11 +12,11 @@ public enum ThemeChoice: String, StoredChoice, Codable {
 
     public var label: String {
         switch self {
-        case .octo: "Octo"
-        case .moss: "Moss"
-        case .dusk: "Dusk"
-        case .daylight: "Daylight"
-        case .paper: "Paper"
+        case .octo: OctoStrings.t("theme.octo")
+        case .moss: OctoStrings.t("theme.moss")
+        case .dusk: OctoStrings.t("theme.dusk")
+        case .daylight: OctoStrings.t("theme.daylight")
+        case .paper: OctoStrings.t("theme.paper")
         }
     }
 
@@ -86,5 +87,5 @@ public func setMatch(_ settings: ThemeSettings, on: Bool, deviceDark: Bool) -> T
 
 /// The line under the Match switch.
 public func matchHelp(_ settings: ThemeSettings) -> String {
-    "By day: \(settings.light.label). By night: \(settings.dark.label)."
+    OctoStrings.t("theme.match_help", ["light": settings.light.label, "dark": settings.dark.label])
 }

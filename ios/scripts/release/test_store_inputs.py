@@ -26,6 +26,7 @@ def tree(root: Path) -> Path:
         "ios/xtool.yml": "version: 1",
         "ios/Sources/OctoIntents/MusicIntents.swift": "import AppIntents\nstruct A: AppIntent {}",
         "ios/Sources/Octo/Player.swift": "import AVFoundation",
+        "ios/XcodeSupport/AppShortcuts.xcstrings": "{\"sourceLanguage\": \"en\"}",
         ".github/workflows/ios-store-assets.yml": "name: iOS store assets",
     }
     for name, text in files.items():
@@ -65,6 +66,7 @@ class StoreInputsTests(unittest.TestCase):
             ".github/workflows/ios-store-assets.yml",
             "ios/Package.swift",
             "ios/Sources/OctoIntents/MusicIntents.swift",
+            "ios/XcodeSupport/AppShortcuts.xcstrings",
             "ios/project.yml",
             "ios/xtool.yml",
         ])
@@ -114,7 +116,7 @@ class StoreInputsTests(unittest.TestCase):
 
     def test_app_intents_in_the_xcode_support_folder_count(self):
         support = self.root / "ios/XcodeSupport/Extra.swift"
-        support.parent.mkdir(parents=True)
+        support.parent.mkdir(parents=True, exist_ok=True)
         support.write_text("import AppIntents\n")
         self.assertIn("ios/XcodeSupport/Extra.swift", store_inputs.files(self.root, "intents"))
 

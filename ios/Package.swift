@@ -21,6 +21,7 @@ let package = Package(
         .library(name: "OctoWidgets", targets: ["OctoWidgets"]),
         // The modules the Xcode project (project.yml) links into its app and extension targets.
         .library(name: "OctoKit", targets: ["OctoKit"]),
+        .library(name: "OctoWords", targets: ["OctoWords"]),
         .library(name: "ShareInbox", targets: ["ShareInbox"]),
         .library(name: "OctoSystem", targets: ["OctoSystem"]),
         .library(name: "OctoIntents", targets: ["OctoIntents"]),
@@ -32,8 +33,9 @@ let package = Package(
         // Talking to the server, the models and the queue rules. Foundation only. Optimized in
         // every build, debug ones too: the phone's mix runs here on the audio thread, and
         // unoptimized it overran the output's cycle through every Automix blend.
-        .target(name: "OctoKit", dependencies: ["COpus", .target(name: "CSQLite", condition: .when(platforms: [.linux]))],
+        .target(name: "OctoKit", dependencies: ["COpus", "OctoWords", .target(name: "CSQLite", condition: .when(platforms: [.linux]))],
                 swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+        .target(name: "OctoWords", resources: [.copy("Locales")]),
         // libopus 1.5.2, the Xiph.Org reference Opus codec (BSD; its notice is COPYING here and in
         // About): it plays the Ogg Opus files a phone's own system cannot. Built from its C sources
         // on every platform, so the Linux test build decodes real Opus too, and optimized in debug
@@ -66,7 +68,7 @@ let package = Package(
         // Counts calls into the C allocator on one thread, for the tests that prove the render
         // thread's code allocates nothing. Test-only: no product links it.
         .target(name: "AllocCount", path: "Tests/AllocCount"),
-        .testTarget(name: "OctoKitTests", dependencies: ["OctoKit", "ShareInbox", "OctoSystem", "AllocCount"]),
+        .testTarget(name: "OctoKitTests", dependencies: ["OctoKit", "OctoWords", "ShareInbox", "OctoSystem", "AllocCount"]),
     ] + (kitOnly ? [] : [
         // The iPhone app: SwiftUI, AVFoundation and Apple's Liquid Glass.
         .target(name: "Octo", dependencies: ["OctoKit", "ShareInbox", "OctoSystem", "OctoIntents"],
@@ -77,7 +79,7 @@ let package = Package(
         // "Share to Octo": the share extension that hands a shared list to Import.
         // Nothing names the extension's view controller when it is linked (the system finds it
         // by name), so the linker is told to keep the file it is in.
-        .target(name: "OctoShare", dependencies: ["ShareInbox"],
+        .target(name: "OctoShare", dependencies: ["ShareInbox", "OctoWords"],
                 linkerSettings: [.unsafeFlags(["-Xlinker", "-u", "-Xlinker", "_octo_share_extension"])]),
         // The home screen widgets. Like every app extension they start at `_NSExtensionMain`, as
         // Xcode links them and App Store Connect requires (ITMS-90898); the `main` the widget

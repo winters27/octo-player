@@ -47,6 +47,7 @@ class MigrationCollationTest {
                     override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
                         MIGRATION_18_19.migrate(db)
                         MIGRATION_19_20.migrate(db)
+                        MIGRATION_20_21.migrate(db)
                     }
                 })
                 .build(),

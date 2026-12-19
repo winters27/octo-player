@@ -20,6 +20,9 @@ import app.winters.octo.covers.playlistCoverStyleHelp
 import app.winters.octo.covers.playlistCoverStyleName
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.DesktopType
+import app.winters.octo.design.FrameSize
+import app.winters.octo.design.GlassField
+import app.winters.octo.desktop.settings.ConnectPrefs
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.OctoColors
@@ -61,6 +64,11 @@ import app.winters.octo.desktop.system.hasDiscord
 import app.winters.octo.desktop.ui.LocalSoftwareDrawing
 import app.winters.octo.discovery.LIBRARY_ONLY_HELP
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
+import app.winters.octo.i18n.AppLanguage
+import app.winters.octo.i18n.LANGUAGE_CHOICE_OFFERED
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.serverOffers
 import app.winters.octo.server.librarySongsFoundOnlineGroup
 import kotlin.math.roundToInt
@@ -110,20 +118,20 @@ fun SettingsPage(app: AppState, visit: Visit) {
 // The line under each page's title: what the page is for.
 @Composable
 private fun settingsLede(app: AppState, key: String): String? = when (key) {
-    SettingsKey.Playback -> "What plays next, and how songs meet."
+    SettingsKey.Playback -> OctoStrings.t("settings.lede.playback")
     SettingsKey.Sound -> soundLede(app)
-    SettingsKey.Radio -> "Song radio from your music, and live radio on the air."
-    SettingsKey.Lyrics -> "Where lyrics come from, and when they show."
-    SettingsKey.Servers -> "Your servers, and what the one in use holds."
-    SettingsKey.Quality -> "At home, away, and on this computer."
-    SettingsKey.Offline -> "How songs start, and the ones kept here to play offline."
-    SettingsKey.Listening -> "What your server hears, and your queue on every device."
-    SettingsKey.Look -> "How Octo looks: colors, backgrounds and text."
-    SettingsKey.Home -> "Home's shelves, in their order."
-    SettingsKey.System -> if (app.os == DesktopOs.Windows) "Octo's window, how it starts, and the mini player." else "Octo's window and the mini player."
-    SettingsKey.Keys -> "Keys that work from any app, and Octo's own."
-    SettingsKey.Discord -> "Show what you're playing to your friends."
-    SettingsKey.About -> "The version, updates and help."
+    SettingsKey.Radio -> OctoStrings.t("settings.lede.radio")
+    SettingsKey.Lyrics -> OctoStrings.t("settings.lede.lyrics")
+    SettingsKey.Servers -> OctoStrings.t("settings.lede.servers")
+    SettingsKey.Quality -> OctoStrings.t("settings.lede.quality")
+    SettingsKey.Offline -> OctoStrings.t("settings.lede.offline")
+    SettingsKey.Listening -> OctoStrings.t("settings.lede.listening")
+    SettingsKey.Look -> OctoStrings.t("settings.appearance_lede")
+    SettingsKey.Home -> OctoStrings.t("settings.home_lede")
+    SettingsKey.System -> OctoStrings.t(if (app.os == DesktopOs.Windows) "settings.lede.system_windows" else "settings.lede.system")
+    SettingsKey.Keys -> OctoStrings.t("settings.keys_lede")
+    SettingsKey.Discord -> OctoStrings.t("settings.discord_lede")
+    SettingsKey.About -> OctoStrings.t("settings.lede.about")
     else -> null
 }
 
@@ -135,21 +143,55 @@ internal fun serverOffers(connection: Connection): String? =
 // engine, how songs blend and how fast they play.
 @Composable
 private fun PlaybackCards(app: AppState, settings: AppSettings) {
-    SettingsCard("When the queue ends", OctoIcons.Queue) {
-        SwitchRow("Autoplay", "Similar songs keep playing, picked as Radio says.", settings.playback.autoplay) { on ->
+    val strings = LocalOctoStrings.current
+    SettingsCard(strings["settings.when_queue_ends"], OctoIcons.Queue, id = "when-the-queue-ends") {
+        SwitchRow(strings["settings.autoplay"], strings["settings.autoplay_help"], settings.playback.autoplay, stable = "Autoplay") { on ->
             app.setAutoplay(on)
         }
     }
     val foundOnline = librarySongsFoundOnlineGroup(app.outsideMusic)
-    SettingsCard("Songs found online", OctoIcons.Globe, footer = foundOnline.note.takeIf { foundOnline.showsSwitch }) {
+    SettingsCard(strings["settings.songs_found_online"], OctoIcons.Globe, id = "songs-found-online", footer = foundOnline.note.takeIf { foundOnline.showsSwitch }) {
         if (foundOnline.showsSwitch) {
-            SwitchRow(LIBRARY_ONLY_SETTING, LIBRARY_ONLY_HELP, settings.libraryOnlyChoice) { on -> app.setLibraryOnly(on) }
+            SwitchRow(strings["settings.library_only"], strings["settings.library_only_help"], settings.libraryOnlyChoice, stable = LIBRARY_ONLY_SETTING) { on -> app.setLibraryOnly(on) }
         } else {
             SettingRow(foundOnline.note.orEmpty(), null, dim = true)
         }
     }
     CrossfadeAndSpeed(app)
+    RemoteControlCard(app, settings)
 }
+
+// Remote control: this computer among the person's devices. Playing
+// separately and the name the others see belong to it, so they show only
+// while it is on.
+@Composable
+private fun RemoteControlCard(app: AppState, settings: AppSettings) {
+    val strings = LocalOctoStrings.current
+    val prefs = settings.playback.connect
+    fun change(edit: (ConnectPrefs) -> ConnectPrefs) = app.settings.update { it.copy(playback = it.playback.copy(connect = edit(it.playback.connect))) }
+    SettingsCard(strings["connect.setting_group"], OctoIcons.Devices, id = REMOTE_CONTROL_CARD) {
+        SwitchRow(strings["connect.setting_title"], strings["connect.setting_note"], prefs.enabled, id = REMOTE_CONTROL_ROW) { on -> change { it.copy(enabled = on) } }
+        if (prefs.enabled) {
+            SwitchRow(strings["connect.play_separately"], strings["connect.play_separately_note"], !prefs.pauseWhenElsewhere, id = PAUSE_ELSEWHERE_ROW) { on ->
+                change { it.copy(pauseWhenElsewhere = !on) }
+            }
+            SettingRow(strings["connect.setting_name"], strings["connect.setting_name_note_computer"], id = DEVICE_NAME_ROW) {
+                GlassField(
+                    prefs.deviceName,
+                    { typed -> change { it.copy(deviceName = typed.take(DEVICE_NAME_MAX)) } },
+                    Modifier.width(FrameSize.SettingField),
+                    placeholder = app.accounts.security.deviceName(),
+                )
+            }
+        }
+    }
+}
+
+internal const val REMOTE_CONTROL_CARD = "devices"
+internal const val REMOTE_CONTROL_ROW = "remote-control"
+internal const val PAUSE_ELSEWHERE_ROW = "pause-when-another-device-plays"
+internal const val DEVICE_NAME_ROW = "device-name"
+private const val DEVICE_NAME_MAX = 64
 
 // The accent and the text size, the window's background, the full player,
 // playlist covers, then how much moves. The theme's card goes first, ahead
@@ -162,70 +204,141 @@ private fun AppearanceCards(app: AppState, settings: AppSettings) {
     fun wash(edit: (WashPrefs) -> WashPrefs) = appearance { it.copy(wash = edit(it.wash)) }
     val chosen = ambienceOf(look)
     val showing by app.palette.collectAsState()
-    SettingsCard("Theme", OctoIcons.Switches) { ThemeRows(app, settings) }
-    SettingsCard("Accent and text", OctoIcons.Appearance) {
+    val strings = LocalOctoStrings.current
+    val selectedLanguage = AppLanguage.fromCode(look.language)
+    val systemLocale = OctoLocale.resolve(AppLanguage.defaultSystemLanguageTag())
+    SettingsCard(strings["settings.theme"], OctoIcons.Switches, id = "theme") { ThemeRows(app, settings) }
+    if (LANGUAGE_CHOICE_OFFERED) {
+        SettingsCard(strings["lang.title"], OctoIcons.Globe, id = "language") {
+            ChoiceRow(
+                strings["lang.row_title"],
+                strings["lang.helper"],
+                AppLanguage.entries,
+                selectedLanguage,
+                { strings.choiceLabel(it, systemLocale) },
+                stable = "Language",
+            ) { lang ->
+                OctoStrings.setLanguage(lang)
+                appearance { it.copy(language = lang.code) }
+            }
+        }
+    }
+    SettingsCard(strings["settings.accent_and_text"], OctoIcons.Appearance, id = "accent-and-text") {
         AccentRow(look.accent, showing.theme) { accent -> appearance { it.copy(accent = accent) } }
-        val system = if (app.os == DesktopOs.Windows) "Windows" else "your system"
+        val system = if (app.os == DesktopOs.Windows) "Windows" else strings["settings.text_size_system"]
         ChoiceRow(
-            "Text size",
-            "Like $system follows its own text size, up to ${(MaxTextScale * 100).roundToInt()}%.",
+            strings["settings.text_size"],
+            strings["settings.text_size_help", "system" to system, "max" to (MaxTextScale * 100).roundToInt()],
             TextSizes,
             look.textSize.takeIf { it in TextSizes } ?: 0,
-            { size -> if (size == 0) "Like $system" else "$size%" },
+            { size -> if (size == 0) strings["settings.text_size_like", "system" to system] else "$size%" },
+            stable = "Text size",
         ) { size -> appearance { it.copy(textSize = size) } }
     }
-    SettingsCard("Window background", OctoIcons.Backdrop) {
-        PictureChoiceRow("Ambience", ambienceHelp(chosen), listOf(null, AmbienceStyle.Glow, AmbienceStyle.Immersive), chosen, ::ambienceName, { style ->
-            appearance { withAmbience(it, style) }
-        }) { AmbiencePicture(it) }
+    SettingsCard(strings["settings.window_background"], OctoIcons.Backdrop, id = "window-background") {
+        PictureChoiceRow(
+            strings["ambience.title"],
+            ambienceHelp(chosen),
+            listOf(null, AmbienceStyle.Glow, AmbienceStyle.Immersive),
+            chosen,
+            ::ambienceName,
+            { style -> appearance { withAmbience(it, style) } },
+            stable = "Ambience",
+        ) { AmbiencePicture(it) }
         if (chosen != null) {
-            SliderRow("Strength", null, "${(look.glowStrength * 100).roundToInt()}%", look.glowStrength, { value ->
-                appearance { it.copy(glowStrength = value) }
-            })
+            SliderRow(
+                strings["ambience.strength"],
+                null,
+                "${(look.glowStrength * 100).roundToInt()}%",
+                look.glowStrength,
+                { value -> appearance { it.copy(glowStrength = value) } },
+                stable = "Strength",
+            )
         } else {
             HiddenRow("strength", by = "ambience")
         }
         if (chosen == AmbienceStyle.Immersive) {
             val detail = when {
-                LocalSoftwareDrawing.current -> "Holds still here: this computer draws Octo without its graphics card."
-                LocalReduceMotion.current -> "Holds still while motion is reduced, by Calm motion or your system."
+                LocalSoftwareDrawing.current -> strings["ambience.motion_software"]
+                LocalReduceMotion.current -> strings["ambience.motion_reduced"]
                 else -> motionHelp(look.ambienceMotion)
             }
-            ChoiceRow("Movement", detail, AmbienceMotion.entries, look.ambienceMotion, ::motionName) { motion ->
+            ChoiceRow(
+                strings["ambience.movement"],
+                detail,
+                AmbienceMotion.entries,
+                look.ambienceMotion,
+                ::motionName,
+                stable = "Movement",
+            ) { motion ->
                 appearance { it.copy(ambienceMotion = motion) }
             }
         } else {
             HiddenRow("movement", by = "ambience")
         }
     }
-    SettingsCard("Full player", OctoIcons.Enlarge) {
+    SettingsCard(strings["settings.full_player"], OctoIcons.Enlarge, id = "full-player") {
         val animated = look.animatedArtSetting
         val animatedHelp = when {
             animated == AnimatedArtSetting.Off -> animated.about
-            LocalReduceMotion.current -> "Shows the still cover while motion is reduced, by Calm motion or your system."
+            LocalReduceMotion.current -> strings["ambience.motion_reduced"]
             else -> animated.about
         }
-        PictureChoiceRow(AnimatedArtSetting.TITLE, animatedHelp, AnimatedArtSetting.entries, animated, AnimatedArtSetting::label, { choice ->
-            appearance { it.copy(animatedArt = choice.key) }
-        }) { AnimatedArtPicture(it) }
-        SliderRow("Brightness cap", "Lower it if bright covers make words hard to read.", "${look.wash.brightnessCap}%", (look.wash.brightnessCap - 20) / 80f, { x ->
-            wash { it.copy(brightnessCap = (20 + x * 80).roundToInt()) }
-        }, live = false)
+        PictureChoiceRow(
+            AnimatedArtSetting.TITLE,
+            animatedHelp,
+            AnimatedArtSetting.entries,
+            animated,
+            AnimatedArtSetting::label,
+            { choice -> appearance { it.copy(animatedArt = choice.key) } },
+            stable = "Animated art",
+        ) { AnimatedArtPicture(it) }
+        SliderRow(
+            strings["settings.background_brightness"],
+            strings["background.brightness_cap_help"],
+            "${look.wash.brightnessCap}%",
+            (look.wash.brightnessCap - 20) / 80f,
+            { x -> wash { it.copy(brightnessCap = (20 + x * 80).roundToInt()) } },
+            live = false,
+            stable = "Brightness cap",
+        )
     }
-    SettingsCard("Covers", OctoIcons.Playlists) {
-        PictureChoiceRow(PLAYLIST_COVERS_SETTING, playlistCoverStyleHelp(look.playlistCovers), PlaylistCoverStyle.entries, look.playlistCovers, ::playlistCoverStyleName, { style ->
-            appearance { it.copy(playlistCovers = style) }
-        }) { PlaylistCoverPicture(it) }
+    SettingsCard(strings["settings.covers"], OctoIcons.Playlists, id = "covers") {
+        PictureChoiceRow(
+            strings["settings.playlist_covers"],
+            playlistCoverStyleHelp(look.playlistCovers),
+            PlaylistCoverStyle.entries,
+            look.playlistCovers,
+            ::playlistCoverStyleName,
+            { style -> appearance { it.copy(playlistCovers = style) } },
+            stable = PLAYLIST_COVERS_SETTING,
+        ) { PlaylistCoverPicture(it) }
     }
-    SettingsCard("Motion", OctoIcons.Wave) {
-        SwitchRow(MOVING_BACKGROUND, "The cover's colors drift behind the full player.", look.wash.moving) { on ->
+    SettingsCard(strings["settings.motion"], OctoIcons.Wave, id = "motion") {
+        SwitchRow(
+            strings["background.moving_full_player"],
+            strings["background.moving_full_player_help"],
+            look.wash.moving,
+            stable = MOVING_BACKGROUND,
+        ) { on ->
             wash { it.copy(moving = on) }
         }
         if (look.wash.moving && !look.calmMotion) {
-            SliderRow("Drift speed", null, "${look.wash.speed}%", (look.wash.speed - 5) / 95f, { x ->
-                wash { it.copy(speed = (5 + x * 95).roundToInt()) }
-            }, live = false)
-            SwitchRow("Move with the beat", "Slow songs drift slower, quick ones faster.", look.wash.useBpm) { on ->
+            SliderRow(
+                strings["settings.background_speed"],
+                null,
+                "${look.wash.speed}%",
+                (look.wash.speed - 5) / 95f,
+                { x -> wash { it.copy(speed = (5 + x * 95).roundToInt()) } },
+                live = false,
+                stable = "Drift speed",
+            )
+            SwitchRow(
+                strings["settings.background_use_bpm"],
+                strings["background.use_bpm_help"],
+                look.wash.useBpm,
+                stable = "Move with the beat",
+            ) { on ->
                 wash { it.copy(useBpm = on) }
             }
         } else {
@@ -233,7 +346,12 @@ private fun AppearanceCards(app: AppState, settings: AppSettings) {
             HiddenRow("drift-speed", by)
             HiddenRow("move-with-the-beat", by)
         }
-        SwitchRow(CALM_MOTION, "Backgrounds hold still and lyrics move without springs.", look.calmMotion) { on ->
+        SwitchRow(
+            strings["settings.calm_motion"],
+            strings["background.calm_motion_help"],
+            look.calmMotion,
+            stable = CALM_MOTION,
+        ) { on ->
             appearance { it.copy(calmMotion = on) }
         }
     }
@@ -274,22 +392,25 @@ private fun ListeningCards(app: AppState, settings: AppSettings) {
 // Where lyrics come from and how they bloom, then their timing.
 @Composable
 private fun LyricsCards(app: AppState, settings: AppSettings) {
-    SettingsCard("Lyrics", OctoIcons.Lyrics) {
+    val strings = LocalOctoStrings.current
+    SettingsCard(strings["lyrics.title"], OctoIcons.Lyrics, id = "lyrics") {
         SwitchRow(
-            "Find lyrics online",
-            "Asks LRCLIB when your server has none, sending only the song's names.",
+            strings["lyrics.find_online"],
+            strings["lyrics.find_online_help"],
             settings.lyrics.online,
+            stable = "Find lyrics online",
         ) { on ->
             app.settings.update { it.copy(lyrics = it.lyrics.copy(online = on)) }
             app.lyrics.state.value.song?.let { song -> app.lyrics.sources.refresh(song.id) }
         }
         SwitchRow(
-            "Bloom fast singing",
-            "Words held long for their line glow too. Off, only notes held a second or more.",
+            strings["lyrics.bloom_fast"],
+            strings["lyrics.bloom_fast_help"],
             settings.lyrics.bloomFast,
+            stable = "Bloom fast singing",
         ) { on -> app.settings.update { it.copy(lyrics = it.lyrics.copy(bloomFast = on)) } }
     }
-    SettingsCard("Timing", OctoIcons.Timer) { OutputTimingRow(app, settings) }
+    SettingsCard(strings["lyrics.timing_section"], OctoIcons.Timer, id = "timing") { OutputTimingRow(app, settings) }
 }
 
 // The lyrics timing on the output playing now: its automatic one, said so,
@@ -343,31 +464,31 @@ private fun KeyRows(app: AppState) {
 
 // The ambience choices by name, null being off.
 private fun ambienceName(style: AmbienceStyle?): String = when (style) {
-    null -> "Off"
-    AmbienceStyle.Glow -> "Glow"
-    AmbienceStyle.Immersive -> "Immersive"
+    null -> OctoStrings.t("ambience.off")
+    AmbienceStyle.Glow -> OctoStrings.t("ambience.glow")
+    AmbienceStyle.Immersive -> OctoStrings.t("ambience.immersive")
 }
 
 // When each ambience choice is the one to pick.
 private fun ambienceHelp(style: AmbienceStyle?): String = when (style) {
-    null -> "The plain background."
-    AmbienceStyle.Glow -> "The song's colors glow across the top of the window."
-    AmbienceStyle.Immersive -> "The cover's colors behind the whole window."
+    null -> OctoStrings.t("ambience.off_help")
+    AmbienceStyle.Glow -> OctoStrings.t("ambience.glow_help")
+    AmbienceStyle.Immersive -> OctoStrings.t("ambience.immersive_help")
 }
 
 private fun motionName(motion: AmbienceMotion): String = when (motion) {
-    AmbienceMotion.Still -> "Still"
-    AmbienceMotion.Gentle -> "Gentle"
-    AmbienceMotion.Full -> "Full"
+    AmbienceMotion.Still -> OctoStrings.t("ambience.motion_still")
+    AmbienceMotion.Gentle -> OctoStrings.t("ambience.motion_gentle")
+    AmbienceMotion.Full -> OctoStrings.t("ambience.motion_full")
 }
 
 // When each movement is the one to pick.
 private fun motionHelp(motion: AmbienceMotion): String = when (motion) {
-    AmbienceMotion.Still -> "Holds still, easiest on a battery."
-    AmbienceMotion.Gentle -> "Drifts slowly while music plays."
-    AmbienceMotion.Full -> "Drifts at the full player's pace."
+    AmbienceMotion.Still -> OctoStrings.t("ambience.motion_still_help")
+    AmbienceMotion.Gentle -> OctoStrings.t("ambience.motion_gentle_help")
+    AmbienceMotion.Full -> OctoStrings.t("ambience.motion_full_help")
 }
 
 // The version the build stamped, or "Development build" when run from source
 // without it.
-fun appVersion(): String = System.getProperty("octo.version")?.takeIf(String::isNotBlank) ?: "Development build"
+fun appVersion(): String = System.getProperty("octo.version")?.takeIf(String::isNotBlank) ?: OctoStrings.t("about.dev_build")

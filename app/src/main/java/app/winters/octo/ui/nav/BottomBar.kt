@@ -57,19 +57,27 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import app.winters.octo.ui.common.SongTitle
+import app.winters.octo.ui.connect.LocalRemoteStripSpace
+import app.winters.octo.ui.connect.StripGap
 import app.winters.octo.ui.common.fadingMarquee
 import app.winters.octo.ui.common.LocalReduceMotion
 import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.design.FloatingGlaze
 import app.winters.octo.design.GlazeSelected
 import app.winters.octo.design.GlazeTint
+import app.winters.octo.design.LocalLookKit
 import app.winters.octo.design.OctoColors
+import app.winters.octo.ui.material.MaterialBar
+import app.winters.octo.ui.material.MaterialTab
+import app.winters.octo.ui.material.materialDockHeight
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.player.LiveStopIcon
 import app.winters.octo.player.fractionAt
@@ -86,20 +94,22 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// A tab: its icon, the filled icon it shows while selected, and its name.
+// A tab: its icon, the filled icon it shows while selected, and its localized key.
 private class Tab(
     @DrawableRes val icon: Int,
     @DrawableRes val selectedIcon: Int,
-    val label: String,
+    val labelKey: String,
     val scaleX: Float = 1f,
     val scaleY: Float = 1f,
-)
+) {
+    val label: String get() = OctoStrings.t(labelKey)
+}
 
 private val tabs = listOf(
-    Tab(OctoIcons.Home, OctoIcons.HomeSelected, "Home"),
-    Tab(OctoIcons.Search, OctoIcons.SearchSelected, "Search"),
-    Tab(OctoIcons.Library, OctoIcons.LibrarySelected, "Library", scaleX = 1.02f, scaleY = 1.10f),
-    Tab(OctoIcons.Settings, OctoIcons.SettingsSelected, "Settings"),
+    Tab(OctoIcons.Home, OctoIcons.HomeSelected, "nav.home"),
+    Tab(OctoIcons.Search, OctoIcons.SearchSelected, "nav.search"),
+    Tab(OctoIcons.Library, OctoIcons.LibrarySelected, "nav.library", scaleX = 1.02f, scaleY = 1.10f),
+    Tab(OctoIcons.Settings, OctoIcons.SettingsSelected, "nav.settings"),
 )
 
 val BarHeight = 56.dp
@@ -108,6 +118,9 @@ val BarHeight = 56.dp
 val BarBottomGap = 14.dp
 private val TabIconSize = 23.dp
 private val Gap = 10.dp
+
+@Composable
+fun barTop(): Dp = (if (LocalLookKit.current != null) materialDockHeight() else BarBottomGap + BarHeight) + LocalRemoteStripSpace.current
 
 // How often a progress ring round a small artwork steps while playing.
 const val RingStepMs = 1_000L
@@ -146,7 +159,46 @@ fun BottomBar(
     film: Color = GlazeTint,
     // The tabs carrying a small dot, by index, each with what it means.
     marks: Map<Int, String> = emptyMap(),
+    strip: (@Composable (Modifier) -> Unit)? = null,
 ) {
+    if (LocalLookKit.current != null) {
+        val shown = rememberPositionMs(now, positionMs, everyMs = RingStepMs)
+        val swipe = rememberBarSwipe(hasSong = now.trackId != null, actions)
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            strip?.invoke(Modifier.padding(start = 12.dp, end = 12.dp, bottom = StripGap).widthIn(max = 520.dp))
+            MaterialBar(
+                tabs.mapIndexed { index, tab -> MaterialTab(tab.icon, tab.selectedIcon, tab.label, marks[index]) },
+                selected,
+                now,
+                progress = { now.fractionAt(shown.longValue) },
+                actions,
+                artModifier,
+                gestures = swipe.gestures,
+                follow = swipe.follow,
+            )
+        }
+        return
+    }
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        strip?.invoke(Modifier.padding(start = 20.dp, end = 20.dp, bottom = StripGap).widthIn(max = 520.dp))
+        OctoBar(haze, selected, now, positionMs, playerShown, actions, artModifier, artShape, film, marks)
+    }
+}
+
+@Composable
+private fun OctoBar(
+    haze: HazeState,
+    selected: Int,
+    now: NowPlaying,
+    positionMs: () -> Long,
+    playerShown: Boolean,
+    actions: BarActions,
+    artModifier: Modifier,
+    artShape: Shape,
+    film: Color,
+    marks: Map<Int, String>,
+) {
+    val modifier: Modifier = Modifier
     val calm = LocalReduceMotion.current
     val target = if (playerShown) 1f else 0f
     val currentTarget = rememberUpdatedState(target)
@@ -193,7 +245,7 @@ fun BottomBar(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
                                             role = Role.Button,
-                                            onClickLabel = if (now.trackId != null) "Show the player controls" else null,
+                                            onClickLabel = if (now.trackId != null) OctoStrings.t("player.show_controls") else null,
                                             onClick = actions.onRoundButton,
                                         )
                                         .semantics {
@@ -275,7 +327,7 @@ private fun TabBar(
                             role = Role.Button,
                             onClick = actions.onShowTabs,
                         )
-                        .semantics { contentDescription = "Show tabs" }
+                        .semantics { contentDescription = OctoStrings.t("player.show_tabs") }
                 } else {
                     Modifier
                 },
@@ -469,7 +521,7 @@ private fun PlayerCapsule(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     role = Role.Button,
-                    onClickLabel = "Open player",
+                    onClickLabel = OctoStrings.t("player.open"),
                     onClick = actions.onOpenPlayer,
                 )
             } else {
@@ -520,16 +572,16 @@ private fun PlayerCapsule(
             }
             val live = now.live
             if (live == null) {
-                CapsuleButton(OctoIcons.Previous, "Previous", actions.onPrevious, clickable = enabled)
-                CapsuleButton(if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play, if (now.isPlaying) "Pause" else "Play", actions.onPlayPause, clickable = enabled)
-                CapsuleButton(OctoIcons.Next, "Next", actions.onNext, clickable = enabled)
+                CapsuleButton(OctoIcons.Previous, OctoStrings.t("player.previous"), actions.onPrevious, clickable = enabled)
+                CapsuleButton(if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play, OctoStrings.t(if (now.isPlaying) "player.pause" else "player.play"), actions.onPlayPause, clickable = enabled)
+                CapsuleButton(OctoIcons.Next, OctoStrings.t("player.next"), actions.onNext, clickable = enabled)
             } else {
                 // A station stops rather than pauses; Back and Next change
                 // station, while there is more than one to change to.
                 val lineup = live.lineup
-                if (lineup.shows) CapsuleButton(OctoIcons.Previous, "Previous station", actions.onPrevious, enabled = lineup.hasPrevious, clickable = enabled)
-                CapsuleButton(if (now.playWhenReady) LiveStopIcon else OctoIcons.Play, if (now.playWhenReady) "Stop" else "Play", actions.onPlayPause, clickable = enabled)
-                if (lineup.shows) CapsuleButton(OctoIcons.Next, "Next station", actions.onNext, enabled = lineup.hasNext, clickable = enabled)
+                if (lineup.shows) CapsuleButton(OctoIcons.Previous, OctoStrings.t("player.previous_station"), actions.onPrevious, enabled = lineup.hasPrevious, clickable = enabled)
+                CapsuleButton(if (now.playWhenReady) LiveStopIcon else OctoIcons.Play, OctoStrings.t(if (now.playWhenReady) "player.stop" else "player.play"), actions.onPlayPause, clickable = enabled)
+                if (lineup.shows) CapsuleButton(OctoIcons.Next, OctoStrings.t("player.next_station"), actions.onNext, enabled = lineup.hasNext, clickable = enabled)
             }
         }
     }

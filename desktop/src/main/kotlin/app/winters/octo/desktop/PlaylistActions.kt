@@ -106,7 +106,7 @@ fun AppState.playlistGone(id: String) {
 // The playlist as a list of playlists has it, for its menus: the sidebar's
 // entry, or one made from the page's own copy.
 fun PlaylistWithSongs.asPlaylist(): Playlist =
-    Playlist(id, name, comment, owner, public, songCount = entry.size, duration = entry.sumOf { it.duration }, coverArt = coverArt, changed = changed, readonly = readonly, octoList = octoList, octoNotice = octoNotice, octoCoverTitle = octoCoverTitle, octoFamily = octoFamily, octoFamilyCreatedBy = octoFamilyCreatedBy, octoFamilyMayRename = octoFamilyMayRename, octoFamilyMayDelete = octoFamilyMayDelete, octoUpkeep = octoUpkeep, octoImport = octoImport, octoUpkeepKind = octoUpkeepKind)
+    Playlist(id, name, comment, owner, public, songCount = entry.size, duration = entry.sumOf { it.duration }, coverArt = coverArt, changed = changed, readonly = readonly, octoList = octoList, octoNotice = octoNotice, octoCoverTitle = octoCoverTitle, octoFamily = octoFamily, octoFamilyCreatedBy = octoFamilyCreatedBy, octoFamilyMayRename = octoFamilyMayRename, octoFamilyMayDelete = octoFamilyMayDelete, octoUpkeep = octoUpkeep, octoImport = octoImport, octoSmart = octoSmart, octoUpkeepKind = octoUpkeepKind)
 
 // Why a reorder was not saved: another device changed the playlist since
 // its page read it, and a moved song is no longer in it.

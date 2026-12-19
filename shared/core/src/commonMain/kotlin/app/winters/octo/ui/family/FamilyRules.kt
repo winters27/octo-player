@@ -1,5 +1,6 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.OutsideAdd
 import app.winters.octo.server.OutsideMusic
 import app.winters.octo.subsonic.AddToLibrary
@@ -58,11 +59,7 @@ fun upgradeAllowed(me: FamilyMe?, mode: OutsideMusic): Boolean = mode.savesOutsi
 
 // Plain-language note when a playlist hides songs kept in a member's private
 // library because "Owner sees member libraries" is off.
-fun hiddenPersonalSongsNote(count: Int): String? = when {
-    count <= 0 -> null
-    count == 1 -> "1 song is in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include it."
-    else -> "$count songs are in a member's private library. Turn on \"Owner sees member libraries\" in Family settings to include them."
-}
+fun hiddenPersonalSongsNote(count: Int): String? = if (count <= 0) null else OctoStrings.pGrouped("family.rules.hidden_songs", count)
 
 // Whether "Remove from my library" can be offered at all: to a member the
 // family manages, whose own library sits beside the shared one.
@@ -81,7 +78,7 @@ fun offlineCopiesAllowed(me: FamilyMe?): Boolean = me?.abilities?.offlineCopies 
 // One quality in the request sheet, held back when it is above the account's limit.
 data class QualityChoice(val quality: RequestQuality, val enabled: Boolean) {
     val label: String get() = qualityLabel(quality)
-    val detail: String get() = if (enabled) qualityDetail(quality) else "Not on your plan"
+    val detail: String get() = if (enabled) qualityDetail(quality) else OctoStrings.t("family.quality.not_on_plan")
 }
 
 // Everything the request sheet shows, from the account's abilities.
@@ -114,12 +111,12 @@ fun requestSheet(me: FamilyMe): RequestSheet {
         initial = choices.first { it.enabled }.quality,
         quotaLine = when {
             limit <= 0 -> null
-            left == 0 -> "You have used all ${plural(limit, "request")} this week. Songs the family already has can still be added."
-            else -> "$left of ${plural(limit, "request")} left this week"
+            left == 0 -> OctoStrings.pGrouped("family.request.quota_used", limit)
+            else -> OctoStrings.pGrouped("family.request.quota_left", limit, "left" to grouped(left))
         },
         quotaUsed = limit > 0 && left == 0,
         // Songs that go to the shared library never fill their own.
         storageLine = if (!can.musicGoesToShared && storageFull(me.storageUsedBytes, can.storageLimitGb)) storageFullLine(me.storageUsedBytes, can.storageLimitGb) else null,
-        approvalLine = if (can.autoApprove) "Approved right away" else "Waits for approval",
+        approvalLine = if (can.autoApprove) OctoStrings.t("family.request.auto_approved") else OctoStrings.t("family.request.waits_for_approval"),
     )
 }

@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.pages
 
+import app.winters.octo.i18n.OctoStrings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -241,7 +242,7 @@ private fun joinAnswer(outcome: JoinOutcome, join: CheckClient, addresses: List<
         form.askForCertificate()
         return JoinOutcome.Untrusted(addresses.first().host)
     }
-    if (outcome is JoinOutcome.Untrusted) form.result = false to "This server's certificate is not trusted."
+    if (outcome is JoinOutcome.Untrusted) form.result = false to OctoStrings.t("join.desktop.untrusted")
     return outcome
 }
 
@@ -261,7 +262,7 @@ private fun handOverAnswer(received: HandOverResult, join: CheckClient, addresse
 // any other in the browser (an Octo server's family page, which hands it
 // on to Octo).
 fun AppState.openJoinLink(url: String) {
-    val link = if (url.startsWith("octo:", ignoreCase = true)) parseFamilyLink(url) else null
+    val link = if (url.substringBefore(':', "").equals(OCTO_SCHEME, ignoreCase = true)) parseFamilyLink(url) else null
     if (link != null) openFamilyLink(link) else openInBrowser(url, os)
 }
 
@@ -287,7 +288,7 @@ fun AppState.openFamilyLink(link: FamilyLink) {
         open?.noteLink(SignInWords.LINK_WHILE_SIGN_IN_OPEN)
         notice = SignInWords.LINK_WHILE_SIGN_IN_OPEN
         noticeDetail = null
-        noticeAction = NoticeAction(SignInWords.LINK_WHILE_SIGN_IN_OPEN, "Use it") { openFamilyLink(link) }
+        noticeAction = NoticeAction(SignInWords.LINK_WHILE_SIGN_IN_OPEN, OctoStrings.t("join.desktop.use_it")) { openFamilyLink(link) }
         return
     }
     // Nothing of the server in use is filled in but its certificate, which a
@@ -388,9 +389,9 @@ private fun ColumnScope.LinkSheet(app: AppState, form: SignInForm, close: () -> 
     }
     FormSheetTitle(
         when {
-            form.invite != null -> "Join a family"
-            form.handOver != null -> "Signing in from your other device"
-            else -> "Sign in"
+            form.invite != null -> OctoStrings.t("join.desktop.title")
+            form.handOver != null -> OctoStrings.t("signin.desktop.handover_title")
+            else -> OctoStrings.t("signin.desktop.sign_in")
         },
     )
     CompositionLocalProvider(LocalCalloutHost provides host) {
@@ -416,8 +417,8 @@ private fun ColumnScope.LinkSheet(app: AppState, form: SignInForm, close: () -> 
 internal fun JoinNote(form: SignInForm) {
     val invite = form.invite
     when {
-        invite != null -> FormNote("You're invited to ${shownServer(invite.server)}. Choose your name and a password. Your login then works in Octo and any other music app.")
-        form.handOver != null -> FormNote("On your other device, choose Allow when it asks about this computer.")
+        invite != null -> FormNote(OctoStrings.t("join.desktop.invited", "server" to shownServer(invite.server)))
+        form.handOver != null -> FormNote(OctoStrings.t("signin.desktop.choose_allow"))
     }
 }
 
@@ -425,7 +426,7 @@ internal fun JoinNote(form: SignInForm) {
 // failed.
 private fun handOverWords(form: SignInForm, link: FamilyHandOverLink): String {
     val host = shownServer(link.server)
-    return form.handOverStep ?: if (form.result?.first == false) "Not signed in to $host yet" else "Ready to sign in to $host"
+    return form.handOverStep ?: if (form.result?.first == false) OctoStrings.t("signin.desktop.not_signed_in", "server" to host) else OctoStrings.t("signin.desktop.ready", "server" to host)
 }
 
 // A family link's own joined rows, under the address on the page: signing
@@ -446,7 +447,7 @@ internal fun JoinRows(form: SignInForm, go: () -> Unit) {
             form.inviteName = it
             form.result = null
         },
-        placeholder = "As the family sees you",
+        placeholder = OctoStrings.t("join.desktop.name_hint"),
         onSubmit = go,
     )
     JoinedDivider()
@@ -459,7 +460,7 @@ internal fun JoinRows(form: SignInForm, go: () -> Unit) {
             form.invitePassword = it
             form.result = null
         },
-        placeholder = "At least $MIN_PASSWORD characters",
+        placeholder = OctoStrings.p("join.desktop.password_hint", MIN_PASSWORD),
         secret = true,
         onSubmit = go,
     )
@@ -472,7 +473,7 @@ internal fun JoinRows(form: SignInForm, go: () -> Unit) {
             form.inviteAgain = it
             form.result = null
         },
-        placeholder = "The same password",
+        placeholder = OctoStrings.t("join.desktop.again_hint"),
         secret = true,
         onSubmit = go,
     )
@@ -503,15 +504,17 @@ private fun ColumnScope.LinkFooter(form: SignInForm, go: () -> Unit, onLeave: ()
     ResultLine(form)
     LinkNote(form)
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-        GlazeCapsule(null, "Cancel", if (invite != null) onClose else onLeave, enabled = !form.committing && (invite == null || form.signedUp == null), height = ControlHeight.L)
+        GlazeCapsule(null, OctoStrings.t("action.cancel"), if (invite != null) onClose else onLeave, enabled = !form.committing && (invite == null || form.signedUp == null), height = ControlHeight.L)
         when {
-            invite != null -> AccentButton("Sign up", go, Modifier.widthIn(min = 150.dp), enabled = form.inviteReady && !held, loading = form.busy, size = ButtonSize.Medium)
-            handOver != null -> if (!form.busy) AccentButton("Try again", go, Modifier.widthIn(min = 150.dp), enabled = !held, size = ButtonSize.Medium)
-            else -> AccentButton("Sign in", go, Modifier.widthIn(min = 150.dp), enabled = form.ready && !held, loading = form.busy, size = ButtonSize.Medium)
+            invite != null -> AccentButton(OctoStrings.t("join.desktop.sign_up"), go, Modifier.widthIn(min = 150.dp), enabled = form.inviteReady && !held, loading = form.busy, size = ButtonSize.Medium)
+            handOver != null -> if (!form.busy) AccentButton(OctoStrings.t("signin.desktop.try_again"), go, Modifier.widthIn(min = 150.dp), enabled = !held, size = ButtonSize.Medium)
+            else -> AccentButton(OctoStrings.t("signin.desktop.sign_in"), go, Modifier.widthIn(min = 150.dp), enabled = form.ready && !held, loading = form.busy, size = ButtonSize.Medium)
         }
     }
     if (invite != null) {
         // Its words, not its hover pill, end on the buttons' right edge.
-        TextAction("Sign in with a password instead", onLeave, Modifier.align(Alignment.End).offset(x = Space.L), enabled = !form.committing)
+        TextAction(OctoStrings.t("join.desktop.password_instead"), onLeave, Modifier.align(Alignment.End).offset(x = Space.L), enabled = !form.committing)
     }
 }
+
+private const val OCTO_SCHEME = "octo"

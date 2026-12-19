@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.ui
 
 import app.winters.octo.design.OctoDuration
+import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.design.octoTween
 import app.winters.octo.design.motionScale
 import androidx.compose.ui.draw.alpha
@@ -56,6 +57,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.rememberUpdatedState
@@ -83,7 +85,9 @@ import app.winters.octo.design.MenuFrost
 import app.winters.octo.design.MenuBack
 import app.winters.octo.design.MenuRow
 import app.winters.octo.design.MenuSeparator
+import app.winters.octo.design.BarPopupGap
 import app.winters.octo.design.MenuShape
+import app.winters.octo.design.clearOfBar
 import app.winters.octo.design.MenuTitle
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
@@ -175,9 +179,17 @@ fun PlayerBar(app: AppState, backdrop: HazeState?, modifier: Modifier = Modifier
     // Songs dragged here go to the end of the queue; the player lights
     // while they are held over it.
     val over = isDropOver(PlayerDrop)
-    FloatingGlaze(backdrop, modifier.dropTarget(PlayerDrop, "Add to the queue", layer = 1) { app.addToQueue(it) }, shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
+    DisposableEffect(Unit) { onDispose { app.playerBarBounds = null } }
+    FloatingGlaze(backdrop, modifier.graphicsLayer().onGloballyPositioned { app.playerBarBounds = it.windowRect() }.dropTarget(PlayerDrop, "Add to the queue", layer = 1) { app.addToQueue(it) }, shape = MenuShape, film = IslandFilm, frost = IslandFrost, saturation = IslandSaturation, halo = true, seesAll = true) {
         if (over) Box(Modifier.matchParentSize().background(DropLit, MenuShape))
-        Row(Modifier.fillMaxSize().padding(horizontal = Space.L), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
+        val target by app.connect.target.collectAsState()
+        val remote by app.connect.remoteNow.collectAsState()
+        val controlled = remote
+        if (target != null && controlled != null) {
+            RemoteBarContent(app, controlled, compact)
+            return@FloatingGlaze
+        }
+        Row(Modifier.fillMaxSize().graphicsLayer().padding(horizontal = Space.L), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
             val live = state.live
             OctoTooltip(if (song != null) "Open the player" else "") {
                 val thumb = Modifier
@@ -223,7 +235,7 @@ private fun SongZone(app: AppState, song: Song?) {
         // Far enough apart that the title and the artist are two targets.
         Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Space.Xs)) {
             if (song == null) {
-                Txt("Nothing playing", DesktopType.emphasis, OctoColors.TextMuted)
+                Txt(idleBarWords(app) ?: LocalOctoStrings.current["player.nothing_playing"], DesktopType.emphasis, OctoColors.TextMuted)
             } else {
                 val album = song.albumId?.takeIf(String::isNotBlank)
                 MarkedTitle(song, DesktopType.emphasis) { title ->
@@ -340,7 +352,7 @@ private fun ProgressLine(app: AppState, state: PlayerState) {
             fraction = { if (duration > 0) position.value.toFloat() / duration else 0f },
             onSeek = ::performSeek,
             // The arrow keys move it five seconds; a screen reader hears where it is.
-            modifier = Modifier.weight(1f).onSizeChanged { lineLength = it.width.toFloat() }.adjustable(
+            modifier = Modifier.weight(1f).graphicsLayer().onSizeChanged { lineLength = it.width.toFloat() }.adjustable(
                 "Song position",
                 { if (duration > 0) position.value.toFloat() / duration else 0f },
                 ::performSeek,
@@ -365,7 +377,7 @@ private fun ProgressElapsedText(position: State<Long>, duration: Long, scrubbing
             (ms / 1000).toInt()
         }
     }
-    Txt(lengthText(second).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth))
+    Txt(lengthText(second).ifEmpty { "0:00" }, TimeStyle, OctoColors.TextMuted, Modifier.width(TimeWidth).graphicsLayer())
 }
 
 @Composable
@@ -386,6 +398,7 @@ private fun ProgressEndText(app: AppState, position: State<Long>, duration: Long
         Modifier
             .width(TimeWidth)
             .heightIn(min = Focus.MinTarget)
+            .graphicsLayer()
             .tooltipTarget(tip)
             .clickable(role = Role.Button) { app.updateFrame { it.copy(showTimeLeft = !it.showTimeLeft) } }
             .semantics { contentDescription = if (left) "Time left, $end. Show the length instead" else "Length, $end. Show the time left instead" },
@@ -422,7 +435,8 @@ private fun UtilityZone(app: AppState, state: PlayerState, compact: Boolean = fa
                 filledWhenOn = true,
             )
         }
-        VolumeButton(app, state.volume)
+        VolumeButton(app, state.volume, state.muted)
+        DevicesButton(app)
         MoreButton(app, state, compact)
     }
 }
@@ -438,7 +452,7 @@ private fun MoreButton(app: AppState, state: PlayerState, compact: Boolean) {
     val timing = sleep != SleepState.Off
     Box(Modifier.onGloballyPositioned { anchor = it.windowRect() }) {
         IconAction(OctoIcons.More, if (timing) "More (sleep timer: ${sleepSummary(sleep)})" else "More", {
-            app.popups.showUnder(anchor, width = FrameSize.Menu) { close -> MoreMenu(app, close, compact) }
+            app.popups.showUnder(anchor.clearOfBar(app.barBlock), width = FrameSize.Menu, gap = BarPopupGap) { close -> MoreMenu(app, close, compact) }
         }, size = ControlHeight.M, iconSize = IconSize.Toolbar, active = timing || state.stopAfterCurrent)
     }
 }
@@ -679,22 +693,21 @@ private fun outputIcon(name: String?): ImageVector {
 // opens a line to drag and Mute.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun VolumeButton(app: AppState, volume: Float) {
+private fun VolumeButton(app: AppState, volume: Float, muted: Boolean) {
     var anchor by remember { mutableStateOf(IntRect.Zero) }
-    // The volume before muting, to go back to.
-    val before = remember { mutableFloatStateOf(0.8f) }
+    val silent = muted || volume <= 0f
     Box(
         Modifier
             .onGloballyPositioned { anchor = it.windowRect() }
             .onPointerEvent(PointerEventType.Scroll) { event ->
                 val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                if (dy != 0f) app.setVolume(app.player.state.value.volume - dy * 0.05f)
+                if (dy != 0f) app.stepVolume(-dy * 0.05f)
             },
     ) {
         IconAction(
-            if (volume <= 0.001f) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
-            "Volume ${(volume * 100).roundToInt()}%",
-            { app.popups.showUnder(anchor, width = FrameSize.Menu) { _ -> VolumeMenu(app, before) } },
+            if (silent) OctoIcons.VolumeDown else OctoIcons.VolumeUp,
+            if (silent) LocalOctoStrings.current["player.volume_muted"] else "Volume ${(volume * 100).roundToInt()}%",
+            { app.popups.showUnder(anchor.clearOfBar(app.barBlock), width = FrameSize.Menu, gap = BarPopupGap) { _ -> VolumeMenu(app) } },
             size = ControlHeight.M,
             iconSize = IconSize.Toolbar,
         )
@@ -702,29 +715,21 @@ private fun VolumeButton(app: AppState, volume: Float) {
 }
 
 @Composable
-private fun ColumnScope.VolumeMenu(app: AppState, before: MutableFloatState) {
+private fun ColumnScope.VolumeMenu(app: AppState) {
     val now by app.player.state.collectAsState()
-    val volume = now.volume
-    val muted = volume <= 0.001f
-    MenuTitle("Volume ${(volume * 100).roundToInt()}%")
+    val silent = now.muted || now.volume <= 0f
+    MenuTitle(if (silent) LocalOctoStrings.current["player.muted"] else "Volume ${(now.volume * 100).roundToInt()}%")
     LineSlider(
-        fraction = { app.player.state.value.volume },
+        fraction = { app.player.state.value.let { if (it.muted) 0f else it.volume } },
         onSeek = app::setVolume,
         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.L, vertical = Space.M),
         live = true,
         label = "Volume",
     )
     MenuRow(
-        if (muted) "Unmute" else "Mute",
-        {
-            if (muted) {
-                app.setVolume(before.floatValue.takeIf { it > 0.01f } ?: 0.8f)
-            } else {
-                before.floatValue = volume
-                app.setVolume(0f)
-            }
-        },
-        if (muted) OctoIcons.VolumeUp else OctoIcons.VolumeDown,
+        if (silent) "Unmute" else "Mute",
+        { app.setMuted(!silent) },
+        if (silent) OctoIcons.VolumeUp else OctoIcons.VolumeDown,
     )
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// A choice kept by its name. Reading a name nothing answers to gives the choice's default.
 public protocol StoredChoice: CaseIterable, Sendable, Equatable {
@@ -301,11 +302,11 @@ public func radioDiscoveryLabel(_ percent: Int) -> String {
 public func radioDiscoverySummary(_ percent: Int, libraryOnly: Bool) -> String {
     let p = libraryOnly ? 0 : clampDiscoveryPercent(percent)
     switch p {
-    case 0: return "Song radio from your library"
-    case 50: return "Song radio balanced (50%)"
-    case 75: return "Song radio discovery (75%)"
-    case 100: return "Song radio all new (100%)"
-    default: return "Song radio \(p)% new"
+    case 0: return OctoStrings.t("radio.summary_library")
+    case 50: return OctoStrings.t("radio.summary_balanced")
+    case 75: return OctoStrings.t("radio.summary_discovery")
+    case 100: return OctoStrings.t("radio.summary_all_new")
+    default: return OctoStrings.t("radio.summary_percent", ["percent": String(p)])
     }
 }
 
@@ -749,10 +750,15 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     public var resumeWired = false
     public var resumeBluetooth = false
     public var resumeAlways = false
+    public var resumeWindow: ResumeWindow = .min10
     public var ambient = AmbientPrefs()
     public var reduceMotion = false
     public var castRenderers = true
     public var castKeepPlaying = false
+    /// Octo Connect: control playback across the person's devices on this server.
+    public var remoteControl = true
+    /// Music here stops when play is pressed on another of the person's devices.
+    public var remotePauseElsewhere = true
     /// The person's Library songs only. Read through `libraryOnly(_:)`, which a server with songs
     /// found online off also turns on.
     public var libraryOnlyChoice = false
@@ -771,6 +777,8 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     public var themeDark: ThemeChoice = .octo
     /// Whether the theme follows the phone's light or dark mode.
     public var themeMatch = false
+    /// The app language code ("system", "en", "ru").
+    public var language: String = AppLanguage.system.code
 
     public init() {}
 
@@ -822,7 +830,11 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         held.pitchSemitones = pitchSemitones.clamped(to: -Pace.pitchRangeSemitones...Pace.pitchRangeSemitones)
         held.radioDiscoveryPercent = clampDiscoveryPercent(radioDiscoveryPercent)
         held.radioDiscovery = legacyRadioDiscoveryMirror(held.radioDiscoveryPercent)
+        let resolvedResume = effectiveResumeWindow(self)
+        held.resumeWindow = resolvedResume
+        held.resumeAlways = resolvedResume == .always
         held.themes = themeSettings(theme.storedName, themeLight.storedName, themeDark.storedName, themeMatch)
+        held.language = AppLanguage.fromCode(language).code
         return held
     }
 
@@ -831,8 +843,8 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
     enum CodingKeys: String, CodingKey {
         case liveBackground, background, crossfadeSeconds, crossfadeCurve, filterSweeps, matchTempo, lyricsOnline,
              speed, keepPitch, pitchSemitones, skipSilence, autoplay, radioDiscoveryPercent, radioDiscovery, radioAdventure, radioVariety, radioFavorites,
-             resumeWired, resumeBluetooth, resumeAlways, ambient, reduceMotion, castRenderers, castKeepPlaying, swipeAction, accent, glassTint,
-             animatedArt, theme, themeLight, themeDark, themeMatch
+             resumeWired, resumeBluetooth, resumeAlways, resumeWindow, ambient, reduceMotion, castRenderers, castKeepPlaying, swipeAction, accent, glassTint,
+             animatedArt, theme, themeLight, themeDark, themeMatch, language, remoteControl, remotePauseElsewhere
         case libraryOnlyChoice = "libraryOnly"
     }
 
@@ -861,11 +873,17 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         radioFavorites = c.value(.radioFavorites, or: d.radioFavorites)
         resumeWired = c.value(.resumeWired, or: d.resumeWired)
         resumeBluetooth = c.value(.resumeBluetooth, or: d.resumeBluetooth)
-        resumeAlways = c.value(.resumeAlways, or: d.resumeAlways)
+        let rawResumeWindow: String? = (try? c.decodeIfPresent(String.self, forKey: .resumeWindow)) ?? nil
+        let rawResumeAlways: Bool? = (try? c.decodeIfPresent(Bool.self, forKey: .resumeAlways)) ?? nil
+        let resolvedResume = resolveResumeWindow(rawWindow: rawResumeWindow, rawLegacyAlways: rawResumeAlways)
+        resumeWindow = resolvedResume
+        resumeAlways = resolvedResume == .always
         ambient = c.value(.ambient, or: d.ambient)
         reduceMotion = c.value(.reduceMotion, or: d.reduceMotion)
         castRenderers = c.value(.castRenderers, or: d.castRenderers)
         castKeepPlaying = c.value(.castKeepPlaying, or: d.castKeepPlaying)
+        remoteControl = c.value(.remoteControl, or: d.remoteControl)
+        remotePauseElsewhere = c.value(.remotePauseElsewhere, or: d.remotePauseElsewhere)
         libraryOnlyChoice = c.value(.libraryOnlyChoice, or: d.libraryOnlyChoice)
         swipeAction = c.choice(.swipeAction, or: d.swipeAction)
         accent = c.choice(.accent, or: d.accent)
@@ -873,6 +891,7 @@ public struct PlayerPrefs: Sendable, Equatable, Codable {
         animatedArt = c.choice(.animatedArt, or: d.animatedArt)
         func name(_ key: CodingKeys) -> String? { (try? c.decodeIfPresent(String.self, forKey: key)) ?? nil }
         themes = themeSettings(name(.theme), name(.themeLight), name(.themeDark), c.value(.themeMatch, or: d.themeMatch))
+        language = AppLanguage.fromCode(name(.language)).code
     }
 }
 
@@ -922,15 +941,15 @@ public enum PlaylistCoverStyle: String, StoredChoice, Codable {
 
     public var label: String {
         switch self {
-        case .designed: "Designed"
-        case .mosaic: "Album mosaic"
+        case .designed: OctoStrings.t("covers.designed")
+        case .mosaic: OctoStrings.t("covers.mosaic")
         }
     }
 
     public var help: String {
         switch self {
-        case .designed: "Each playlist's name on painted artwork picked by its music. Easy to tell apart at a glance, even in a long list."
-        case .mosaic: "The covers of the first albums on it. Handy when you know a playlist by its music."
+        case .designed: OctoStrings.t("covers.designed_help")
+        case .mosaic: OctoStrings.t("covers.mosaic_help")
         }
     }
 }

@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.ui
 
 import app.winters.octo.catalog.isExplicit
+import app.winters.octo.i18n.LocalOctoStrings
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -9,6 +10,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.focused
 import javax.accessibility.AccessibleRole
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -181,7 +183,7 @@ fun OmniField(app: AppState, modifier: Modifier = Modifier, active: Boolean = tr
                 box.highlight = 0
             },
             Modifier.fillMaxWidth().height(RowHeight.Nav),
-            placeholder = "Search",
+            placeholder = LocalOctoStrings.current["search.placeholder"],
             icon = OctoIcons.Search,
             focusRequester = if (pageShown) app.searchFocus else null,
             onEscape = { model.type("") },
@@ -245,7 +247,7 @@ fun OmniPanel(app: AppState, backdrop: HazeState, modifier: Modifier = Modifier)
     }
     // The menus' floating glass: the window's colours frosted behind a dark
     // film, so the page under it never shows through.
-    FloatingGlaze(backdrop, modifier, shape = MenuShape, film = MenuFilm, frost = MenuFrost, halo = true) {
+    FloatingGlaze(backdrop, modifier.graphicsLayer(), shape = MenuShape, film = MenuFilm, frost = MenuFrost, halo = true) {
     Column(Modifier.fillMaxWidth().padding(vertical = Space.S)) {
         val loading = model.state is SearchState.Looking && box.lastFound == null
         when {

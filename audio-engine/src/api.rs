@@ -227,6 +227,7 @@ pub enum EngineEvent {
         kind: ErrorKind,
         message: String,
         item_id: Option<String>,
+        retry_after_secs: Option<u64>,
     },
     /// Output moved to another device, or the device list changed under it.
     /// `format` is what the device's stream runs at.

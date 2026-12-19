@@ -1,5 +1,6 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.FamilyLinkChoices
 import java.time.Instant
 
@@ -15,7 +16,7 @@ data class InviteSheet(
     val username: String,
     val url: String?,
     val loading: Boolean = false,
-    val error: String? = null,
+    val failed: Boolean = false,
     // The invite's two links, when the server gives them.
     val links: FamilyLinkChoices? = null,
     val anywhereAvailable: Boolean = true,
@@ -25,13 +26,24 @@ data class InviteSheet(
     val awayAllowed: Boolean = true,
     // A reset: the member had a password, which no longer works.
     val reset: Boolean = false,
+    val days: Int = INVITE_DAYS,
+    val id: Int = 0,
 ) {
-    val title: String get() = if (reset) "New sign-in link for $name" else "Invite $name"
+    val title: String
+        get() = if (reset) OctoStrings.t("family.invite.title_reset", "name" to name) else OctoStrings.t("family.invite.title", "name" to name)
+
+    val subtitle: String get() = inviteLifetime(days)
+
+    val error: String? get() = if (failed) LINK_FAILED else null
+
+    val next: String get() = inviteNext(name, reset)
 
     val options: LinkOptions get() = inviteLinkOptions(url, links, anywhereAvailable, homeOnly, awayAllowed)
 
     override fun toString() = "InviteSheet(name=$name, loading=$loading, reset=$reset)"
 }
+
+const val INVITE_DAYS = 7
 
 // When `expires` (an ISO time) falls, in milliseconds, or null without one.
 fun expiresAtMs(expires: String?): Long? = expires?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
@@ -49,9 +61,9 @@ fun minutesSeconds(seconds: Long): String = "${seconds / 60}:${(seconds % 60).to
 // The header's line under the title: "Works once · expires in 1:42", or
 // without an expiry "Works once". At the end a new code is on its way.
 fun countdownLine(seconds: Long?): String = when {
-    seconds == null -> "Works once"
-    seconds <= 0 -> "Works once · getting a new code"
-    else -> "Works once · expires in ${minutesSeconds(seconds)}"
+    seconds == null -> OctoStrings.t("family.handover.works_once")
+    seconds <= 0 -> OctoStrings.t("family.handover.works_once_renewing")
+    else -> OctoStrings.t("family.handover.works_once_expires", "time" to minutesSeconds(seconds))
 }
 
 // Under 30 seconds the countdown shows in the warning color.
@@ -61,8 +73,8 @@ fun countdownWarns(seconds: Long?): Boolean = seconds != null && seconds < 30
 // so it is not read every second.
 fun countdownAnnouncement(seconds: Long?): String? = when {
     seconds == null -> null
-    seconds <= 0 -> "This code expired. Getting a new one."
-    seconds <= 30 -> "Thirty seconds left"
+    seconds <= 0 -> OctoStrings.t("family.handover.code_expired")
+    seconds <= 30 -> OctoStrings.t("family.handover.thirty_seconds")
     else -> null
 }
 
@@ -101,38 +113,80 @@ fun shownServer(server: String): String = server.substringAfter("://").removeSuf
 fun linkServer(url: String): String? =
     url.substringBefore('#').substringBefore("/family/").removeSuffix("/").takeIf { it.contains("://") }
 
-const val INVITE_SUBTITLE = "The link works once and expires in 7 days"
+val INVITE_SUBTITLE: String get() = inviteLifetime(INVITE_DAYS)
 
-fun inviteCaption(name: String): String = "$name scans this with their phone"
+fun inviteLifetime(days: Int): String = OctoStrings.pGrouped("family.invite.lifetime", days)
 
-fun inviteNext(name: String): String = "$name picks a password, then signs in on any app."
+fun inviteCaption(name: String): String = OctoStrings.t("family.invite.scans", "name" to name)
 
-const val SEND_NEW_LINK = "Send a new link"
-const val COPIED = "Copied"
-const val LINK_FAILED = "Couldn't make a new link. Try again."
-const val TRY_AGAIN = "Try again"
-const val MORE_BELOW = "More below"
-const val MAKE_NEW_CODE = "Make a new code"
-const val STILL_THERE = "Still there?"
-const val NEW_CODE = "New code"
-const val RENEW_FAILED = "Couldn't get a new code. Trying again."
+fun inviteNext(name: String, reset: Boolean = false): String =
+    if (reset) OctoStrings.t("family.invite.next_reset", "name" to name) else OctoStrings.t("family.invite.next_join", "name" to name)
+
+fun inviteHereTitle(name: String): String = OctoStrings.t("family.invite.here", "name" to name)
+
+fun inviteElsewhereTitle(name: String): String = OctoStrings.t("family.invite.elsewhere", "name" to name)
+
+val SEND_IN_A_MESSAGE: String get() = OctoStrings.t("family.invite.send_message")
+
+fun inviteReachQuestion(name: String): String = OctoStrings.t("family.invite.away_question", "name" to name)
+
+fun inviteReachLabel(reach: LinkReach): String = when (reach) {
+    LinkReach.Anywhere -> OctoStrings.t("family.invite.anywhere")
+    LinkReach.Home -> OctoStrings.t("family.invite.only_home")
+}
+
+fun inviteHomeLine(name: String): String = OctoStrings.t("family.invite.home_address", "name" to name)
+
+data class FarPanel(val title: String, val line: String, val setAddressFirst: Boolean = false)
+
+fun farPanel(name: String, options: LinkOptions, reach: LinkReach): FarPanel {
+    val homeOnly = options.home != null && options.linkFor(reach) == options.home
+    return when {
+        !homeOnly -> FarPanel(inviteElsewhereTitle(name), SEND_IN_A_MESSAGE)
+        !options.awayAllowed -> FarPanel(OctoStrings.t("family.invite.send_to", "name" to name), OctoStrings.t("family.invite.home_only_member", "name" to name))
+        options.choosable && options.anywhereAvailable ->
+            FarPanel(OctoStrings.t("family.invite.send_to", "name" to name), OctoStrings.t("family.invite.home_wifi_pick"))
+        else -> FarPanel(OctoStrings.t("family.invite.send_to", "name" to name), OctoStrings.t("family.invite.home_wifi"), setAddressFirst = true)
+    }
+}
+
+val SEND_NEW_LINK: String get() = OctoStrings.t("family.invite.new_link")
+val COPIED: String get() = OctoStrings.t("family.invite.copied")
+val LINK_FAILED: String get() = OctoStrings.t("family.invite.link_failed")
+val TRY_AGAIN: String get() = OctoStrings.t("family.common.try_again")
+val MORE_BELOW: String get() = OctoStrings.t("family.common.more_below")
+val MAKE_NEW_CODE: String get() = OctoStrings.t("family.handover.make_new_code")
+val STILL_THERE: String get() = OctoStrings.t("family.handover.still_there")
+val NEW_CODE: String get() = OctoStrings.t("family.handover.new_code")
+val RENEW_FAILED: String get() = OctoStrings.t("family.handover.renew_failed")
 
 // Which of a link's two forms shows: through the server's outside address,
 // which works anywhere, or through its home address.
-enum class LinkReach(val label: String) {
-    Anywhere("Anywhere"),
-    Home("At home"),
+enum class LinkReach {
+    Anywhere,
+    Home,
+    ;
+
+    val label: String
+        get() = when (this) {
+            Anywhere -> OctoStrings.t("family.reach.anywhere")
+            Home -> OctoStrings.t("family.reach.home")
+        }
 }
 
 // The question over the two choices: the new device is one's own, or
 // someone else's.
-fun reachQuestion(own: Boolean): String = if (own) "Where will you use it?" else "Where will they use it?"
+fun reachQuestion(own: Boolean): String = if (own) OctoStrings.t("family.reach.question_own") else OctoStrings.t("family.reach.question_other")
 
 // The line under the choices: which address the link goes through.
 fun reachLine(reach: LinkReach, options: LinkOptions): String? {
     val link = options.linkFor(reach) ?: return null
     val server = linkServer(link) ?: return null
-    return if (reach == LinkReach.Home && options.home != null) "Uses your home network (${shownServer(server)})" else "Uses ${originOf(server)}"
+    return if (reach == LinkReach.Home && options.home != null) {
+        OctoStrings.t("family.reach.uses_home", "host" to shownServer(server))
+    } else {
+        OctoStrings.t("family.reach.uses", "address" to originOf(server))
+    }
 }
 
 // An address's scheme and host, without a path: "https://music.example.com".
@@ -176,15 +230,15 @@ fun inviteLinkOptions(url: String?, choices: FamilyLinkChoices?, anywhereAvailab
 }
 
 // In place of a QR code when the outside address is missing.
-const val SET_OUTSIDE_FIRST = "Set your outside address first"
-const val ASK_OWNER_OUTSIDE = "Ask your family owner to set an outside address"
-const val OPEN_STATUS = "Open the Status page"
+val SET_OUTSIDE_FIRST: String get() = OctoStrings.t("family.invite.set_address_first")
+val ASK_OWNER_OUTSIDE: String get() = OctoStrings.t("family.invite.ask_owner_address")
+val OPEN_STATUS: String get() = OctoStrings.t("family.invite.open_status")
 
 // The dashboard's Status page, where the owner sets the outside address.
 fun dashboardStatusPage(server: String): String = "${server.trim().removeSuffix("/")}/admin/#status"
 
-const val ALLOW_AWAY = "Allow listening away from home"
-const val ALLOW_AWAY_LINE = "Off keeps them to your home network; their links work only there."
+val ALLOW_AWAY: String get() = OctoStrings.t("family.add.allow_away")
+val ALLOW_AWAY_LINE: String get() = OctoStrings.t("family.add.allow_away_line")
 
 // How long "Copied" shows after a copy, and "New code" after a renewal.
 const val COPIED_MS = 2_000L
@@ -198,46 +252,46 @@ fun loginSteps(server: String, username: String): List<AppSteps> = listOf(
     AppSteps(
         "Octo",
         listOf(
-            "Open Octo and choose Sign in.",
-            "Type $server as the server and $username as the username.",
-            "Type your password and sign in.",
+            OctoStrings.t("family.login.octo_step_open"),
+            OctoStrings.t("family.login.octo_step_type", "server" to server, "username" to username),
+            OctoStrings.t("family.login.octo_step_password"),
         ),
     ),
     AppSteps(
         "Symfonium",
         listOf(
-            "Open Settings, then Media providers, then Add media provider, and pick Subsonic.",
-            "Type $server as the server address and $username as the username.",
-            "Type your password, then tap Test and Save.",
+            OctoStrings.t("family.login.symfonium_step_open"),
+            OctoStrings.t("family.login.symfonium_step_type", "server" to server, "username" to username),
+            OctoStrings.t("family.login.symfonium_step_password"),
         ),
     ),
     AppSteps(
         "Feishin",
         listOf(
-            "Choose Add server and pick Subsonic (or Navidrome).",
-            "Type $server as the URL and $username as the username.",
-            "Type your password and save.",
+            OctoStrings.t("family.login.feishin_step_open"),
+            OctoStrings.t("family.login.feishin_step_type", "server" to server, "username" to username),
+            OctoStrings.t("family.login.feishin_step_password"),
         ),
     ),
     AppSteps(
         "Amperfy",
         listOf(
-            "On the login screen, type $server as the server URL.",
-            "Type $username as the username and your password, then log in.",
+            OctoStrings.t("family.login.amperfy_step_server", "server" to server),
+            OctoStrings.t("family.login.amperfy_step_login", "username" to username),
         ),
     ),
     AppSteps(
         "Substreamer",
         listOf(
-            "Choose Add server, then Subsonic.",
-            "Type $server, $username and your password, then connect.",
+            OctoStrings.t("family.login.substreamer_step_open"),
+            OctoStrings.t("family.login.substreamer_step_type", "server" to server, "username" to username),
         ),
     ),
     AppSteps(
         "Tempo",
         listOf(
-            "On the login screen, type $server as the server and $username as the username.",
-            "Type your password and log in.",
+            OctoStrings.t("family.login.tempo_step_type", "server" to server, "username" to username),
+            OctoStrings.t("family.login.tempo_step_password"),
         ),
     ),
 )

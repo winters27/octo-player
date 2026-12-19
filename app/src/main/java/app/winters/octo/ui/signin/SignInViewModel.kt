@@ -9,6 +9,7 @@ import app.winters.octo.connection.ConnectionSettings
 import app.winters.octo.connection.GatewayDraft
 import app.winters.octo.connection.GatewayFormState
 import app.winters.octo.connection.GatewayWords
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.connection.HeaderList
 import app.winters.octo.connection.JoinClients
 import app.winters.octo.connection.LinkAction
@@ -228,6 +229,9 @@ class SignInViewModel @Inject constructor(
     var heading by mutableStateOf<String?>(null)
         private set
     var subheading by mutableStateOf<String?>(null)
+        private set
+
+    var said by mutableStateOf<String?>(null)
         private set
 
     // The connection as the form started, to tell a new name alone apart.
@@ -528,8 +532,8 @@ class SignInViewModel @Inject constructor(
     // What is missing before signing up, or null when it can go.
     val joinProblem: String?
         get() = when {
-            invite == null -> "Scan or open your invite first"
-            url == null -> "Type the server's address"
+            invite == null -> OctoStrings.t("signin.page.invite_first")
+            url == null -> OctoStrings.t("signin.page.type_address")
             else -> inviteProblem(inviteName, invitePassword, inviteAgain)
         }
 
@@ -748,7 +752,7 @@ class SignInViewModel @Inject constructor(
                     // signing in asks; trusting it signs up again.
                     is JoinOutcome.Untrusted -> {
                         val leaf = security.takeRejected(joined.host)
-                        if (leaf != null) question = SignInError.Untrusted(joined.host, leaf) else error = "This server's certificate is not trusted."
+                        if (leaf != null) question = SignInError.Untrusted(joined.host, leaf) else error = OctoStrings.t("signin.page.untrusted")
                         return@launchLink
                     }
                     // A sign-in page that turns the invite away opens Advanced
@@ -813,21 +817,22 @@ class SignInViewModel @Inject constructor(
     // Opened from the list of servers: a new one to keep, a kept one to
     // edit, or a kept one to sign in to again (its password asked for). A
     // form opened for a kept server takes only links that fit it.
-    fun start(form: ServerForm, id: String?, note: String?) {
+    fun start(form: ServerForm, id: String?, note: String?, said: String? = null) {
         if (this.form != null) return
         links = LinkFormState(if (form == ServerForm.Add || id == null) LinkForm.Fresh else LinkForm.KeptServer)
         this.form = form
         serverId = id
         error = note
+        this.said = said
         val kept = id?.let { sessions.servers.value.find(it) }
         heading = when (form) {
-            ServerForm.Add -> "Add a server"
-            ServerForm.Edit -> "Edit ${kept?.name.orEmpty()}"
+            ServerForm.Add -> OctoStrings.t("server.add")
+            ServerForm.Edit -> OctoStrings.t("signin.page.edit_server", "server" to kept?.name.orEmpty())
             ServerForm.SignIn -> SignInWords.signInTo(kept?.name.orEmpty())
         }
         subheading = when (form) {
-            ServerForm.Add -> "Keep another server here and switch to it in one tap."
-            ServerForm.Edit -> "Octo signs in with the new details before it saves them."
+            ServerForm.Add -> OctoStrings.t("signin.page.add_sub")
+            ServerForm.Edit -> OctoStrings.t("signin.page.edit_sub")
             ServerForm.SignIn -> kept?.let { accountLine(it.username, it.serverUrl) }
         }
         if (form == ServerForm.Add || id == null) return
@@ -1030,7 +1035,7 @@ class SignInViewModel @Inject constructor(
                 (!isHeaderName(name) || !isHeaderValue(value) || (value.isEmpty() && !row.saved))
         }
         if (unusable) {
-            error = "Each header needs a name with no spaces and a plain text value."
+            error = OctoStrings.t("signin.page.bad_header")
             return
         }
         busy = true
@@ -1057,12 +1062,12 @@ class SignInViewModel @Inject constructor(
                 // A new name alone needs nothing from the server.
                 form == ServerForm.Edit && id != null && !connectionChanged(request, started) -> {
                     switcher.onItsOwn { sessions.rename(id, label) }
-                    notice = "Saved ${sessions.servers.value.find(id)?.name.orEmpty()}."
+                    notice = OctoStrings.t("signin.page.saved", "server" to sessions.servers.value.find(id)?.name.orEmpty())
                     null
                 }
                 editing && id != null -> switcher.onItsOwn { sessions.edit(id, request) }.also { if (it == null) notice = savedWords(id) }
                 form == ServerForm.Add -> switcher.onItsOwn { sessions.add(request) }.also { failed ->
-                    if (failed == null) notice = "Added ${addedName(request)}. Switch to it whenever you like."
+                    if (failed == null) notice = OctoStrings.t("signin.page.added", "server" to addedName(request))
                 }
                 else -> signIns.signIn(request, signsInAgainTo(form, serverId)).let { (failed, words) ->
                     notice = words
@@ -1105,7 +1110,7 @@ class SignInViewModel @Inject constructor(
     private fun savedWords(id: String): String {
         // An edit that changed the username keeps the server under a new id.
         val name = sessions.servers.value.find(id)?.name ?: label.trim().ifEmpty { url?.host ?: address }
-        return "Saved $name."
+        return OctoStrings.t("signin.page.saved", "server" to name)
     }
 
     private fun addedName(request: SignInRequest): String =

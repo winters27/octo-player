@@ -1,20 +1,14 @@
-**Pick your streaming format**, **faster sign-in and scrolling**, and **Android Auto artwork fixed**.
+**Octo Connect across your devices**, **Material You with custom colors**, and **redesigned Family and Bring your music flows**.
 
-## Playback
+## New
 
-- **Streaming format chooser.** Pick Opus, AAC, or MP3 for smaller streams on mobile data, with smooth seeking anywhere in the song.
-- **Faster everywhere.** Quicker startup, smoother scrolling and scrubbing, and a resting player background while paused.
+- **Octo Connect & Play separately.** Open Devices in the player to see your other Octo devices signed into the same server. Control another device without moving audio, continue what's playing on this device with artwork, queue, and clear takeover feedback (even when a song takes a moment to start), or switch on **Play separately** so multiple devices can play their own music at the same time.
+- **Material You with custom colors.** An optional Material You look in Appearance where you choose any color you want: curated swatches, a custom color picker, from album art, or your phone's wallpaper on Android 12+.
+- **Headset resume window.** Choose how long Octo waits before headset play stops resuming (5 min, 10 min, 30 min, 1 hour, or Always) in Settings > Playback.
 
-## Android Auto
+## Improved and fixed
 
-- **Album artwork fixed.** Covers load reliably in the car and recover automatically after brief signal drops without interrupting playback.
-
-## Library
-
-- **Complete artist pages.** With the newest Octo server, open artist pages fill in more albums as they are found without moving your place.
-- **Open albums and artists** straight from songs found online.
-
-## Server
-
-- **Smarter sign-in.** Octo finds HTTPS or HTTP on its own and asks before using plain HTTP over the internet.
-- **Koito and Maloja.** Send your plays straight to your own ListenBrainz-compatible server.
+- **Redesigned Family and Bring your music flows.** Cleaner invite, remove, and leave dialogs plus clearer step-by-step TuneMyMusic import guidance.
+- **Smart and read-only server playlists.** Grouped cleanly without broken edit or delete actions.
+- **Playback and library fixes.** Fixed lyrics toggle blank frames, playlist download counts, missing album tracks filling in as they arrive, radio discovery balance, and steadier Top Charts playback under YouTube rate limits.
+- **About license viewer.** Read Octo's license directly in Settings > About.

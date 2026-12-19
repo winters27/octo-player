@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.GlazedIconButton
+import app.winters.octo.design.LocalLookKit
+import app.winters.octo.ui.material.materialDockHeight
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
@@ -23,13 +25,16 @@ import app.winters.octo.design.OctoType
 fun screenPadding(extraTop: Dp = 0.dp): PaddingValues {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    return PaddingValues(top = top + 8.dp + extraTop, bottom = bottom + 120.dp)
+    return PaddingValues(top = top + 8.dp + extraTop, bottom = bottom + barRoom())
 }
+
+@Composable
+fun barRoom(): Dp = (if (LocalLookKit.current != null) materialDockHeight() + 24.dp else 120.dp) + app.winters.octo.ui.connect.LocalRemoteStripSpace.current
 
 // A tab's big title, on the same line and baseline as every page header's.
 @Composable
-fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
-    PageHeader(text, onBack = null, modifier = modifier)
+fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    PageHeader(text, onBack = null, modifier = modifier, trailing = trailing)
 }
 
 @Composable
@@ -73,15 +78,17 @@ fun Int.asClock(): String {
 // 7,489 hr 27 min.
 fun Int.asLength(): String {
     val minutes = (this + 30) / 60
-    return if (minutes >= 60) "%,d hr %d min".format(minutes / 60, minutes % 60) else "$minutes min"
+    val hr = app.winters.octo.i18n.OctoStrings.t("time.hr_short")
+    val min = app.winters.octo.i18n.OctoStrings.t("time.min_short")
+    return if (minutes >= 60) "%,d $hr %d $min".format(minutes / 60, minutes % 60) else "$minutes $min"
 }
 
-// "1 song", "12 songs", "200,000 songs".
-fun songs(count: Int) = if (count == 1) "1 song" else "%,d songs".format(count)
+// "1 song", "12 songs", "200,000 songs" (and CLDR 4-form plurals with Russian NBSP grouping).
+fun songs(count: Int): String = app.winters.octo.i18n.OctoStrings.pGrouped("count.songs", count)
 
-fun albums(count: Int) = if (count == 1) "1 album" else "%,d albums".format(count)
+fun albums(count: Int): String = app.winters.octo.i18n.OctoStrings.pGrouped("count.albums", count)
 
-fun artists(count: Int) = if (count == 1) "1 artist" else "%,d artists".format(count)
+fun artists(count: Int): String = app.winters.octo.i18n.OctoStrings.pGrouped("count.artists", count)
 
 // A fact with each number held to the word beside it ("56 min", "15 songs",
 // "Rated 4.3"), so a line of facts only breaks between facts.

@@ -21,8 +21,11 @@ import app.winters.octo.player.ArtworkPalette
 import app.winters.octo.player.PlayerColors
 import app.winters.octo.player.PlayerSettings
 import app.winters.octo.theme.AccentChoice
+import app.winters.octo.theme.AppLook
 import app.winters.octo.theme.FixedAccents
+import app.winters.octo.theme.MaterialColorChoice
 import app.winters.octo.theme.ThemeChoice
+import app.winters.octo.theme.ThemeStore
 import app.winters.octo.theme.accentHelp
 import app.winters.octo.theme.themedAccent
 import app.winters.octo.ui.settings.rows.RowFrame
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -48,6 +52,7 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class AccentViewModel @Inject constructor(
     private val settings: PlayerSettings,
+    themes: ThemeStore,
     palette: ArtworkPalette,
     playback: PlaybackConnection,
 ) : ViewModel() {
@@ -56,19 +61,28 @@ class AccentViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    // The cover's color the accent grows from, and whether it is known yet:
-    // at once for every accent but From the album art (no color), and for
-    // that once the playing cover's colors are read. Kept as one value so
-    // the two never disagree for a frame.
-    val seed: StateFlow<AccentSeed> = choice
-        .flatMapLatest { choice ->
-            when (choice) {
+    // The cover's color the accent (or Material You's From the album art) grows
+    // from, and whether it is known yet. Deduplicated to a 3-state flag before
+    // flatMapLatest so DataStore finishing its initial load does not restart
+    // palette extraction when Material You already requested it.
+    val seed: StateFlow<AccentSeed> = combine(choice, themes.look, themes.materialColor) { accent, look, material ->
+        val materialNeedsArt = look == AppLook.Material && material.choice == MaterialColorChoice.FromArt
+        when {
+            materialNeedsArt || accent == AccentChoice.FromArt -> true
+            accent == null -> null
+            else -> false
+        }
+    }
+        .distinctUntilChanged()
+        .flatMapLatest { needsArt ->
+            when (needsArt) {
                 null -> flowOf(AccentSeed(null, seedKnown = false))
-                AccentChoice.FromArt -> playback.now
+                true -> playback.now
                     .map { it.artwork }
                     .distinctUntilChanged()
                     .mapLatest { artwork -> AccentSeed(palette.colorsFor(artwork).seed(), seedKnown = true) }
-                else -> flowOf(AccentSeed(null, seedKnown = true))
+                    .onStart { emit(AccentSeed(null, seedKnown = false)) }
+                false -> flowOf(AccentSeed(null, seedKnown = true))
             }
         }
         .distinctUntilChanged()
@@ -140,11 +154,12 @@ fun AccentPicker(active: ThemeChoice, vm: AccentViewModel = hiltViewModel()) {
 fun GlassTintRow(vm: AccentViewModel = hiltViewModel()) {
     val chosen = vm.choice.collectAsStateWithLifecycle().value ?: AccentChoice.Octo
     val on = vm.glassTint.collectAsStateWithLifecycle().value ?: false
+    val strings = app.winters.octo.i18n.LocalOctoStrings.current
     SwitchRow(
         SettingsIndex.GlassTint,
         checked = on,
         onChange = vm::setGlassTint,
-        helper = if (chosen == AccentChoice.Octo) GLASS_TINT_SAME else GLASS_TINT_HELP,
+        helper = if (chosen == AccentChoice.Octo) strings["accent.glass_tint_same"] else strings["accent.glass_tint_help"],
         enabled = chosen != AccentChoice.Octo,
     )
 }

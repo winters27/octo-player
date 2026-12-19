@@ -10,6 +10,81 @@ struct PlaybackSettingsPage: View {
     @State private var navigator = SettingsNavigator.shared
     @State private var speedOpen = false
     @State private var curveOpen = false
+    @State private var naming = false
+    @State private var nameDraft = ""
+    @State private var language = LanguageState.shared
+
+    private var words: OctoCatalog { OctoStrings.shared.forLocale(language.locale) }
+
+    /// Remote control (Octo Connect), with its two settings under it while it is on. The name is
+    /// this phone's own; empty means the phone's name.
+    private func remoteControl(_ prefs: PlayerPrefs) -> some View {
+        SettingsGroup(title: words.get("connect.setting_group"), icon: SettingsIcon.cast) {
+            ToggleRow(SettingsIndex.remoteControl, title: words.get("connect.setting_title"), isOn: prefs.remoteControl,
+                      helper: words.get("connect.setting_note"), onChange: settings.setRemoteControl)
+            if prefs.remoteControl {
+                ToggleRow(SettingsIndex.remotePauseElsewhere, title: words.get("connect.play_separately"), isOn: !prefs.remotePauseElsewhere,
+                          helper: words.get("connect.play_separately_note")) { settings.setRemotePauseElsewhere(!$0) }
+                ActionRow(SettingsIndex.connectDeviceName, title: words.get("connect.setting_name"),
+                          helper: words.get("connect.setting_name_note_iphone"), trailing: settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName) {
+                    nameDraft = settings.connectDeviceName.isEmpty ? UIDevice.current.name : settings.connectDeviceName
+                    naming = true
+                }
+            }
+        }
+    }
+
+    /// Wired and Bluetooth auto-resume switches plus the configurable resume window underneath.
+    private func headphonesSection(_ prefs: PlayerPrefs) -> some View {
+        let resumeWindow = effectiveResumeWindow(prefs)
+        let resumeAnyOn = prefs.resumeWired || prefs.resumeBluetooth
+        let windowWords: String = switch resumeWindow {
+        case .min5: language.p("playback.resume_window", count: 5)
+        case .min10: language.p("playback.resume_window", count: 10)
+        case .min30: language.p("playback.resume_window", count: 30)
+        case .hour1: language.t("playback.resume_window_hour")
+        case .always: language.t("playback.resume_window_always")
+        }
+        let windowLabel: (ResumeWindow) -> String = { choice in
+            switch choice {
+            case .min5: language.t("playback.resume_window_5m")
+            case .min10: language.t("playback.resume_window_10m")
+            case .min30: language.t("playback.resume_window_30m")
+            case .hour1: language.t("playback.resume_window_1h")
+            case .always: language.t("playback.resume_window_always")
+            }
+        }
+        let windowDetail: (ResumeWindow) -> String = { choice in
+            switch choice {
+            case .min5: language.t("playback.resume_window_timed_detail", ["window": language.p("playback.resume_window", count: 5)])
+            case .min10: language.t("playback.resume_window_timed_detail", ["window": language.p("playback.resume_window", count: 10)])
+            case .min30: language.t("playback.resume_window_timed_detail", ["window": language.p("playback.resume_window", count: 30)])
+            case .hour1: language.t("playback.resume_window_timed_detail", ["window": language.t("playback.resume_window_hour")])
+            case .always: language.t("playback.resume_always_help")
+            }
+        }
+        return SettingsGroup(title: language.t("settings.headphones"), icon: SettingsIcon.headphones,
+                             footer: resumeAnyOn
+                                 ? language.t(resumeWindow == .always ? "playback.headphones_footer_always_ios" : "playback.headphones_footer")
+                                 : nil) {
+            ToggleRow(SettingsIndex.resumeWired, isOn: prefs.resumeWired,
+                      helper: resumeWindow == .always
+                          ? language.t("playback.resume_wired_always_help")
+                          : language.t("playback.resume_wired_help", ["window": windowWords]),
+                      onChange: settings.setResumeWired)
+            ToggleRow(SettingsIndex.resumeBluetooth, isOn: prefs.resumeBluetooth,
+                      helper: resumeWindow == .always
+                          ? language.t("playback.resume_bluetooth_always_help")
+                          : language.t("playback.resume_bluetooth_help", ["window": windowWords]),
+                      onChange: settings.setResumeBluetooth)
+            ChoiceRow(SettingsIndex.resumeWindow, value: windowLabel(resumeWindow),
+                      helper: resumeAnyOn ? windowDetail(resumeWindow) : language.t("playback.resume_window_off_help"),
+                      enabled: resumeAnyOn,
+                      question: SettingsQuestion(
+                          SettingsIndex.resumeWindow.title, ResumeWindow.allCases, current: resumeWindow,
+                          answer: { SettingsAnswer(windowLabel($0), windowDetail($0)) }, pick: settings.setResumeWindow))
+        }
+    }
 
     var body: some View {
         let prefs = settings.player
@@ -64,21 +139,23 @@ struct PlaybackSettingsPage: View {
                           helper: "When the queue ends, similar songs keep playing, picked as Radio settings say.",
                           onChange: settings.setAutoplay)
             }
-            SettingsGroup(title: "Headphones", icon: SettingsIcon.headphones,
-                          footer: prefs.resumeWired || prefs.resumeBluetooth ? "Only while Octo is open or paused in the background." : nil) {
-                ToggleRow(SettingsIndex.resumeWired, isOn: prefs.resumeWired, helper: "If unplugging paused it in the last 30 minutes.",
-                          onChange: settings.setResumeWired)
-                ToggleRow(SettingsIndex.resumeBluetooth, isOn: prefs.resumeBluetooth, helper: "If losing them paused it in the last 30 minutes.",
-                          onChange: settings.setResumeBluetooth)
-                if prefs.resumeWired || prefs.resumeBluetooth {
-                    ToggleRow(SettingsIndex.resumeAlways, isOn: prefs.resumeAlways, helper: "However or whenever the music was paused.",
-                              onChange: settings.setResumeAlways)
-                }
-            }
+            headphonesSection(prefs)
             SettingsGroup(title: "Casting", icon: SettingsIcon.cast) {
                 ToggleRow(SettingsIndex.castKeepPlaying, isOn: prefs.castKeepPlaying,
                           helper: "When a TV or speaker drops out, the music carries on here.", onChange: settings.setCastKeepPlaying)
             }
+            remoteControl(prefs)
+            SettingsGroup(title: SettingsIndex.siriShortcuts.section ?? "", icon: SettingsIcon.voice) {
+                LinkRow(SettingsIndex.siriShortcuts, helper: SettingsIndex.siriShortcuts.summary, to: SettingsSideRoute.siriShortcuts)
+            }
+        }
+        .alert(words.get("connect.setting_name"), isPresented: $naming) {
+            TextField(UIDevice.current.name, text: $nameDraft)
+                .textInputAutocapitalization(.words)
+            Button(words.get("action.cancel"), role: .cancel) {}
+            Button(words.get("action.save")) { settings.setConnectDeviceName(nameDraft) }
+        } message: {
+            Text(SettingsIndex.connectDeviceName.summary)
         }
         .onChange(of: navigator.popup, initial: true) { _, popup in
             if popup == SettingsIndex.speed.id {

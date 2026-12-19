@@ -149,20 +149,18 @@ fun rowAddSign(trackId: String, adopted: Set<String>, offersAdd: Boolean, owned:
     else -> AddSign.Spoken
 }
 
-// Whether a row keeps an empty space where the add button would be, so its
-// length lines up with the rows that have one. Only where the list gives its
-// library songs that space (`librarySpace`): a list mixing them with finds
-// does, search among them. A find's row that turned into its library song ends the same way.
-fun rowKeepsAddSpace(sign: AddSign, librarySpace: Boolean): Boolean = librarySpace && sign != AddSign.Button
+// What a song row's one status place, at its very end, holds: the add button
+// for a song found online that the list lets you add, the arrow for a server
+// song kept on the phone, the cloud for one that streams, or nothing (a
+// phone file, or a find whose artwork says it). The place keeps its width
+// whatever it holds, so titles and lengths line up in every list.
+enum class RowStatus { Add, Downloaded, Cloud, Empty }
 
-// What a song row has after its length: the add button, the button's space
-// left empty, or what the list puts there (maybe nothing).
-enum class RowEnd { AddButton, AddSpace, Trailing }
-
-fun rowEnd(sign: AddSign, librarySpace: Boolean, hasTrailing: Boolean): RowEnd = when {
-    sign == AddSign.Button -> RowEnd.AddButton
-    !hasTrailing && rowKeepsAddSpace(sign, librarySpace) -> RowEnd.AddSpace
-    else -> RowEnd.Trailing
+fun rowStatus(sign: AddSign, find: Boolean, owned: Boolean, ownership: Boolean, downloaded: Boolean, onPhone: Boolean): RowStatus = when {
+    sign == AddSign.Button || (ownership && find && !owned) -> RowStatus.Add
+    downloaded -> RowStatus.Downloaded
+    onPhone || (find && !owned) -> RowStatus.Empty
+    else -> RowStatus.Cloud
 }
 
 // What TalkBack says for a picture, with the note for one not in the library.

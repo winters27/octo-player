@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.pages
 
+import app.winters.octo.i18n.OctoStrings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -146,8 +147,8 @@ internal fun JoinedSwitchRow(title: String, description: String, on: Boolean, ch
 internal fun JoinedScheme(address: String, scheme: Scheme, onClick: () -> Unit, enabled: Boolean = true) {
     if (address.isBlank()) return
     val secure = scheme == Scheme.Https
-    val says = if (secure) "Encrypted, https. Switch to http" else "Not encrypted, http. Switch to https"
-    OctoTooltip(if (secure) "Switch to http" else "Switch to https") {
+    val says = if (secure) OctoStrings.t("signin.desktop.scheme_secure") else OctoStrings.t("signin.desktop.scheme_open")
+    OctoTooltip(if (secure) OctoStrings.t("signin.desktop.switch_http") else OctoStrings.t("signin.desktop.switch_https")) {
         SchemeWord(
             scheme.word,
             carets = crispPainter(OctoIcons.UpDown),

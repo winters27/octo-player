@@ -254,6 +254,19 @@ class PlaylistStreamTest {
         assertEquals(whole.song, pages.flatten())
     }
 
+    // Octo's word that the songs the library lacks are still being looked
+    // up is kept in the head, after the songs or before them.
+    @Test
+    fun anAlbumSaysItsFillInIsPending() = runBlocking {
+        val songs = json.encodeToString(ListSerializer(Song.serializer()), (0 until 3).map(::song))
+        val after = """{"subsonic-response":{"status":"ok","album":{"id":"al1","name":"A","song":$songs,"octoFillInPending":true}}}"""
+        val before = """{"subsonic-response":{"status":"ok","album":{"id":"al1","name":"A","octoFillInPending":true,"song":$songs}}}"""
+        val done = """{"subsonic-response":{"status":"ok","album":{"id":"al1","name":"A","song":$songs}}}"""
+        listOf(after, before, done).forEach { server.enqueue(MockResponse.Builder().body(it).build()) }
+        val read = (1..3).map { n -> client().albumInto("al1", File(dir, "pending-$n.json")) {}.octoFillInPending }
+        assertEquals(listOf(true, true, false), read)
+    }
+
     // A playlist call's answer with every song in it is read for its head only.
     @Test
     fun aCreatedPlaylistsAnswerIsReadForItsHead() = runBlocking {

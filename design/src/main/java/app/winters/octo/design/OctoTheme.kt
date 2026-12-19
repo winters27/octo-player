@@ -9,9 +9,14 @@ import androidx.compose.ui.graphics.Color
 
 @Composable
 fun OctoTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = octoScheme(), content = content)
+}
+
+@Composable
+internal fun octoScheme(): ColorScheme {
     val s = LocalOctoSurfaces.current
     val a = LocalOctoAccent.current
-    val scheme = if (s.page == OctoDarkSurfaces.page && s.card == OctoDarkSurfaces.card) {
+    return if (s.page == OctoDarkSurfaces.page && s.card == OctoDarkSurfaces.card) {
         darkColorScheme(
             primary = a.accent,
             background = s.page,
@@ -23,7 +28,6 @@ fun OctoTheme(content: @Composable () -> Unit) {
     } else {
         themedScheme(s, a)
     }
-    MaterialTheme(colorScheme = scheme, content = content)
 }
 
 // Every Material role set from the theme's surfaces and the accent's colors.

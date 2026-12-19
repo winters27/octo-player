@@ -12,8 +12,10 @@ import app.winters.octo.desktop.player.DEFAULT_OUTPUT
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.DeviceFormat
 import app.winters.octo.desktop.player.OutputDevice
+import app.winters.octo.desktop.player.PersonStarts
 import app.winters.octo.desktop.player.PlayFormat
 import app.winters.octo.desktop.player.PlayProblem
+import app.winters.octo.desktop.player.PlayProblemKind
 import app.winters.octo.desktop.player.PlayQueue
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.QueueEntry
@@ -21,6 +23,7 @@ import app.winters.octo.desktop.player.RESTART_AFTER_MS
 import app.winters.octo.desktop.player.RepeatMode
 import app.winters.octo.desktop.player.SavedQueue
 import app.winters.octo.desktop.player.SongFormat
+import app.winters.octo.desktop.player.VolumeLevel
 import app.winters.octo.desktop.player.isLineup
 import app.winters.octo.desktop.player.libraryFormat
 import app.winters.octo.desktop.player.lineupStep
@@ -35,6 +38,7 @@ import app.winters.octo.playback.isRadio
 import app.winters.octo.playback.playingLengthMs
 import app.winters.octo.playback.withLengthMs
 import app.winters.octo.subsonic.Song
+import app.winters.octo.ui.imports.RETRY_AFTER_MAX_SECONDS
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.Executors
@@ -80,9 +84,11 @@ class EnginePlayer(
     private val queue = PlayQueue(random)
     private val lock = Any()
 
+    override val personStarts = PersonStarts()
+
     private var shuffle = false
     private var repeat = RepeatMode.Off
-    private var level = volume.coerceIn(0f, 1f)
+    private var level = VolumeLevel(volume.coerceIn(0f, 1f))
     private var speed = 1f
 
     // The sleep timer's fade, on top of the volume.
@@ -114,6 +120,7 @@ class EnginePlayer(
     private var soundPlaying = false
     private var queueEnded = false
     private var problem: PlayProblem? = null
+    private var deferredWebBusy: Triple<QueueEntry, String?, Int?>? = null
     private var stopAfter = false
 
     // Times round the current entry by repeat one, the entry they count
@@ -178,7 +185,7 @@ class EnginePlayer(
     // answer comes back from the engine's own thread.
     private val background = Executors.newSingleThreadExecutor { r -> Thread(r, "octo-player").apply { isDaemon = true } }
 
-    private val _state = MutableStateFlow(PlayerState(volume = level, output = defaultOutput(), outputs = listOf(defaultOutput())))
+    private val _state = MutableStateFlow(PlayerState(volume = level.level, muted = level.muted, output = defaultOutput(), outputs = listOf(defaultOutput())))
     override val state: StateFlow<PlayerState> = _state
 
     init {
@@ -259,6 +266,7 @@ class EnginePlayer(
     // ---- Transport ----
 
     override fun play(songs: List<Song>, start: Int, shuffle: Boolean, source: QueueSource) {
+        if (songs.isNotEmpty()) personStarts.started(newList = true)
         synchronized(lock) {
             if (queue.currentEntry != null) outgoingPositionMs = positionLocked(engine.heard())
             // A lineup of stations plays in its own order; the listener's
@@ -275,6 +283,7 @@ class EnginePlayer(
     }
 
     override fun resume() {
+        state.value.let { if (it.current != null && !it.playing) personStarts.started(newList = false) }
         synchronized(lock) {
             val current = queue.currentEntry ?: return
             if (playing) return
@@ -294,6 +303,7 @@ class EnginePlayer(
             } else {
                 // At the very end of the last song, Play starts it over; the
                 // engine does the same.
+                deferredWebBusy = null
                 if (engine.state() == PlaybackState.ENDED) setPending(current.key, 0)
                 engine.play()
             }
@@ -302,6 +312,7 @@ class EnginePlayer(
     }
 
     override fun pause() {
+        if (state.value.playing) personStarts.paused()
         synchronized(lock) {
             if (!playing) return
             playing = false
@@ -347,6 +358,7 @@ class EnginePlayer(
                 queue.moveTo(back)
                 jump(play = playing)
             } else if (at > RESTART_AFTER_MS || back == null) {
+                deferredWebBusy = null
                 engine.seek(0)
                 setPending(current.key, 0)
             } else {
@@ -373,6 +385,7 @@ class EnginePlayer(
             // A live stream plays on from wherever its station is.
             if (isRadio(current.song.id)) return
             val target = clamp(positionMs, durationMs())
+            deferredWebBusy = null
             queueEnded = false
             engine.seek(target)
             setPending(current.key, target)
@@ -381,6 +394,7 @@ class EnginePlayer(
     }
 
     override fun skipTo(key: Long) {
+        state.value.let { if (it.current != null && !it.playing) personStarts.started(newList = false) }
         synchronized(lock) {
             val prevPos = if (queue.currentEntry != null && queue.currentEntry?.key != key) positionLocked(engine.heard()) else null
             if (!queue.jumpTo(key)) return
@@ -397,7 +411,7 @@ class EnginePlayer(
 
     override fun addToQueue(songs: List<Song>, source: QueueSource) = changeQueue { queue.add(songs.map(lengths::applyTo), source) }
 
-    override fun insert(songs: List<Song>, before: Long?) = changeQueue { queue.insertBefore(songs.map(lengths::applyTo), before) }
+    override fun insert(songs: List<Song>, before: Long?, source: QueueSource) = changeQueue { queue.insertBefore(songs.map(lengths::applyTo), before, source) }
 
     override fun moveUpcoming(from: Int, to: Int) = changeQueue { queue.moveUpcoming(from, to) }
 
@@ -510,9 +524,23 @@ class EnginePlayer(
         }
     }
 
-    override fun setVolume(volume: Float) {
+    override fun setVolume(volume: Float) = leveled { it.set(volume) }
+
+    override fun setMuted(muted: Boolean) = leveled { it.mute(muted) }
+
+    override fun fillSongs(songs: List<Song>) {
         synchronized(lock) {
-            level = volume.coerceIn(0f, 1f)
+            var changed = false
+            songs.forEach { song -> if (queue.updateSong(song.id) { old -> song.copy(duration = song.duration.takeIf { it > 0 } ?: old.duration) }) changed = true }
+            if (changed) publish()
+        }
+    }
+
+    override fun stepVolume(delta: Float) = leveled { it.step(delta) }
+
+    private fun leveled(change: (VolumeLevel) -> VolumeLevel) {
+        synchronized(lock) {
+            level = change(level)
             engine.setVolume(heardLevel())
             publish()
         }
@@ -529,7 +557,7 @@ class EnginePlayer(
     }
 
     // What the engine plays at: the volume as heard, times the fade.
-    private fun heardLevel(): Float = loudness(level) * fade
+    private fun heardLevel(): Float = loudness(level.heard) * fade
 
     override fun selectOutput(id: String) {
         synchronized(lock) {
@@ -690,6 +718,7 @@ class EnginePlayer(
     // The engine's queue from scratch: every entry in play order, starting
     // at the current one.
     private fun load(startMs: Long, play: Boolean) {
+        deferredWebBusy = null
         lastStarted = null
         soundPlaying = false
         queueEnded = false
@@ -741,6 +770,7 @@ class EnginePlayer(
     // it holds the entry, then its queue brought in line; a fresh load when
     // it does not.
     private fun jump(play: Boolean) {
+        deferredWebBusy = null
         val current = queue.currentEntry ?: return load(0, false)
         val index = mirror.indexOf(current.key)
         if (index < 0) return load(startMs = 0, play = play)
@@ -764,6 +794,9 @@ class EnginePlayer(
     // song a moment before the news of it reached here.
     private fun syncQueue() {
         val current = queue.currentEntry ?: return
+        if (deferredWebBusy != null && queue.upcoming.firstOrNull()?.key != deferredWebBusy?.first?.key) {
+            deferredWebBusy = null
+        }
         if (current.key !in mirror) return load(startMs = positionMsLocked(), play = playing)
         forgetGone()
         val ordered = engineOrder()
@@ -852,6 +885,17 @@ class EnginePlayer(
         }
     }
 
+    private fun holdAt(entry: QueueEntry) {
+        deferredWebBusy = null
+        if (queue.currentEntry?.key != entry.key) queue.jumpTo(entry.key)
+        playing = false
+        buffering = false
+        soundPlaying = false
+        clearExpecting()
+        engine.stop()
+        mirror = emptyList()
+    }
+
     private fun expect(key: Long, from: Long? = null) {
         expecting?.takeIf { it != key }?.let { skippedFrom.add(it) }
         from?.takeIf { it != key }?.let { skippedFrom.add(it) }
@@ -889,6 +933,7 @@ class EnginePlayer(
             when (event) {
                 is EngineEvent.TrackStarted -> {
                     val key = keyOfItem(event.itemId)
+                    if (key == deferredWebBusy?.first?.key) deferredWebBusy = null
                     val entry = queue.songs.firstOrNull { it.key == key }
                     val info = event.info
                     if (entry != null && info != null) decoded = entry.key to songFormatOf(info, entry.song)
@@ -906,7 +951,14 @@ class EnginePlayer(
                         outgoingPositionMs = finalPos
                     }
                     if (queue.songs.any { it.key == key }) ended++
+                    val wasStopAfter = stopAfter
+                    val deferred = deferredWebBusy
+                    deferredWebBusy = null
                     finished(key)
+                    if (!wasStopAfter && repeat != RepeatMode.One && deferred != null && queue.upcoming.firstOrNull()?.key == deferred.first.key) {
+                        holdAt(deferred.first)
+                        problem = PlayProblem("", deferred.first.song, deferred.second, PlayProblemKind.WebBusy, deferred.third)
+                    }
                 }
                 is EngineEvent.Buffering -> {
                     buffering = playing
@@ -927,11 +979,18 @@ class EnginePlayer(
                 EngineEvent.QueueEnded -> {
                     val endPos = maxOf(lastShown, positionLocked(engine.heard()))
                     outgoingPositionMs = maxOf(outgoingPositionMs ?: 0L, endPos)
-                    playing = false
-                    buffering = false
-                    soundPlaying = false
-                    queueEnded = true
-                    stopAfter = false
+                    val deferred = deferredWebBusy
+                    deferredWebBusy = null
+                    if (!stopAfter && repeat != RepeatMode.One && deferred != null && queue.upcoming.firstOrNull()?.key == deferred.first.key) {
+                        holdAt(deferred.first)
+                        problem = PlayProblem("", deferred.first.song, deferred.second, PlayProblemKind.WebBusy, deferred.third)
+                    } else {
+                        playing = false
+                        buffering = false
+                        soundPlaying = false
+                        queueEnded = true
+                        stopAfter = false
+                    }
                 }
                 is EngineEvent.Error -> {
                     val failed = keyOfItem(event.itemId)?.let { key -> queue.songs.firstOrNull { it.key == key } }
@@ -939,12 +998,46 @@ class EnginePlayer(
                     // playing: it opens again where it was, in an engine queue
                     // made afresh, once a play of the entry.
                     val current = queue.currentEntry?.key
+                    val upcomingKey = queue.upcoming.firstOrNull()?.key
+                    val retryAfter = clampRetryAfterSeconds(event.retryAfterSecs)
+                    val detail = event.message.takeIf(String::isNotBlank)
                     if (event.kind == ErrorKind.FILE_CHANGED && failed != null && failed.key == current && reopened.add(failed.key)) {
                         load(startMs = positionLocked(engine.heard()), play = playing)
+                    } else if (failed != null && webBusy(event.kind, event.message, failed.song) && (failed.key == current || failed.key == expecting)) {
+                        holdAt(failed)
+                        problem = PlayProblem("", failed.song, detail, PlayProblemKind.WebBusy, retryAfter)
+                    } else if (failed != null && webBusy(event.kind, event.message, failed.song) && failed.key == upcomingKey) {
+                        if (!playing) {
+                            // User paused: do not jump tracks or arm an unprompted auto-resume.
+                        } else if (soundPlaying || buffering || lastStarted == current) {
+                            deferredWebBusy = Triple(failed, detail, retryAfter)
+                        } else {
+                            holdAt(failed)
+                            problem = PlayProblem("", failed.song, detail, PlayProblemKind.WebBusy, retryAfter)
+                        }
                     } else {
                         if (failed == null || failed.key == current) soundPlaying = false
-                        problem = PlayProblem(plainWords(event.kind, failed?.song?.isExternal == true), failed?.song, event.message.takeIf(String::isNotBlank))
+                        val gone = failed != null && failed.song.isExternal && !isRadio(failed.song.id) && event.kind == ErrorKind.NOT_FOUND
+                        problem = PlayProblem(
+                            plainWords(event.kind, failed?.song?.isExternal == true),
+                            failed?.song,
+                            detail,
+                            if (gone) PlayProblemKind.WebGone else PlayProblemKind.Failed,
+                        )
                         if (event.itemId == null || keyOfItem(event.itemId) == expecting) clearExpecting()
+                        // The engine holds on HTTP 429 so web tracks never cascade through the queue;
+                        // for a non-external library track, advance past the refusal here instead of hanging.
+                        if (failed != null && !failed.song.isExternal && failed.key == current && answeredStatus(event.message) == TOO_MANY_REQUESTS) {
+                            val next = queue.upcoming.firstOrNull()
+                            if (next != null) {
+                                queue.jumpTo(next.key)
+                                jump(playing)
+                            } else {
+                                playing = false
+                                buffering = false
+                                engine.stop()
+                            }
+                        }
                     }
                 }
                 is EngineEvent.StreamTitle -> {
@@ -1089,7 +1182,8 @@ class EnginePlayer(
             playing = playing,
             shuffle = shuffle,
             repeat = repeat,
-            volume = level,
+            volume = level.level,
+            muted = level.muted,
             durationMs = durationMs(),
             output = outputs.firstOrNull { it.id == choice } ?: outputs.first(),
             outputs = outputs,
@@ -1139,6 +1233,17 @@ fun loudness(volume: Float): Float = volume.coerceIn(0f, 1f).let { it * it }
 // song found online (`outside`) was never on the server, so a "not found"
 // for it is the server not sending it. A sign-in page that answered in the
 // song's place is said as such.
+fun webBusy(kind: ErrorKind, message: String, song: Song): Boolean =
+    kind == ErrorKind.HTTP && song.isExternal && !isRadio(song.id) && answeredStatus(message) == TOO_MANY_REQUESTS
+
+fun answeredStatus(message: String): Int? = ANSWERED.find(message)?.groupValues?.get(1)?.toIntOrNull()
+
+fun clampRetryAfterSeconds(raw: ULong?): Int? =
+    raw?.takeIf { it > 0uL }?.coerceAtMost(RETRY_AFTER_MAX_SECONDS.toULong())?.toInt()
+
+private val ANSWERED = Regex("""server answered (\d{3})""")
+private const val TOO_MANY_REQUESTS = 429
+
 fun plainWords(kind: ErrorKind, outside: Boolean = false): String {
     if (kind == ErrorKind.SIGN_IN_PAGE) return GatewayWords.PLAY_FAILURE
     return when (kind) {

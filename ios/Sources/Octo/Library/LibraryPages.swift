@@ -147,9 +147,15 @@ struct SongsPage: View {
             .topOnNewOrder(shown?.order) { proxy.scrollTo("first", anchor: .top) }
         }
         .barClearance()
+        .scrollDismissesKeyboard(.interactively)
         .inlineTitle("Songs")
-        .backAction(searching ? { closeSearch() } : nil)
-        .backStopsPicking()
+        .toolbar {
+            if searching {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(OctoStrings.t("action.done")) { closeSearch() }
+                }
+            }
+        }
         .selectableSongs(state.pickables(list), tracks: list)
         .libraryRefreshable {}
         .onAppear {
@@ -365,6 +371,7 @@ struct GenrePage: View {
     /// The order the songs shown are in.
     @State private var songsOrder: ListOrder?
     @State private var gridWidth: CGFloat = 390
+    @Environment(\.duoFold) private var fold
 
     var body: some View {
         let order = state.order(.genreSongs)
@@ -397,7 +404,6 @@ struct GenrePage: View {
         .barClearance()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .inlineTitle(name)
-        .backStopsPicking()
         .selectableSongs(state.pickables(songs), tracks: songs)
         .task(id: "\(name)|\(library.stamp(.library, .likes, .ratings, .plays))|\(order.by.id)|\(order.descending)") {
             albums = await library.genreAlbums(name).sorted { $0.sortKey < $1.sortKey }
@@ -412,8 +418,9 @@ struct GenrePage: View {
     /// lines on screen are made.
     @ViewBuilder
     private var albumGrid: some View {
-        let columns = max(1, Int((gridWidth - 40 + 14) / (150 + 14)))
-        let width = max(0, (gridWidth - 40 - CGFloat(columns - 1) * 14) / CGFloat(columns))
+        let grid = AdaptiveGrid.layout(containerWidth: Double(gridWidth), fold: fold)
+        let columns = grid.columns
+        let width = CGFloat(grid.cellWidth)
         ForEach(Array(stride(from: 0, to: albums.count, by: columns)), id: \.self) { start in
             HStack(alignment: .top, spacing: 14) {
                 ForEach(start..<(start + columns), id: \.self) { index in

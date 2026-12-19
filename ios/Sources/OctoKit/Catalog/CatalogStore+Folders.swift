@@ -180,7 +180,7 @@ extension CatalogStore {
     public func seedBase(_ row: PlaylistRow, songs: String) throws -> Bool {
         try db.run("""
             UPDATE playlist SET syncedSongs = ?
-            WHERE id = ? AND family = 0 AND octoImport = 0 AND updatedAt = ? AND syncedAt IS ? AND serverId IS ? AND sourceId IS ?
+            WHERE id = ? AND family = 0 AND octoImport = 0 AND serverReadOnly = 0 AND updatedAt = ? AND syncedAt IS ? AND serverId IS ? AND sourceId IS ?
             """, [songs, row.id, row.updatedAt, row.syncedAt, row.serverId, row.sourceId])
         return db.changes == 1
     }
@@ -190,7 +190,7 @@ extension CatalogStore {
     public func clearBase(_ row: PlaylistRow) throws -> Bool {
         try db.run("""
             UPDATE playlist SET syncedSongs = NULL
-            WHERE id = ? AND family = 0 AND octoImport = 0 AND updatedAt = ? AND syncedAt IS ? AND serverId IS ? AND sourceId IS ?
+            WHERE id = ? AND family = 0 AND octoImport = 0 AND serverReadOnly = 0 AND updatedAt = ? AND syncedAt IS ? AND serverId IS ? AND sourceId IS ?
             """, [row.id, row.updatedAt, row.syncedAt, row.serverId, row.sourceId])
         return db.changes == 1
     }
@@ -204,6 +204,12 @@ extension CatalogStore {
     /// Whether the server marks its copy as an imported playlist's copy.
     public func markImport(_ id: String, _ octoImport: Bool) throws {
         try db.run("UPDATE playlist SET octoImport = ? WHERE id = ?", [octoImport ? 1 : 0, id])
+        changed(.playlists)
+    }
+
+    /// Whether the server playlist is read-only (smart, file-backed, or another user's public playlist).
+    public func markServerReadOnly(_ id: String, _ serverReadOnly: Bool) throws {
+        try db.run("UPDATE playlist SET serverReadOnly = ? WHERE id = ?", [serverReadOnly ? 1 : 0, id])
         changed(.playlists)
     }
 

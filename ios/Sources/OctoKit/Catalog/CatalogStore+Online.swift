@@ -5,10 +5,18 @@ import Foundation
 /// none.
 public func keptFind(_ now: OnlineSong, _ before: OnlineSong) -> OnlineSong {
     var kept = now
+    kept.title = now.title.isEmpty ? before.title : now.title
+    kept.artist = now.artist.isEmpty ? before.artist : now.artist
+    kept.album = now.album.isEmpty ? before.album : now.album
     kept.requestedAt = before.requestedAt
     kept.adoptedId = before.adoptedId
     kept.durationMs = now.durationMs > 0 ? now.durationMs : before.durationMs
     kept.albumId = (now.albumId?.isEmpty == false) ? now.albumId : before.albumId
+    kept.artistId = (now.artistId?.isEmpty == false) ? now.artistId : before.artistId
+    kept.coverId = bareCoverId(now.coverId) ?? bareCoverId(before.coverId)
+    kept.mimeType = (now.mimeType?.isEmpty == false) ? now.mimeType : before.mimeType
+    kept.bitrate = now.bitrate ?? before.bitrate
+    kept.explicit = now.explicit ?? before.explicit
     return kept
 }
 

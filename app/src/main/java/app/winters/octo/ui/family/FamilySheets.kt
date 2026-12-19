@@ -14,6 +14,7 @@ import app.winters.octo.ui.common.AnswerButtons
 import app.winters.octo.ui.common.answersStack
 import app.winters.octo.ui.common.octoIcon
 import app.winters.octo.ui.common.MoreBelow
+import app.winters.octo.ui.common.QuietIconAction
 import app.winters.octo.ui.common.rememberStillDrawn
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +59,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -65,7 +67,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -117,6 +118,7 @@ import app.winters.octo.design.OctoType
 import app.winters.octo.design.SheetFill
 import app.winters.octo.design.motionScale
 import app.winters.octo.design.octoTween
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.FamilyRole
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -136,7 +138,7 @@ private val CardShape = RoundedCornerShape(14.dp)
 private val WellShape = RoundedCornerShape(20.dp)
 private val PillShape = RoundedCornerShape(50)
 private val Mono = OctoType.bodySmall.copy(fontFamily = MonoFontFamily)
-private val BigCode = OctoType.title.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 30.sp, letterSpacing = 0.5.sp)
+private val BigCode = OctoType.headings.title.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 30.sp, letterSpacing = 0.5.sp)
 
 // Test tags, for checking what is on screen.
 const val SHEET_QR_TAG = "family-sheet-qr"
@@ -241,9 +243,9 @@ fun ColumnScope.HandOverSheetContent(
     val error = sheet.error
     val ended = finished != null || failed != null
     val subtitle = when {
-        finished != null -> "Handed over"
-        sheet.waiting -> "Making a code"
-        sheet.stale -> "This code expired"
+        finished != null -> OctoStrings.t("family.page.handed_over")
+        sheet.waiting -> OctoStrings.t("family.page.making_code")
+        sheet.stale -> OctoStrings.t("family.page.code_expired")
         else -> countdownLine(seconds)
     }
     val warn = start != null && !sheet.stale && !ended && countdownWarns(seconds)
@@ -260,7 +262,7 @@ fun ColumnScope.HandOverSheetContent(
             error != null && start == null -> Problem(error, actions.retry)
             options == null -> BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val side = qrSide(maxWidth) + 16.dp
-                SkeletonBlock(side, side, 20.dp, Modifier.semantics { contentDescription = "Making a code" })
+                SkeletonBlock(side, side, 20.dp, Modifier.semantics { contentDescription = OctoStrings.t("family.page.making_code") })
             }
             else -> {
                 if (options.choosable) ReachChooser(reachQuestion(own = true), reach, options, owner, server, actions) { picked = it }
@@ -288,7 +290,7 @@ private fun HandOverBody(sheet: HandOverSheet, options: LinkOptions, reach: Link
             val side = qrSide(maxWidth)
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.testTag(SHEET_QR_TAG)) {
-                    QrWell(link, "QR code to sign in on another device", side, dim = sheet.stale) {
+                    QrWell(link, OctoStrings.t("family.page.handover_qr"), side, dim = sheet.stale) {
                         if (sheet.stale) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(STILL_THERE, style = OctoType.body, color = OctoColors.TextPrimary)
@@ -302,7 +304,7 @@ private fun HandOverBody(sheet: HandOverSheet, options: LinkOptions, reach: Link
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         if (showing) {
                             Row(Modifier.background(OctoColors.AccentSelected, PillShape).padding(horizontal = 10.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(13.dp))
+                                Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(13.dp))
                                 Text(NEW_CODE, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
                             }
                         } else {
@@ -312,17 +314,17 @@ private fun HandOverBody(sheet: HandOverSheet, options: LinkOptions, reach: Link
                 }
             }
         }
-        Section("Or open this link on it") { LinkRow(link, actions) }
+        Section(OctoStrings.t("family.page.or_open_link")) { LinkRow(link, actions) }
     }
-    Section("What happens", Modifier.bringIntoViewRequester(target)) {
+    Section(OctoStrings.t("family.page.what_happens"), Modifier.bringIntoViewRequester(target)) {
         listOf(
-            "The new device scans this code or opens the link.",
-            "This phone asks you to allow it.",
-            "Your sign-in goes over sealed. The server can't read it.",
+            OctoStrings.t("family.page.handover_step_scan"),
+            OctoStrings.t("family.page.handover_step_allow"),
+            OctoStrings.t("family.page.handover_step_sealed"),
         ).forEachIndexed { i, step ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(20.dp).background(OctoColors.AccentTonal, CircleShape), contentAlignment = Alignment.Center) {
-                    Text("${i + 1}", style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
+                    Text(grouped(i + 1), style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
                 }
                 Text(step, style = OctoType.caption, color = OctoColors.TextPrimary, modifier = Modifier.weight(1f))
             }
@@ -340,7 +342,7 @@ private fun Finished(words: String) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(32.dp).background(OctoColors.SignalGreen.copy(alpha = 0.18f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = OctoColors.SignalGreen, modifier = Modifier.size(18.dp))
+            Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = OctoColors.SignalGreen, modifier = Modifier.size(18.dp))
         }
         Text(words, style = OctoType.bodySmall, color = OctoColors.TextPrimary, modifier = Modifier.weight(1f))
     }
@@ -356,12 +358,12 @@ fun ColumnScope.AskingContent(asking: FamilySignInPending, sending: Boolean, all
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.size(64.dp).background(OctoColors.AccentSelected, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(OctoIcons.Phone), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(30.dp))
+            Icon(octoIcon(OctoIcons.Phone), contentDescription = null, tint = OctoColors.TextPrimary, modifier = Modifier.size(30.dp))
         }
-        Text("Sign in on", style = OctoType.caption, color = OctoColors.TextMuted)
-        Text(asking.deviceName.ifBlank { "A new device" }, style = OctoType.title, color = OctoColors.TextPrimary, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+        Text(OctoStrings.t("family.page.sign_in_on"), style = OctoType.caption, color = OctoColors.TextMuted)
+        Text(asking.deviceName.ifBlank { OctoStrings.t("family.page.a_new_device") }, style = OctoType.title, color = OctoColors.TextPrimary, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
         if (asking.platform.isNotBlank()) Text(asking.platform, style = OctoType.body, color = OctoColors.TextSecondary)
-        Text("It gets your sign-in for this server. Allow it only if this device is yours.", style = OctoType.caption, color = OctoColors.TextMuted, textAlign = TextAlign.Center)
+        Text(OctoStrings.t("family.page.asking_line"), style = OctoType.caption, color = OctoColors.TextMuted, textAlign = TextAlign.Center)
         Announce(askingTitle(asking))
     }
     Hairline()
@@ -408,10 +410,10 @@ fun ColumnScope.PasswordSheetContent(
     }
     Header("", CHANGE_PASSWORD, SIGN_OUT_EVERYWHERE_LINE, OctoColors.TextMuted, clock = false, close = leave, avatar = false)
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PasswordField(draft.current, "Current password") { draft = draft.copy(current = it); problem = null }
-        PasswordField(draft.new, "New password", placeholder = "At least $MIN_PASSWORD characters") { draft = draft.copy(new = it); problem = null }
+        PasswordField(draft.current, OctoStrings.t("family.page.current_password")) { draft = draft.copy(current = it); problem = null }
+        PasswordField(draft.new, OctoStrings.t("family.page.new_password"), placeholder = OctoStrings.pGrouped("family.page.at_least", MIN_PASSWORD)) { draft = draft.copy(new = it); problem = null }
         passwordStrength(draft.new)?.let { Text(it, style = OctoType.caption, color = OctoColors.TextMuted) }
-        PasswordField(draft.confirm, "New password again", last = true, onDone = ::go) { draft = draft.copy(confirm = it); problem = null }
+        PasswordField(draft.confirm, OctoStrings.t("family.page.new_password_again"), last = true, onDone = ::go) { draft = draft.copy(confirm = it); problem = null }
         problem?.let { Text(it, style = OctoType.caption, color = OctoColors.Error) }
     }
     Hairline()
@@ -420,7 +422,7 @@ fun ColumnScope.PasswordSheetContent(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         first = { AccentButton(CHANGE_PASSWORD, onClick = ::go, size = ButtonSize.Medium, fill = OctoColors.Accent, loading = busy, modifier = it) },
-        second = { GlazeButton("Cancel", leave, size = ButtonSize.Medium, enabled = !busy, modifier = it) },
+        second = { GlazeButton(CANCEL, leave, size = ButtonSize.Medium, enabled = !busy, modifier = it, wrap = true) },
     )
 }
 
@@ -460,39 +462,39 @@ fun LoginCard(login: FamilyLogin, fallback: String, changePassword: () -> Unit, 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card {
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp, top = 8.dp, bottom = 6.dp)) {
-                Text("Server", style = OctoType.caption, color = OctoColors.TextMuted)
+                Text(OctoStrings.t("family.page.server"), style = OctoType.caption, color = OctoColors.TextMuted)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Value(main, Modifier.weight(1f))
-                    CopyButton(main, "Copy server", actions.copy)
+                    CopyButton(main, OctoStrings.t("family.page.copy_server"), actions.copy)
                 }
                 if (anywhere != null && home != null && home != anywhere) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("At home: ", style = OctoType.caption, color = OctoColors.TextMuted)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(OctoStrings.t("family.page.at_home"), style = OctoType.caption, color = OctoColors.TextMuted)
                         Value(home, Modifier.weight(1f))
-                        CopyButton(home, "Copy home address", actions.copy)
+                        CopyButton(home, OctoStrings.t("family.page.copy_home"), actions.copy)
                     }
                 }
                 if (anywhere == null && home != null) Text(HOME_ONLY_LOGIN, style = OctoType.caption, color = OctoColors.TextMuted, modifier = Modifier.padding(bottom = 4.dp))
             }
-            CardRow("Username") {
+            CardRow(OctoStrings.t("server.username")) {
                 Value(login.username, Modifier.weight(1f))
-                CopyButton(login.username, "Copy username", actions.copy)
+                CopyButton(login.username, OctoStrings.t("family.page.copy_username"), actions.copy)
             }
             Hairline()
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Password", style = OctoType.caption, color = OctoColors.TextMuted)
+                    Text(OctoStrings.t("server.password"), style = OctoType.caption, color = OctoColors.TextMuted)
                     Text(PASSWORD_LINE, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
                 }
-                GlazeButton(CHANGE_PASSWORD, changePassword, size = ButtonSize.Small)
+                GlazeButton(CHANGE_PASSWORD, changePassword, size = ButtonSize.Small, wrap = true)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AccentButton(HANDOVER_TITLE, onClick = showQr, size = ButtonSize.Small, fill = OctoColors.Accent, icon = painterResource(OctoIcons.QrCode))
-            GlazeButton(OPEN_IN_OCTO, { actions.open(familyAppLink(FamilySignInPrefill(main, login.username, home?.takeIf { it != main }))) }, size = ButtonSize.Small)
+            AccentButton(HANDOVER_TITLE, onClick = showQr, size = ButtonSize.Small, fill = OctoColors.Accent, icon = painterResource(OctoIcons.QrCode), modifier = Modifier.weight(1f, fill = false), wrap = true)
+            GlazeButton(OPEN_IN_OCTO, { actions.open(familyAppLink(FamilySignInPrefill(main, login.username, home?.takeIf { it != main }))) }, Modifier.weight(1f, fill = false), size = ButtonSize.Small, wrap = true)
         }
         Label(USE_IN_ANY_APP)
-        var open by remember { mutableStateOf<String?>("Octo") }
+        var open by remember { mutableStateOf<String?>(OCTO_APP) }
         Card {
             loginSteps(main, login.username).forEachIndexed { index, app ->
                 val expanded = open == app.app
@@ -500,19 +502,19 @@ fun LoginCard(login: FamilyLogin, fallback: String, changePassword: () -> Unit, 
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable(role = Role.Button, onClickLabel = if (expanded) "Hide steps" else "Show steps") { open = if (expanded) null else app.app }
+                        .clickable(role = Role.Button, onClickLabel = if (expanded) OctoStrings.t("family.page.hide_steps") else OctoStrings.t("family.page.show_steps")) { open = if (expanded) null else app.app }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(app.app, style = OctoType.label, color = OctoColors.TextPrimary, modifier = Modifier.weight(1f))
-                    Icon(painterResource(if (expanded) OctoIcons.Collapse else OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(16.dp))
+                    Icon(octoIcon(if (expanded) OctoIcons.Collapse else OctoIcons.Chevron), contentDescription = null, tint = OctoColors.TextMuted, modifier = Modifier.size(16.dp))
                 }
                 if (expanded) {
                     Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         app.steps.forEachIndexed { i, step ->
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Box(Modifier.size(20.dp).background(OctoColors.AccentTonal, CircleShape), contentAlignment = Alignment.Center) {
-                                    Text("${i + 1}", style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
+                                    Text(grouped(i + 1), style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
                                 }
                                 Text(step, style = OctoType.caption, color = OctoColors.TextPrimary, modifier = Modifier.weight(1f))
                             }
@@ -524,33 +526,83 @@ fun LoginCard(login: FamilyLogin, fallback: String, changePassword: () -> Unit, 
     }
 }
 
+private const val OCTO_APP = "Octo"
+
 @Composable
 fun ColumnScope.InviteSheetContent(invite: InviteSheet, server: String, owner: Boolean, newLink: () -> Unit, actions: PhoneSheetActions) {
     val options = invite.options
     var picked by remember(invite.username) { mutableStateOf<LinkReach?>(null) }
     val reach = picked ?: options.default
     val url = options.linkFor(reach)
-    Header(invite.name, invite.title, INVITE_SUBTITLE, OctoColors.TextMuted, clock = true, close = actions.done)
+    Header(invite.name, invite.title, invite.subtitle, OctoColors.TextMuted, clock = true, close = actions.done)
     val target = remember { BringIntoViewRequester() }
     ScrollArea(target) {
-        if (options.choosable) ReachChooser(reachQuestion(own = false), reach, options, owner, server, actions) { picked = it }
+        if (options.choosable) {
+            ReachChooser(
+                inviteReachQuestion(invite.name),
+                reach,
+                options,
+                owner,
+                server,
+                actions,
+                label = ::inviteReachLabel,
+                line = { chosen -> if (chosen == LinkReach.Home) inviteHomeLine(invite.name) else reachLine(chosen, options) },
+            ) { picked = it }
+        }
         if (url != null || invite.loading || invite.url == null) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val side = qrSide(maxWidth)
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (url == null) SkeletonBlock(side + 16.dp, side + 16.dp, 20.dp)
-                    else QrWell(url, "QR code for ${invite.name}'s invite link", side, dim = false)
-                    if (url != null) Caption(inviteCaption(invite.name), center = true)
+            Way(inviteHereTitle(invite.name), Modifier.testTag(INVITE_HERE_TAG)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val side = qrSide(maxWidth)
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (url == null) SkeletonBlock(side + 16.dp, side + 16.dp, 20.dp)
+                        else QrWell(url, OctoStrings.t("family.page.invite_qr", "name" to invite.name), side, dim = false)
+                        if (url != null) Caption(inviteCaption(invite.name), center = true)
+                    }
                 }
             }
+            val far = farPanel(invite.name, options, reach)
+            Way(far.title, Modifier.testTag(INVITE_ELSEWHERE_TAG)) {
+                Text(far.line, style = OctoType.bodySmall, color = OctoColors.TextSecondary)
+                if (far.setAddressFirst) OutsideFirst(owner, server, actions)
+                else if (url != null) LinkRow(url, actions)
+            }
         }
-        if (url != null) Section("Open the link") { LinkRow(url, actions) }
-        Section("Then") {
-            Text(inviteNext(invite.name), style = OctoType.bodySmall, color = OctoColors.TextPrimary, modifier = Modifier.bringIntoViewRequester(target))
+        Section(OctoStrings.t("family.page.then")) {
+            Text(invite.next, style = OctoType.bodySmall, color = OctoColors.TextPrimary, modifier = Modifier.bringIntoViewRequester(target))
             invite.error?.let { Text(it, style = OctoType.caption, color = OctoColors.SignalOrange) }
         }
     }
     Footer(actions.done) { QuietAction(SEND_NEW_LINK, OctoIcons.Share, newLink, enabled = !invite.loading) }
+}
+
+const val INVITE_HERE_TAG = "invite-here"
+const val INVITE_ELSEWHERE_TAG = "invite-elsewhere"
+private val WAY_PADDING = 14.dp
+
+fun homeLinkWithAnywhereOffered(url: String, options: LinkOptions): Boolean =
+    url == options.home && options.choosable && options.anywhereAvailable
+
+@Composable
+private fun Way(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth().background(Fill, CardShape).border(1.dp, Edge, CardShape).padding(WAY_PADDING),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, style = OctoType.body.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
+        content()
+    }
+}
+
+@Composable
+private fun OutsideFirst(owner: Boolean, server: String, actions: PhoneSheetActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(octoIcon(OctoIcons.Lock), contentDescription = null, tint = OctoColors.TextSecondary, modifier = Modifier.size(16.dp))
+            Text(SET_OUTSIDE_FIRST, style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
+        }
+        if (owner) GlazeButton(OPEN_STATUS, { actions.open(dashboardStatusPage(server)) }, size = ButtonSize.Small, wrap = true)
+        else Text(ASK_OWNER_OUTSIDE, style = OctoType.caption, color = OctoColors.TextMuted)
+    }
 }
 
 // The QR code: about 55% of the sheet's width, never under 200 dp.
@@ -599,14 +651,12 @@ internal fun Header(name: String, title: String, subtitle: String, subtitleColor
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, style = OctoType.headline.copy(fontSize = 22.sp), color = OctoColors.TextPrimary, modifier = Modifier.semantics { heading() })
-            Row(verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (clock) Icon(octoIcon(OctoIcons.Timer), contentDescription = null, tint = subtitleColor, modifier = Modifier.size(if (large) with(LocalDensity.current) { OctoType.caption.fontSize.toDp() } else 13.dp))
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (clock) Icon(octoIcon(OctoIcons.Timer), contentDescription = null, tint = subtitleColor, modifier = Modifier.padding(top = 2.dp).size(if (large) with(LocalDensity.current) { OctoType.caption.fontSize.toDp() } else 13.dp))
                 Text(subtitle, style = OctoType.caption, color = subtitleColor)
             }
         }
-        IconButton(onClick = close) {
-            Icon(octoIcon(OctoIcons.Close), contentDescription = "Close", tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
-        }
+        QuietIconAction(OctoIcons.Close, OctoStrings.t("action.close"), close, iconSize = 20.dp, tint = OctoColors.TextMuted)
     }
 }
 
@@ -624,27 +674,32 @@ private fun Announce(words: String?) {
 // Anywhere before the server has an outside address shows a lock, and
 // choosing it explains what to do, right under the choices.
 @Composable
-fun ReachChooser(question: String, reach: LinkReach, options: LinkOptions, owner: Boolean, server: String, actions: PhoneSheetActions, pick: (LinkReach) -> Unit) {
+fun ReachChooser(
+    question: String,
+    reach: LinkReach,
+    options: LinkOptions,
+    owner: Boolean,
+    server: String,
+    actions: PhoneSheetActions,
+    label: (LinkReach) -> String = { it.label },
+    line: (LinkReach) -> String? = { reachLine(it, options) },
+    pick: (LinkReach) -> Unit,
+) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(question, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextSecondary)
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ReachOption(LinkReach.Anywhere, OctoIcons.Globe, reach == LinkReach.Anywhere, locked = !options.anywhereAvailable, Modifier.weight(1f).fillMaxHeight()) { pick(LinkReach.Anywhere) }
-            ReachOption(LinkReach.Home, OctoIcons.Home, reach == LinkReach.Home, locked = false, Modifier.weight(1f).fillMaxHeight()) { pick(LinkReach.Home) }
+            ReachOption(LinkReach.Anywhere, label(LinkReach.Anywhere), OctoIcons.Globe, reach == LinkReach.Anywhere, locked = !options.anywhereAvailable, Modifier.weight(1f).fillMaxHeight()) { pick(LinkReach.Anywhere) }
+            ReachOption(LinkReach.Home, label(LinkReach.Home), OctoIcons.Home, reach == LinkReach.Home, locked = false, Modifier.weight(1f).fillMaxHeight()) { pick(LinkReach.Home) }
         }
-        val line = reachLine(reach, options)
-        if (line != null) {
-            Text(line, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        } else {
+        val words = if (options.linkFor(reach) == null) null else line(reach)
+        if (words != null) {
+            Text(words, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        } else if (options.linkFor(reach) == null) {
             Column(
                 Modifier.fillMaxWidth().background(Fill, CardShape).border(1.dp, Edge, CardShape).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(painterResource(OctoIcons.Lock), contentDescription = null, tint = OctoColors.TextSecondary, modifier = Modifier.size(16.dp))
-                    Text(SET_OUTSIDE_FIRST, style = OctoType.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.TextPrimary)
-                }
-                if (owner) GlazeButton(OPEN_STATUS, { actions.open(dashboardStatusPage(server)) }, size = ButtonSize.Small)
-                else Text(ASK_OWNER_OUTSIDE, style = OctoType.caption, color = OctoColors.TextMuted)
+                OutsideFirst(owner, server, actions)
             }
         }
     }
@@ -653,10 +708,10 @@ fun ReachChooser(question: String, reach: LinkReach, options: LinkOptions, owner
 // One choice: its icon and word, filled in the accent with a check when
 // chosen, outlined when not.
 @Composable
-private fun ReachOption(reach: LinkReach, icon: Int, chosen: Boolean, locked: Boolean, modifier: Modifier, onPick: () -> Unit) {
+private fun ReachOption(reach: LinkReach, label: String, icon: Int, chosen: Boolean, locked: Boolean, modifier: Modifier, onPick: () -> Unit) {
     val motion = motionScale()
-    val fill by animateColorAsState(if (chosen) OctoColors.Accent else Color.Transparent, octoTween(motion, OctoDuration.Fill), label = "reach fill")
-    val ink by animateColorAsState(if (chosen) OctoColors.OnAccent else OctoColors.TextSecondary, octoTween(motion, OctoDuration.Fill), label = "reach ink")
+    val fill by animateColorAsState(if (chosen) OctoColors.Accent else Color.Transparent, octoTween(motion, OctoDuration.Fill), label = REACH_FILL)
+    val ink by animateColorAsState(if (chosen) OctoColors.OnAccent else OctoColors.TextSecondary, octoTween(motion, OctoDuration.Fill), label = REACH_INK)
     val shape = RoundedCornerShape(14.dp)
     Box(
         modifier
@@ -673,23 +728,25 @@ private fun ReachOption(reach: LinkReach, icon: Int, chosen: Boolean, locked: Bo
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
-            Icon(painterResource(if (locked && !chosen) OctoIcons.Lock else icon), contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+            Icon(octoIcon(if (locked && !chosen) OctoIcons.Lock else icon), contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
             // 15 sp, smaller only when a narrow phone at a large text size
             // leaves no room, so the word is never cut.
             BasicText(
-                reach.label,
+                label,
                 style = ChoiceType.copy(color = ink),
-                maxLines = 1,
+                maxLines = 2,
                 autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = ChoiceType.fontSize),
                 modifier = Modifier.testTag("reach-${reach.name}-label"),
             )
         }
         // The check sits in the corner, taking no room from the word.
-        if (chosen) Icon(painterResource(OctoIcons.Check), contentDescription = null, tint = ink, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(12.dp))
+        if (chosen) Icon(octoIcon(OctoIcons.Check), contentDescription = null, tint = ink, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 8.dp).size(12.dp))
     }
 }
 
 private val ChoiceType = OctoType.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+private const val REACH_FILL = "reach_fill"
+private const val REACH_INK = "reach_ink"
 
 @Composable
 private fun QrWell(link: String, label: String, side: Dp, dim: Boolean, overlay: @Composable () -> Unit = {}) {
@@ -752,7 +809,7 @@ private fun LinkRow(url: String, actions: PhoneSheetActions) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(painterResource(OctoIcons.Link), contentDescription = null, tint = OctoColors.AccentHover, modifier = Modifier.size(16.dp))
+        Icon(octoIcon(OctoIcons.Link), contentDescription = null, tint = OctoColors.AccentHover, modifier = Modifier.size(16.dp))
         // Never cut: on a narrow phone at a large text size it takes a
         // second line.
         BasicText(
@@ -762,11 +819,11 @@ private fun LinkRow(url: String, actions: PhoneSheetActions) {
             autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = OctoType.bodySmall.fontSize),
             modifier = Modifier
                 .weight(1f)
-                .clickable(role = Role.Button, onClickLabel = "Open the link") { actions.open(url) }
+                .clickable(role = Role.Button, onClickLabel = OctoStrings.t("family.page.open_link")) { actions.open(url) }
                 .padding(vertical = 10.dp)
                 .semantics { contentDescription = url },
         )
-        CopyButton(url, "Copy link", actions.copy)
+        CopyButton(url, OctoStrings.t("family.page.copy_link"), actions.copy)
     }
 }
 
@@ -799,17 +856,16 @@ internal fun CopyButton(value: String, name: String, copy: (String) -> Unit) {
             Text(COPIED, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold), color = OctoColors.SignalGreen)
             Announce(COPIED)
         }
-        IconButton(onClick = {
-            copy(value)
-            copied = true
-        }) {
-            Icon(
-                painterResource(if (copied) OctoIcons.Check else OctoIcons.Copy),
-                contentDescription = name,
-                tint = if (copied) OctoColors.SignalGreen else OctoColors.TextPrimary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        QuietIconAction(
+            icon = if (copied) OctoIcons.Check else OctoIcons.Copy,
+            description = name,
+            onClick = {
+                copy(value)
+                copied = true
+            },
+            iconSize = 20.dp,
+            tint = if (copied) OctoColors.SignalGreen else OctoColors.TextPrimary,
+        )
     }
 }
 
@@ -820,7 +876,7 @@ private fun Problem(error: String, retry: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(painterResource(OctoIcons.Info), contentDescription = null, tint = OctoColors.SignalOrange, modifier = Modifier.size(20.dp))
+            Icon(octoIcon(OctoIcons.Info), contentDescription = null, tint = OctoColors.SignalOrange, modifier = Modifier.size(20.dp))
             Text(error, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
         }
         GlazeButton(TRY_AGAIN, retry, size = ButtonSize.Small)
@@ -848,7 +904,7 @@ private fun QuietAction(text: String, icon: Int, onClick: () -> Unit, enabled: B
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = OctoColors.AccentHover, modifier = Modifier.size(16.dp))
+        Icon(octoIcon(icon), contentDescription = null, tint = OctoColors.AccentHover, modifier = Modifier.size(16.dp))
         Text(text, style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.sp), color = OctoColors.AccentHover)
     }
 }
@@ -864,7 +920,7 @@ private fun Footer(close: () -> Unit, start: @Composable RowScope.() -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.weight(1f)) { Row(content = start) }
-        AccentButton("Done", onClick = close, modifier = Modifier.width(108.dp).testTag(SHEET_DONE_TAG), size = ButtonSize.Medium, fill = OctoColors.Accent)
+        AccentButton(OctoStrings.t("action.done"), onClick = close, modifier = Modifier.widthIn(min = 108.dp).testTag(SHEET_DONE_TAG), size = ButtonSize.Medium, fill = OctoColors.Accent, wrap = true)
     }
 }
 

@@ -624,6 +624,7 @@ struct MemoryStore {
         #expect(playbackHighlight("filter_sweeps", .gapless) == "crossfade")
         #expect(playbackHighlight("speed", .gapless) == "speed")
         #expect(playbackHighlight(nil, .automix) == nil)
+        #expect(playbackHighlight("resume_window", .automix) == "resume_window")
     }
 
     @Test func whatsNewNeverNamesTheOldSwitch() {

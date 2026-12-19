@@ -1,64 +1,61 @@
 package app.winters.octo.connection
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.subsonic.gateway.Gateway
 import app.winters.octo.subsonic.gateway.GatewayKind
 
 // Every word the phone and desktop apps say about a sign-in page in front
-// of a server. The iPhone app says the same; both are checked against
+// of a server, read from the catalog (gateway.*) when it is shown. The
+// iPhone app says the same; the English catalog values are checked against
 // fixtures/gateway/words.json.
 object GatewayWords {
-    const val LABEL_SECTION = "Sign-in page in front"
-    const val LABEL_CAPTION = "For Authentik, Authelia, a proxy password or Cloudflare Access"
-    const val LABEL_CLIENT_ID = "Client ID"
-    const val LABEL_CLIENT_SECRET = "Client Secret"
-    const val JOIN_HINT = "If you don't have an account on this sign-in page, ask who invited you."
-    const val SHARE_LINE = "This server has a sign-in page in front of it, so people need an account there to open this link."
-    const val PLAY_FAILURE = "A sign-in page answered instead of the server."
-    const val NEEDS_HTTPS = "Use https for this address. The sign-in page password would cross the internet readable."
-    const val ROW_NEEDS_HTTPS = "Needs https for its sign-in page"
-    const val PROBLEM_BOTH_PASSWORD = "Enter both the sign-in page username and the sign-in page password."
-    const val PROBLEM_BOTH_TOKEN = "Enter both the Client ID and the Client Secret."
-    const val PROBLEM_COLON = "The sign-in page username can't contain a colon."
-    const val PROBLEM_CONTROL = "Remove the line break or special character from the sign-in page fields."
-    const val PROBLEM_RESERVED_ROW = "That header is set by the sign-in page fields. Remove the row."
+    val LABEL_SECTION: String get() = OctoStrings.t("gateway.label_section")
+    val LABEL_CAPTION: String get() = OctoStrings.t("gateway.label_caption")
+    val LABEL_CLIENT_ID: String get() = OctoStrings.t("gateway.label_client_id")
+    val LABEL_CLIENT_SECRET: String get() = OctoStrings.t("gateway.label_client_secret")
+    val JOIN_HINT: String get() = OctoStrings.t("gateway.join_hint")
+    val SHARE_LINE: String get() = OctoStrings.t("gateway.share_line")
+    val PLAY_FAILURE: String get() = OctoStrings.t("gateway.play_failure")
+    val NEEDS_HTTPS: String get() = OctoStrings.t("gateway.needs_https")
+    val ROW_NEEDS_HTTPS: String get() = OctoStrings.t("gateway.row_needs_https")
+    val PROBLEM_BOTH_PASSWORD: String get() = OctoStrings.t("gateway.problem_both_password")
+    val PROBLEM_BOTH_TOKEN: String get() = OctoStrings.t("gateway.problem_both_token")
+    val PROBLEM_COLON: String get() = OctoStrings.t("gateway.problem_colon")
+    val PROBLEM_CONTROL: String get() = OctoStrings.t("gateway.problem_control")
+    val PROBLEM_RESERVED_ROW: String get() = OctoStrings.t("gateway.problem_reserved_row")
 
     // The line under Sign in while the sign-in page's group calls out a
     // failure: a button that brings the group back into view. A no-break
     // space keeps its last two words together, so a wrapped line never ends
     // on one word.
-    const val POINTER = "Your server's sign-in page needs its own login, under Advanced."
+    val POINTER: String get() = OctoStrings.t("gateway.pointer")
 
     fun name(gateway: Gateway): String = when (gateway) {
-        Gateway.Authentik -> "Authentik"
-        Gateway.Authelia -> "Authelia"
-        Gateway.CloudflareAccess -> "Cloudflare Access"
-        Gateway.PasswordPrompt -> "A password prompt"
-        Gateway.SignInPage -> "A sign-in page"
+        Gateway.Authentik -> OctoStrings.t("gateway.name_authentik")
+        Gateway.Authelia -> OctoStrings.t("gateway.name_authelia")
+        Gateway.CloudflareAccess -> OctoStrings.t("gateway.name_cloudflare_access")
+        Gateway.PasswordPrompt -> OctoStrings.t("gateway.name_password_prompt")
+        Gateway.SignInPage -> OctoStrings.t("gateway.name_sign_in_page")
     }
 
     // What answered in the server's place, and what to do. `loginSent`: the
     // app's own sign-in for it went along, and it said no.
     fun failure(gateway: Gateway, loginSent: Boolean): String = if (loginSent) {
         when (gateway) {
-            Gateway.Authentik -> "Authentik didn't accept that username and app password."
-            Gateway.Authelia -> "Authelia didn't accept that username and password."
-            Gateway.CloudflareAccess -> "Cloudflare Access didn't accept the service token. Check that a Service Auth rule allows it."
-            Gateway.PasswordPrompt -> "The server's password prompt didn't accept that username and password."
-            Gateway.SignInPage -> "The sign-in page in front of the server didn't accept those details."
+            Gateway.Authentik -> OctoStrings.t("gateway.refused_authentik")
+            Gateway.Authelia -> OctoStrings.t("gateway.refused_authelia")
+            Gateway.CloudflareAccess -> OctoStrings.t("gateway.refused_cloudflare_access")
+            Gateway.PasswordPrompt -> OctoStrings.t("gateway.refused_password_prompt")
+            Gateway.SignInPage -> OctoStrings.t("gateway.refused_sign_in_page")
         }
     } else {
         when (gateway) {
-            Gateway.Authentik ->
-                "Authentik is in front of this server, so Octo needs its own sign-in to get through. Fill in the sign-in page fields under Advanced."
-            Gateway.Authelia ->
-                "Authelia is in front of this server, so Octo needs its own sign-in to get through. Fill in the sign-in page fields under Advanced."
-            Gateway.CloudflareAccess ->
-                "Cloudflare Access is in front of this server, so Octo needs a service token to get through. Fill in the sign-in page fields under Advanced."
-            Gateway.PasswordPrompt ->
-                "This server asks for a username and password before Octo can reach it. Fill in the sign-in page fields under Advanced."
-            Gateway.SignInPage ->
-                "A sign-in page answered instead of the server. On public Wi-⁠Fi, sign in to the Wi-⁠Fi first. Otherwise fill in the sign-in page fields under Advanced."
+            Gateway.Authentik -> "${OctoStrings.t("gateway.in_front_authentik")} ${OctoStrings.t("gateway.fill_under_advanced")}"
+            Gateway.Authelia -> "${OctoStrings.t("gateway.in_front_authelia")} ${OctoStrings.t("gateway.fill_under_advanced")}"
+            Gateway.CloudflareAccess -> "${OctoStrings.t("gateway.in_front_cloudflare_access")} ${OctoStrings.t("gateway.fill_under_advanced")}"
+            Gateway.PasswordPrompt -> "${OctoStrings.t("gateway.in_front_password_prompt")} ${OctoStrings.t("gateway.fill_under_advanced")}"
+            Gateway.SignInPage -> "${OctoStrings.t("gateway.in_front_sign_in_page")} ${OctoStrings.t("gateway.otherwise_fill_under_advanced")}"
         }
     }
 
@@ -66,24 +63,20 @@ object GatewayWords {
     // them, under the fields it names: "under Advanced" there reads "above",
     // kept with "fields" so it never ends a wrapped note alone.
     fun inGroup(text: String): String = text
-        .replace("Otherwise fill in the sign-in page fields under Advanced.", "Otherwise fill in the fields above.")
-        .replace("Fill in the sign-in page fields under Advanced.", "Fill in the fields above.")
+        .replace(OctoStrings.t("gateway.otherwise_fill_under_advanced"), OctoStrings.t("gateway.otherwise_fill_above"))
+        .replace(OctoStrings.t("gateway.fill_under_advanced"), OctoStrings.t("gateway.fill_above"))
 
     // The same, short enough for a server's row in the list.
     fun row(gateway: Gateway, loginSent: Boolean): String =
-        if (loginSent) "${name(gateway)} didn't accept the sign-in" else "${name(gateway)} is in front of this server"
+        if (loginSent) OctoStrings.t("gateway.row_refused", "gateway" to name(gateway)) else OctoStrings.t("gateway.row_in_front", "gateway" to name(gateway))
 
     // How to fill in the fields for that gateway.
     fun hint(gateway: Gateway): String = when (gateway) {
-        Gateway.Authentik ->
-            "Use your Authentik username and an app password. Make one in Authentik under your user settings, Tokens and App passwords."
-        Gateway.Authelia ->
-            "Use your Authelia username and password. Authelia lets apps in only where its rule for this address is one factor."
-        Gateway.CloudflareAccess ->
-            "Use a service token from Cloudflare Zero Trust, and add a Service Auth rule for it to this app's Access policy."
-        Gateway.PasswordPrompt -> "Use the username and password the server's proxy asks for."
-        Gateway.SignInPage ->
-            "If the sign-in page takes a username and password from apps, enter them here. A page that only works in a browser can't let Octo in: ask whoever runs it to let /⁠rest/ through."
+        Gateway.Authentik -> OctoStrings.t("gateway.hint_authentik")
+        Gateway.Authelia -> OctoStrings.t("gateway.hint_authelia")
+        Gateway.CloudflareAccess -> OctoStrings.t("gateway.hint_cloudflare_access")
+        Gateway.PasswordPrompt -> OctoStrings.t("gateway.hint_password_prompt")
+        Gateway.SignInPage -> OctoStrings.t("gateway.hint_sign_in_page")
     }
 
     // The note under the sign-in page group when a kind is picked and no
@@ -92,16 +85,16 @@ object GatewayWords {
     fun tip(kind: GatewayKind): String? = if (kind == GatewayKind.CloudflareToken) hint(Gateway.CloudflareAccess) else null
 
     fun kindLabel(kind: GatewayKind): String = when (kind) {
-        GatewayKind.None -> "None"
-        GatewayKind.Password -> "Username and password"
-        GatewayKind.CloudflareToken -> "Service token"
+        GatewayKind.None -> OctoStrings.t("gateway.kind_none")
+        GatewayKind.Password -> OctoStrings.t("gateway.kind_password")
+        GatewayKind.CloudflareToken -> OctoStrings.t("gateway.kind_service_token")
     }
 
     // The line under a kind in the choice: what each is for. None has none.
     fun kindHelper(kind: GatewayKind): String? = when (kind) {
         GatewayKind.None -> null
-        GatewayKind.Password -> "Authentik, Authelia or a proxy password"
-        GatewayKind.CloudflareToken -> "Cloudflare Access"
+        GatewayKind.Password -> OctoStrings.t("gateway.kind_password_helper")
+        GatewayKind.CloudflareToken -> name(Gateway.CloudflareAccess)
     }
 
     // The names of a kind's two field rows: Cloudflare's own for a service
@@ -110,9 +103,9 @@ object GatewayWords {
     // username and password.
     fun fieldLabels(kind: GatewayKind, detected: Gateway?): Pair<String, String> = when {
         kind == GatewayKind.CloudflareToken -> LABEL_CLIENT_ID to LABEL_CLIENT_SECRET
-        detected == Gateway.Authentik -> "Authentik username" to "App password"
-        detected == Gateway.Authelia -> "Authelia username" to "Authelia password"
-        else -> "Sign-in page username" to "Sign-in page password"
+        detected == Gateway.Authentik -> OctoStrings.t("gateway.field_authentik_username") to OctoStrings.t("gateway.field_app_password")
+        detected == Gateway.Authelia -> OctoStrings.t("gateway.field_authelia_username") to OctoStrings.t("gateway.field_authelia_password")
+        else -> OctoStrings.t("gateway.field_page_username") to OctoStrings.t("gateway.field_page_password")
     }
 
     // The words for an error a sign-in page in front of the server caused,

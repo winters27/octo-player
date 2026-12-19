@@ -79,6 +79,22 @@ export_tree "$work/repo" "$sha" "$work/out"
 [ -z "$(cr_files "$work/out")" ] || fail "export wrote carriage returns"
 ok "the export takes ios and the workflow file, with Linux line endings"
 
+# The release check runs the English-text guard, so the export carries it, its baseline and the catalogs, and nothing
+# else from scripts or fixtures.
+mkdir -p "$work/repo/scripts" "$work/repo/fixtures/i18n" "$work/repo/fixtures/other"
+printf 'print("guard")\n' > "$work/repo/scripts/i18n_guard.py"
+printf '{}\n' > "$work/repo/scripts/i18n-baseline.json"
+printf 'other\n' > "$work/repo/scripts/other.py"
+printf '{}\n' > "$work/repo/fixtures/i18n/en.json"
+printf '{}\n' > "$work/repo/fixtures/other/x.json"
+git -C "$work/repo" add -A
+git -C "$work/repo" -c user.name=t -c user.email=t@t commit -q -m guard
+export_tree "$work/repo" "$(git -C "$work/repo" rev-parse HEAD)" "$work/out2"
+[ -f "$work/out2/scripts/i18n_guard.py" ] && [ -f "$work/out2/scripts/i18n-baseline.json" ] \
+  && [ -f "$work/out2/fixtures/i18n/en.json" ] || fail "export missed the guard, its baseline or the catalogs"
+[ ! -e "$work/out2/scripts/other.py" ] && [ ! -e "$work/out2/fixtures/other" ] || fail "export took more of scripts or fixtures"
+ok "the export carries the English-text guard, its baseline and the catalogs"
+
 # The symbol check, with stub tools that print what llvm-nm and swift-demangle print.
 stubs=$work/stubs
 mkdir -p "$stubs"
@@ -108,5 +124,5 @@ if STUB_SYMBOLS="$work/noinbox.txt" LLVM_NM=$stubs/nm SWIFT_DEMANGLE=$stubs/dema
 STUB_SYMBOLS="$work/good.txt" LLVM_NM=$stubs/nm SWIFT_DEMANGLE=$stubs/demangle release_symbol_check_ipa "$work/app.ipa" stub || fail "a good ipa failed"
 ok "an ipa is unzipped and its binary checked the same way"
 
-[ "$passed" = 12 ] || fail "only $passed of 12 checks passed"
-echo "release-lib self-test passed (12 checks)"
+[ "$passed" = 13 ] || fail "only $passed of 13 checks passed"
+echo "release-lib self-test passed (13 checks)"

@@ -51,12 +51,15 @@ import javax.inject.Inject
 private const val DISCOVER_AFTER_MS = 400L
 
 // Which kind of result a search shows: everything, or one kind in full.
-enum class SearchFilter(val label: String) {
-    All("All"),
-    Songs("Songs"),
-    Albums("Albums"),
-    Artists("Artists"),
-    Playlists("Playlists"),
+enum class SearchFilter(private val labelKey: String) {
+    All("common.all"),
+    Songs("library.songs"),
+    Albums("library.albums"),
+    Artists("library.artists"),
+    Playlists("library.playlists"),
+    ;
+
+    val label: String get() = app.winters.octo.i18n.OctoStrings.t(labelKey)
 }
 
 // How many of each kind a search shows. Everything at once shows a few of

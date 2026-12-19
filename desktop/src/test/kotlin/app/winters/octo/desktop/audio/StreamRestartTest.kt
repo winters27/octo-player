@@ -93,19 +93,19 @@ class StreamRestartTest {
         now = 5_000
         engine.heard = Heard(engine.queue[0].id, 30_000.0, 200_000)
         engine.calls.clear()
-        engine.emit(EngineEvent.Error(ErrorKind.FILE_CHANGED, "another file", engine.queue[0].id))
+        engine.emit(EngineEvent.Error(ErrorKind.FILE_CHANGED, "another file", engine.queue[0].id, null))
         assertEquals(listOf("load 2 at 0 from 30000 playing"), engine.calls)
         assertNull(p.state.value.problem)
         // Again in the same play: the song cannot play, as any other.
         engine.calls.clear()
-        engine.emit(EngineEvent.Error(ErrorKind.FILE_CHANGED, "another file", engine.queue[0].id))
+        engine.emit(EngineEvent.Error(ErrorKind.FILE_CHANGED, "another file", engine.queue[0].id, null))
         assertTrue(engine.calls.isEmpty())
         assertEquals("ext-1", p.state.value.problem?.song?.id)
         // A restart is a new play: it may be opened again once more.
         p.restartCurrent()
         now = 10_000
         engine.calls.clear()
-        engine.emit(EngineEvent.Error(ErrorKind.FILE_CHANGED, "another file", engine.queue[0].id))
+        engine.emit(EngineEvent.Error(ErrorKind.FILE_CHANGED, "another file", engine.queue[0].id, null))
         assertEquals(listOf("load 2 at 0 from 30000 playing"), engine.calls)
     }
 

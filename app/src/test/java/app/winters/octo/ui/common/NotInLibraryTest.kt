@@ -1,5 +1,6 @@
 package app.winters.octo.ui.common
 
+import app.winters.octo.catalog.isFind
 import app.winters.octo.discovery.DownloadPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,39 +71,34 @@ class NotInLibraryTest {
         assertEquals(AddSign.Spoken, rowAddSign("find:e1", owned, offersAdd = false, owned = owned))
     }
 
-    @Test
-    fun rowsBesideAddButtonsKeepTheirSpace() {
-        // In a list offering the button, a library song leaves the space
-        // empty so every length sits in one column.
-        assertTrue(rowKeepsAddSpace(AddSign.None, librarySpace = true))
-        assertFalse(rowKeepsAddSpace(AddSign.Button, librarySpace = true))
-        // Elsewhere nothing is kept.
-        assertFalse(rowKeepsAddSpace(AddSign.None, librarySpace = false))
-        assertFalse(rowKeepsAddSpace(AddSign.Spoken, librarySpace = false))
-    }
-
-    // How a row for this song ends in a list, as the row draws it.
-    private fun end(trackId: String, offersAdd: Boolean, librarySpace: Boolean = offersAdd, hasTrailing: Boolean = false) =
-        rowEnd(rowAddSign(trackId, setOf("find:e1"), offersAdd), librarySpace, hasTrailing)
+    // What a row for this song holds in its status place.
+    private fun status(
+        trackId: String,
+        offersAdd: Boolean = false,
+        ownership: Boolean = false,
+        owned: Set<String> = emptySet(),
+        downloaded: Boolean = false,
+        onPhone: Boolean = false,
+    ) = rowStatus(rowAddSign(trackId, setOf("find:e1"), offersAdd, owned), isFind(trackId), trackId in owned, ownership, downloaded, onPhone)
 
     @Test
-    fun aFindThatBecameALibrarySongEndsLikeTheListsLibrarySongs() {
-        // Once turned, the row is drawn for the library song "t-42".
-        // Search: the library results end at their length, and so does a
-        // find among the songs not in the library once it has turned, while
-        // the finds beside it keep their button.
-        assertEquals(end("t-42", offersAdd = false), end("t-42", offersAdd = true, librarySpace = false))
-        assertEquals(RowEnd.Trailing, end("t-42", offersAdd = true, librarySpace = false))
-        assertEquals(RowEnd.AddButton, end("find:e2", offersAdd = true, librarySpace = false))
-        // The find itself keeps its button through the check.
-        assertEquals(RowEnd.AddButton, end("find:e1", offersAdd = true, librarySpace = false))
-        // A list mixing library songs with finds, like an artist's top songs:
-        // every library song keeps the space, the turned one too.
-        assertEquals(RowEnd.AddSpace, end("t-42", offersAdd = true))
-        // A list with its own end, like a playlist's drag handle, gives the
-        // turned row that end, as it does its library songs.
-        assertEquals(RowEnd.Trailing, end("t-42", offersAdd = false, hasTrailing = true))
-        assertEquals(RowEnd.Trailing, end("t-42", offersAdd = true, hasTrailing = true))
+    fun everyRowHoldsExactlyOneOfAddCloudArrowOrNothingInOnePlace() {
+        // A find the list lets you add: the plus, in search and in an album alike.
+        assertEquals(RowStatus.Add, status("find:e2", offersAdd = true))
+        assertEquals(RowStatus.Add, status("find:e2", ownership = true))
+        // The find keeps its plus through the check.
+        assertEquals(RowStatus.Add, status("find:e1", offersAdd = true))
+        // A library song: the cloud when it streams, the arrow once kept here.
+        assertEquals(RowStatus.Cloud, status("t-42"))
+        assertEquals(RowStatus.Cloud, status("t-42", offersAdd = true))
+        assertEquals(RowStatus.Cloud, status("t-42", ownership = true))
+        assertEquals(RowStatus.Downloaded, status("t-42", downloaded = true))
+        // A phone file has nothing to say there.
+        assertEquals(RowStatus.Empty, status("t-42", onPhone = true))
+        // A find in a list that does not offer adding: its artwork says it.
+        assertEquals(RowStatus.Empty, status("find:e2"))
+        // A find the server already owns is a library song.
+        assertEquals(RowStatus.Cloud, status("find:s2", owned = setOf("find:s2"), ownership = true))
     }
 
     // No artwork draws a mark any more; a find is only said to be outside.
@@ -119,7 +115,7 @@ class NotInLibraryTest {
     @Test
     fun aLibrarySongInAMixedListHasTheCloud() {
         val mark = java.io.File("src/main/java/app/winters/octo/ui/common/Items.kt").readText()
-            .substringAfter("private fun OwnershipMark").substringBefore("\n}\n")
+            .substringAfter("private fun StatusPlace").substringBefore("\n}\n")
         assertFalse(mark.contains("OctoIcons.Check"))
         assertEquals(2, Regex("""CloudMark\(""").findAll(mark).count())
         assertEquals(1, Regex("""FindSlotFace\(""").findAll(mark).count())

@@ -33,7 +33,9 @@ import app.winters.octo.catalog.PlaylistRowView
 import app.winters.octo.catalog.PlaylistSummary
 import app.winters.octo.catalog.UserDao
 import app.winters.octo.catalog.WorkOwners
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.playlists.PlaylistFolderStore
+import app.winters.octo.playlists.PlaylistFolderTree
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.elevation3
 import app.winters.octo.playback.ListSpec
@@ -116,9 +118,14 @@ class PlaylistViewModel @AssistedInject constructor(
     val publicPlaylists: StateFlow<Map<String, Boolean>> = sync.publicPlaylists
     val hiddenPersonalCounts: StateFlow<Map<String, Int>> = sync.hiddenPersonalCounts
 
-    // Whether songs can be taken out of this playlist here: not from a family
-    // playlist unless the last sync found the listener may.
-    fun takesOut(playlist: PlaylistEntity): Boolean = !playlist.octoImport && (!playlist.family || playlist.familyMayRemove)
+    init {
+        store.freshen()
+    }
+
+    // Whether songs can be taken out of this playlist here: not from a read-only
+    // server playlist, an imported copy, or a family playlist unless allowed.
+    fun takesOut(playlist: PlaylistEntity): Boolean =
+        !playlist.octoImport && !playlist.serverReadOnly && (!playlist.family || playlist.familyMayRemove)
 
     private fun name() = summary.value?.name ?: playlist.value.value?.name
 
@@ -174,6 +181,7 @@ fun PlaylistScreen(
     keep: KeepDownloadedViewModel = hiltViewModel(),
 ) {
     val counts by remember(id) { keep.playlistCounts(id) }.collectAsStateWithLifecycle(null)
+    val keepPrefs by keep.prefs.collectAsStateWithLifecycle()
     val loaded by vm.playlist.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
     val phoneOnly by vm.phoneOnly.collectAsStateWithLifecycle()
@@ -245,7 +253,7 @@ fun PlaylistScreen(
                             onShuffle = vm::shuffle,
                             onMore = {
                                 val onServer = playlist.sourceId != null
-                                val canTogglePublic = !playlist.family && !playlist.octoImport && !playlist.upkeep && playlist.octoNotice == null
+                                val canTogglePublic = !playlist.family && !playlist.octoImport && !playlist.serverReadOnly && !playlist.upkeep && playlist.octoNotice == null
                                 val isPublic = if (canTogglePublic) playlist.serverId?.let { publicMap[it] } else null
                                 sheets.show(
                                     PlaylistSheet.Options(
@@ -253,12 +261,12 @@ fun PlaylistScreen(
                                         playlist.name,
                                         onServer,
                                         canSave = serverAvailable && !onServer,
-                                        canDownload = (counts?.serverOnly ?: 0) > 0,
+                                        canDownload = offersDownload(playlist.id in keepPrefs.keptPlaylists, counts),
                                         keep = true,
                                         family = playlist.family,
                                         canRename = playlist.renamesHere,
                                         canDelete = playlist.deletesHere,
-                                        placeKey = playlist.placeKey.takeIf { foldersOn && !playlist.upkeep },
+                                        placeKey = playlist.placeKey.takeIf { foldersOn && !playlist.upkeep && PlaylistFolderTree.fileable(it) },
                                         serverId = playlist.serverId,
                                         isPublic = isPublic,
                                     ),
@@ -283,7 +291,12 @@ fun PlaylistScreen(
                     }
                     if (summary != null && songCount == 0) {
                         item(key = "empty") {
-                            EmptyNote(hiddenNote ?: "This playlist is empty. Long press any song and choose Add to playlist.")
+                            val emptyText = if (playlist.takesSongsHere) {
+                                "This playlist is empty. Long press any song and choose Add to playlist."
+                            } else {
+                                OctoStrings.t("playlist.empty")
+                            }
+                            EmptyNote(hiddenNote ?: emptyText)
                         }
                     }
                     items(items.itemCount, key = { i -> items.peek(shownAt(i))?.key?.token ?: "row:$i" }) { i ->
@@ -318,12 +331,12 @@ fun PlaylistScreen(
                                 ) {
                                     SongRow(
                                         entry.row.track,
-                                        // No moving songs while picking them, or in a family playlist.
-                                        trailing = if (selecting || playlist.family || playlist.octoImport) null else ({ DragHandle(Modifier.draggableHandle(onDragStopped = { drop() })) }),
+                                        // No moving songs while picking them, in a family playlist, or in a read-only server playlist.
+                                        trailing = if (selecting || playlist.family || playlist.octoImport || playlist.serverReadOnly) null else ({ DragHandle(Modifier.draggableHandle(onDragStopped = { drop() })) }),
                                         menuContext = SongMenuContext(playlistId = playlist.id, playlistItemId = entry.key.id.toLong().takeIf { takesOut }),
                                         selectKey = entry.key.id,
-                                        // A swipe left takes the song out here.
-                                        queueSwipe = false,
+                                        // A swipe left takes the song out when editable; on read-only lists, swipe right queues it.
+                                        queueSwipe = !takesOut,
                                     ) { vm.play(entry) }
                                 }
                             }

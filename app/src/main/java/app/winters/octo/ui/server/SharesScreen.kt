@@ -9,11 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +38,7 @@ import app.winters.octo.ui.common.PageHeader
 import app.winters.octo.ui.common.LoadState
 import app.winters.octo.ui.common.LocalHaze
 import app.winters.octo.ui.common.PopupQuestion
+import app.winters.octo.ui.common.QuietIconAction
 import app.winters.octo.ui.common.rememberLast
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.common.screenPadding
@@ -170,8 +167,6 @@ private fun ShareRow(share: Share, now: Long, onShare: () -> Unit, onDelete: () 
             Text(shareTitle(share), style = OctoType.bodySmall, color = OctoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(shareDetails(share, now), style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onDelete) {
-            Icon(painterResource(OctoIcons.Delete), contentDescription = "Delete link", tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
-        }
+        QuietIconAction(OctoIcons.Delete, "Delete link", onDelete, iconSize = 20.dp, tint = OctoColors.TextMuted)
     }
 }

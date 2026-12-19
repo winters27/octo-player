@@ -46,10 +46,14 @@ class SleepTimer(
     }
 
     // A countdown of `minutes`. Replaces any timer already set.
-    fun start(minutes: Int) {
+    fun start(minutes: Int) = startFor(minutes.coerceAtLeast(1) * 60_000L)
+
+    // A countdown of exactly `remainingMs`, as one carried over from another
+    // device ends when it would have there.
+    fun startFor(remainingMs: Long) {
         synchronized(lock) {
             replace()
-            endsAt = clock() + minutes.coerceAtLeast(1) * 60_000L
+            endsAt = clock() + remainingMs.coerceAtLeast(1_000L)
             val mine = generation
             val first = tick()
             if (first <= 0) return

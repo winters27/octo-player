@@ -158,16 +158,18 @@ class PlayQueue(private val random: Random = Random.Default) {
         takeOutMany(wanted)
     }
 
-    // Puts the listener's songs among those to come, just before the entry
-    // `before` (at the end for null or an entry not to come), as a drop
-    // does. Wherever they land, they are the listener's own.
-    fun insertBefore(songs: List<Song>, before: Long?) {
+    // Puts songs among those to come, just before the entry `before` (at
+    // the end for null or an entry not to come), as a drop does. Wherever
+    // they land, they are the listener's own, and can be taken back, unless
+    // `source` names the list they belong to (an album's songs that arrived
+    // while it played).
+    fun insertBefore(songs: List<Song>, before: Long?, source: QueueSource = QueueSource.You) {
         if (songs.isEmpty()) return
-        edit(undoable = true) {
+        edit(undoable = source == QueueSource.You) {
             val target = upcoming.firstOrNull { it.key == before }
             val position = target?.let { t -> entries.indexOfFirst { it.key == t.key } } ?: entries.size
             val placed = if (target != null) order.indexOf(position) else order.size
-            insert(position, songs, QueueSource.You, placed)
+            insert(position, songs, source, placed)
         }
     }
 

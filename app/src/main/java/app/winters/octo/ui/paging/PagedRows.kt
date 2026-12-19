@@ -19,7 +19,10 @@ import app.winters.octo.ui.common.SongRowCover
 import app.winters.octo.ui.common.SongRowCoverCorner
 import app.winters.octo.ui.common.SongRowGap
 import app.winters.octo.ui.common.SongRowMinHeight
-import app.winters.octo.ui.common.SongRowNumberWidth
+import app.winters.octo.ui.common.SongRowEnd
+import app.winters.octo.ui.common.SongRowNumberLeadWidth
+import app.winters.octo.ui.common.SongRowNumberedStart
+import app.winters.octo.ui.common.SongRowStatusWidth
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -195,12 +198,12 @@ fun RowPlaceholder(numbered: Boolean = false) {
         Modifier
             .fillMaxWidth()
             .height(SongRowHeight)
-            .padding(horizontal = ListRowSide, vertical = 4.dp),
+            .padding(start = if (numbered) SongRowNumberedStart else ListRowSide, end = SongRowEnd, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SongRowGap),
     ) {
         if (numbered) {
-            Spacer(Modifier.width(SongRowNumberWidth))
+            Spacer(Modifier.width(SongRowNumberLeadWidth))
         } else {
             Box(Modifier.size(SongRowCover).background(fill, RoundedCornerShape(SongRowCoverCorner)))
         }
@@ -208,6 +211,7 @@ fun RowPlaceholder(numbered: Boolean = false) {
             Box(Modifier.fillMaxWidth(PlaceholderTitleWidth).height(PlaceholderTitleBar).background(fill, PlaceholderBarShape))
             Box(Modifier.fillMaxWidth(PlaceholderSubtitleWidth).height(PlaceholderSubtitleBar).background(fill, PlaceholderBarShape))
         }
+        Spacer(Modifier.width(SongRowStatusWidth))
     }
 }
 

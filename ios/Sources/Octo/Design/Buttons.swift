@@ -32,6 +32,7 @@ struct ButtonLabel: View {
     var icon: OctoIcon?
     var size: ButtonSize = .large
     var loading = false
+    var lines = 1
     /// The words and icon; nil takes the theme's words.
     var color: Color?
     @Environment(\.octoPalette) private var palette
@@ -47,7 +48,9 @@ struct ButtonLabel: View {
                 Text(text)
                     .font(.octo(CGFloat(size.fontSize), .semibold, .footnote))
                     .foregroundStyle(ink)
-                    .lineLimit(1)
+                    .lineLimit(lines)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: lines > 1)
                     .truncationMode(.tail)
             }
             .opacity(loading ? 0 : 1)
@@ -72,11 +75,13 @@ struct AccentButton: View {
     var enabled = true
     var loading = false
     var fillWidth = false
+    var lines = 1
     let action: () -> Void
     @Environment(\.octoPalette) private var palette
 
     init(_ text: String, icon: OctoIcon? = nil, size: ButtonSize = .large, dense: Bool = false, tonal: Bool = false,
-         bright: Bool = false, enabled: Bool = true, loading: Bool = false, fillWidth: Bool = false, action: @escaping () -> Void) {
+         bright: Bool = false, enabled: Bool = true, loading: Bool = false, fillWidth: Bool = false, lines: Int = 1,
+         action: @escaping () -> Void) {
         self.text = text
         self.icon = icon
         self.size = size
@@ -86,13 +91,14 @@ struct AccentButton: View {
         self.enabled = enabled
         self.loading = loading
         self.fillWidth = fillWidth
+        self.lines = lines
         self.action = action
     }
 
     var body: some View {
         let fill = bright ? palette.accents.accent : tonal ? palette.accents.tonal : palette.accents.fill
         Button(action: action) {
-            ButtonLabel(text: text, icon: icon, size: size, loading: loading, color: Color(argb: contentArgbFor(fill)))
+            ButtonLabel(text: text, icon: icon, size: size, loading: loading, lines: lines, color: Color(argb: contentArgbFor(fill)))
                 .frame(maxWidth: fillWidth ? .infinity : nil)
                 .frame(minHeight: CGFloat(dense ? size.dense : size.height))
                 .contentShape(Capsule())
@@ -114,10 +120,11 @@ struct GlazeButton: View {
     var enabled = true
     var loading = false
     var fillWidth = false
+    var lines = 1
     let action: () -> Void
 
     init(_ text: String, icon: OctoIcon? = nil, size: ButtonSize = .large, dense: Bool = false, tint: Color? = nil,
-         enabled: Bool = true, loading: Bool = false, fillWidth: Bool = false, action: @escaping () -> Void) {
+         enabled: Bool = true, loading: Bool = false, fillWidth: Bool = false, lines: Int = 1, action: @escaping () -> Void) {
         self.text = text
         self.icon = icon
         self.size = size
@@ -126,12 +133,13 @@ struct GlazeButton: View {
         self.enabled = enabled
         self.loading = loading
         self.fillWidth = fillWidth
+        self.lines = lines
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            ButtonLabel(text: text, icon: icon, size: size, loading: loading)
+            ButtonLabel(text: text, icon: icon, size: size, loading: loading, lines: lines)
                 .frame(maxWidth: fillWidth ? .infinity : nil)
                 .frame(minHeight: CGFloat(dense ? size.dense : size.height))
                 .contentShape(Capsule())

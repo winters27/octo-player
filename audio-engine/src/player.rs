@@ -451,6 +451,7 @@ struct Player {
     playing: bool,
     state: PlaybackState,
     ended: bool,
+    rate_limited_key: Option<u64>,
     prepared: Option<u64>,
     heard: Option<u64>,
     heard_frame: f64,
@@ -507,6 +508,7 @@ pub fn run(driven: Driven) {
         playing: false,
         state: PlaybackState::Idle,
         ended: false,
+        rate_limited_key: None,
         prepared: None,
         heard: None,
         heard_frame: 0.0,
@@ -664,6 +666,7 @@ impl Player {
             }
             Command::SetRepeat(mode) => {
                 self.repeat = mode;
+                self.clear_stale_upcoming_rate_limit();
                 self.drop_prepared();
             }
             Command::SetStopAfterCurrent(on) => {
@@ -822,6 +825,7 @@ impl Player {
     }
 
     fn load(&mut self, items: Vec<QueueItem>, start_index: usize, start_ms: u64, play: bool) {
+        self.rate_limited_key = None;
         self.queue = items.into_iter().map(|i| self.entry(i)).collect();
         self.publish_queue();
         self.forget_unqueued_infos();
@@ -837,6 +841,7 @@ impl Player {
 
     // Starts the current entry from `secs`, replacing whatever plays.
     fn start_current(&mut self, secs: f64, transition: Transition, reason: EndReason) {
+        self.rate_limited_key = None;
         let Some(index) = self.current else { return };
         // A live stream starts wherever its server is.
         let secs = if self.queue[index].item.live { 0.0 } else { secs };
@@ -902,6 +907,7 @@ impl Player {
         if self.queue.is_empty() {
             return;
         }
+        self.rate_limited_key = None;
         self.playing = true;
         self.scouting.set_running(true);
         let long_paused = self.paused_at.take().is_some_and(|at| at.elapsed() >= LIVE_PAUSE_LIMIT);
@@ -910,7 +916,14 @@ impl Player {
             self.start_current(0.0, Transition::Start, EndReason::Skipped);
             return;
         }
-        if self.mixer.is_none() || self.ended {
+        let held_on_rate_limit = self
+            .mixer
+            .as_ref()
+            .and_then(|m| m.lane())
+            .is_some_and(|l| {
+                matches!(l.current().status(), DeckStatus::Failed(ref f) if f.status == Some(429))
+            });
+        if self.mixer.is_none() || self.ended || held_on_rate_limit {
             if self.current.is_none() {
                 self.current = Some(0);
             }
@@ -946,6 +959,7 @@ impl Player {
     }
 
     fn stop(&mut self, reason: EndReason) {
+        self.rate_limited_key = None;
         if let Some(key) = self.heard.take() {
             self.emit_ended(key, reason);
         }
@@ -962,13 +976,16 @@ impl Player {
     }
 
     fn seek(&mut self, secs: f64) {
+        self.rate_limited_key = None;
         let Some(index) = self.current else { return };
         if self.queue[index].item.live {
             // A live stream plays on from wherever its server is.
             return;
         }
         let key = self.queue[index].key;
-        let can_seek = self.mixer.as_ref().and_then(|m| m.lane()).is_some_and(|l| l.current().key() == key);
+        let can_seek = self.mixer.as_ref().and_then(|m| m.lane()).is_some_and(|l| {
+            l.current().key() == key && !matches!(l.current().status(), DeckStatus::Failed(_))
+        });
         if !can_seek || self.ended {
             let reason = if self.ended { EndReason::Finished } else { EndReason::Skipped };
             self.start_current(secs, Transition::Start, reason);
@@ -997,11 +1014,25 @@ impl Player {
         }
     }
 
+    fn clear_stale_upcoming_rate_limit(&mut self) {
+        let Some(limited_key) = self.rate_limited_key else { return };
+        let current_failed = self.mixer.as_ref().and_then(|m| m.lane()).is_some_and(|l| {
+            matches!(l.current().status(), DeckStatus::Failed(ref f) if f.status == Some(429))
+        });
+        if current_failed {
+            return;
+        }
+        if self.following(true).map(|i| self.queue[i].key) != Some(limited_key) {
+            self.rate_limited_key = None;
+        }
+    }
+
     // After the queue changed around the playing song.
     fn queue_changed(&mut self) {
         if let Some(key) = self.mixer.as_ref().and_then(|m| m.lane()).map(|l| l.current().key()) {
             self.current = self.index_of(key).or(self.current);
         }
+        self.clear_stale_upcoming_rate_limit();
         let next_key = self.following(true).map(|i| self.queue[i].key);
         if self.prepared.is_some() && self.prepared != next_key {
             self.drop_prepared();
@@ -1064,13 +1095,20 @@ impl Player {
     fn manage_queue(&mut self) {
         let Some(mixer) = &mut self.mixer else { return };
         for (key, failure) in mixer.take_failures() {
+            let is_rate_limit = failure.status == Some(429);
+            if is_rate_limit {
+                self.rate_limited_key = Some(key);
+            }
             if let Some(i) = self.queue.iter().position(|e| e.key == key) {
-                self.queue[i].failed = true;
+                if !is_rate_limit {
+                    self.queue[i].failed = true;
+                }
                 let id = self.queue[i].item.id.clone();
                 self.events.send(EngineEvent::Error {
                     kind: failure.kind,
                     message: failure.message.clone(),
                     item_id: Some(id),
+                    retry_after_secs: failure.retry_after_secs,
                 });
             }
             if self.prepared == Some(key) {
@@ -1101,6 +1139,10 @@ impl Player {
         }
         // Follow the lane onto the song it plays now.
         let lane_key = lane.current().key();
+        let current_rate_limited = matches!(
+            lane.current().status(),
+            DeckStatus::Failed(ref f) if f.status == Some(429)
+        );
         if self.current_entry().map(|e| e.key) != Some(lane_key)
             && let Some(i) = self.index_of(lane_key)
         {
@@ -1111,6 +1153,15 @@ impl Player {
         }
         self.update_scouts();
         self.replan_if_cut_short();
+        if self.rate_limited_key.is_some() || current_rate_limited {
+            if self.rate_limited_key.is_some() && !current_rate_limited
+                && let Some(lane) = self.mixer.as_mut().and_then(|m| m.lane_mut())
+                && lane.next().is_none()
+            {
+                lane.last = true;
+            }
+            return;
+        }
         if self.prepared.is_none() {
             self.prepare_next();
         } else if self.upcoming.is_some() {
@@ -1315,6 +1366,20 @@ impl Player {
             self.drop_prepared();
             return;
         };
+        if let DeckStatus::Failed(f) = up.deck.status()
+            && f.status == Some(429)
+        {
+            let id = self.queue[next].item.id.clone();
+            self.rate_limited_key = Some(up_key);
+            self.drop_prepared();
+            self.events.send(EngineEvent::Error {
+                kind: f.kind,
+                message: f.message,
+                item_id: Some(id),
+                retry_after_secs: f.retry_after_secs,
+            });
+            return;
+        }
         let up_failed = matches!(up.deck.status(), DeckStatus::Failed(_));
         if let Some(info) = up.deck.info()
             && !self.infos.contains_key(&up_key)
@@ -1816,7 +1881,12 @@ impl Player {
                 self.emit(EngineEvent::DeviceChanged { device, format });
             }
             Err(e) if report => {
-                self.emit(EngineEvent::Error { kind: e.kind, message: e.message, item_id: None });
+                self.emit(EngineEvent::Error {
+                    kind: e.kind,
+                    message: e.message,
+                    item_id: None,
+                    retry_after_secs: e.retry_after_secs,
+                });
             }
             Err(e) => log::info!("still no sound device: {e}"),
         }

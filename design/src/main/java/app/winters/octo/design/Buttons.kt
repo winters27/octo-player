@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -88,16 +89,16 @@ fun rememberButtonLook(
     val scale = animateFloatAsState(
         if (pressed) motion.scale(pressScale) else 1f,
         octoTween(motion, OctoDuration.Press),
-        label = "button press",
+        label = "button_press",
     )
     val rise = animateDpAsState(
         if (hovered && !pressed) motion.travel(lift) else 0.dp,
         octoTween(motion, OctoDuration.Hover),
-        label = "button lift",
+        label = "button_lift",
     )
-    val hover = animateFloatAsState(if (hovered) 0.10f else 0f, octoTween(motion, OctoDuration.Fill), label = "button hover")
-    val press = animateFloatAsState(if (pressed) 0.10f else 0f, octoTween(motion, OctoDuration.Press), label = "button shade")
-    val ring = animateFloatAsState(if (focused && LocalRingsShown.current) 1f else 0f, octoTween(motion, OctoDuration.Neutral), label = "button ring")
+    val hover = animateFloatAsState(if (hovered) 0.10f else 0f, octoTween(motion, OctoDuration.Fill), label = "button_hover")
+    val press = animateFloatAsState(if (pressed) 0.10f else 0f, octoTween(motion, OctoDuration.Press), label = "button_shade")
+    val ring = animateFloatAsState(if (focused && LocalRingsShown.current) 1f else 0f, octoTween(motion, OctoDuration.Neutral), label = "button_ring")
     return ButtonLook(scale, rise, hover, press, ring, pressed, hovered)
 }
 
@@ -154,16 +155,25 @@ fun ButtonLabel(
     icon: Painter? = null,
     loading: Boolean = false,
     style: TextStyle = OctoType.label,
+    wrap: Boolean = false,
 ) {
-    Box(modifier.padding(horizontal = size.padding), contentAlignment = Alignment.Center) {
+    Box(modifier.padding(horizontal = size.padding, vertical = if (wrap) WrapPadding else 0.dp), contentAlignment = Alignment.Center) {
         Row(
             Modifier.alpha(if (loading) 0f else 1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (icon != null) Image(icon, contentDescription = null, colorFilter = ColorFilter.tint(color), modifier = Modifier.size(size.iconSize))
-            BasicText(text, style = style.copy(color = color, fontSize = size.fontSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicText(
+                text,
+                style = style.copy(color = color, fontSize = size.fontSize, textAlign = if (wrap) TextAlign.Center else style.textAlign),
+                maxLines = if (wrap) WRAP_LINES else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (loading) Spinner(size = size.iconSize, color = color)
     }
 }
+
+const val WRAP_LINES = 2
+private val WrapPadding = 6.dp

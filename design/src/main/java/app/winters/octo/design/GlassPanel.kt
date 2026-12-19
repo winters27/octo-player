@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 // is a flat colour, and blurring a flat colour changes nothing. On a light
 // theme the card is solid, or the shadows under it show through and gray it.
 @Composable
-fun Modifier.glassPanel(shape: Shape): Modifier = this
+fun Modifier.glassPanel(shape: Shape): Modifier = LocalLookKit.current?.panel(this, shape) ?: this
     // A dark half-pixel just outside the edge separates it from the page.
     .dropShadow(shape, Shadow(radius = 0.dp, spread = 0.5.dp, color = shadowColor(0.40f)))
     .elevation1(shape)
@@ -29,7 +29,7 @@ fun Modifier.glassPanel(shape: Shape): Modifier = this
 // surface a clear step up from the page, with a faint rim, so each group
 // stands apart and the lines between its rows show.
 @Composable
-fun Modifier.raisedPanel(shape: Shape): Modifier = this
+fun Modifier.raisedPanel(shape: Shape): Modifier = LocalLookKit.current?.panel(this, shape, raised = true) ?: this
     .dropShadow(shape, Shadow(radius = 0.dp, spread = 0.5.dp, color = shadowColor(0.40f)))
     .elevation1(shape)
     .clip(shape)

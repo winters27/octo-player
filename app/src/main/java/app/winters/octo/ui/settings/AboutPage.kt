@@ -33,6 +33,9 @@ import app.winters.octo.design.OctoType
 import app.winters.octo.diagnostics.BugDetailsSheet
 import app.winters.octo.diagnostics.BugDetailsViewModel
 import app.winters.octo.diagnostics.BugDetailsWords
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import androidx.navigation3.runtime.NavKey
 import app.winters.octo.ui.common.Choice
 import app.winters.octo.ui.nav.CrashReportsRoute
@@ -92,6 +95,7 @@ class UpdatesViewModel @Inject constructor(
 @Composable
 fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) {
     var reading by rememberSaveable { mutableStateOf(false) }
+    var readingLicense by rememberSaveable { mutableStateOf(false) }
     val vm = hiltViewModel<UpdatesViewModel>()
     val state by vm.state.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
@@ -108,7 +112,8 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
         onPauseOrDispose { }
     }
 
-    SettingsPageFrame("About", onBack, highlight) {
+    val strings = LocalOctoStrings.current
+    SettingsPageFrame(SettingsPage.About.title, onBack, highlight) {
         SettingsGroup {
             InfoRow(SettingsIndex.Version, BuildConfig.VERSION_NAME)
             state.ready?.let { ready ->
@@ -116,35 +121,40 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
                     ActionRow(
                         null,
                         onClick = vm::install,
-                        title = "Update ready: ${ready.version}",
-                        helper = "Your music and settings stay.",
-                        trailing = "Install",
+                        title = strings["about.update_ready", "version" to ready.version],
+                        helper = strings["about.install_keep_helper"],
+                        trailing = strings["about.install_button"],
                     )
                 } else {
                     // The first time, Android asks for Octo to be allowed to install.
                     ActionRow(
                         null,
                         onClick = { context.startActivity(vm.allowInstallsIntent()) },
-                        title = "Update ready: ${ready.version}",
-                        helper = "Allow Octo to install updates first.",
-                        trailing = "Allow",
+                        title = strings["about.update_ready", "version" to ready.version],
+                        helper = strings["about.install_allow_helper"],
+                        trailing = strings["about.install_allow"],
                     )
                 }
                 if (ready.notes.isNotBlank()) NoteRow(ready.notes.trim(), color = OctoColors.TextSecondary)
             }
             ActionRow(SettingsIndex.WhatsNew, onClick = { reading = true })
         }
-        SettingsGroup(title = "Updates", icon = OctoIcons.Sync) {
+        SettingsGroup(title = strings["about.updates"], icon = OctoIcons.Sync) {
             val off = state.off
             if (off != null) {
-                NoteRow(off)
+                val localizedOff = when (off) {
+                    "This is a test build, so it doesn't update itself." -> strings["about.test_build_no_update"]
+                    "This build has no key to check updates with." -> strings["about.no_update_key"]
+                    else -> off
+                }
+                NoteRow(localizedOff)
                 return@SettingsGroup
             }
             SwitchRow(
                 SettingsIndex.CheckUpdates,
                 checked = prefs.checkAutomatically,
                 onChange = vm::setCheckAutomatically,
-                helper = "Every few hours, downloading on Wi-Fi.",
+                helper = strings["about.check_updates_helper"],
             )
             ChoiceRow(SettingsIndex.InstallUpdates, value = installName(prefs.install), answers = InstallWhen.entries.map(::installName), onClick = {
                 val options = InstallWhen.entries
@@ -160,7 +170,7 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
                 SettingsIndex.EarlyVersions,
                 checked = prefs.earlyVersions,
                 onChange = vm::setEarlyVersions,
-                helper = "Before they're finished. Can have rough edges.",
+                helper = strings["about.early_versions_helper"],
             )
             ActionRow(
                 SettingsIndex.CheckNow,
@@ -172,16 +182,21 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
         }
         // Details for a bug report: gathered when asked, read in the sheet,
         // shared from there.
-        SettingsGroup(title = BugDetailsWords.GROUP, icon = OctoIcons.Info) {
+        SettingsGroup(title = strings["about.help"], icon = OctoIcons.Info) {
             ActionRow(
                 SettingsIndex.BugDetails,
                 onClick = details::gather,
-                helper = BugDetailsWords.ROW_HELPER,
-                trailing = BugDetailsWords.SHARE,
+                helper = strings["about.bug_report_help"],
+                trailing = strings["action.share"],
                 busy = details.gathering,
                 chevron = false,
             )
-            ActionRow(SettingsIndex.CrashReports, onClick = { onOpen(CrashReportsRoute) }, helper = crashState.subtitle)
+            val crashSubtitle = when (crashState.subtitle) {
+                CrashReportsWords.NONE_YET -> strings["about.crash_reports_none"]
+                "Kept on this phone" -> strings["about.crash_reports_kept_phone"]
+                else -> crashState.subtitle
+            }
+            ActionRow(SettingsIndex.CrashReports, onClick = { onOpen(CrashReportsRoute) }, helper = crashSubtitle)
             if (crashState.switchShown) {
                 SwitchRow(
                     SettingsIndex.SendCrashReports,
@@ -191,9 +206,19 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
                 )
             }
         }
+        SettingsGroup(title = strings["about.licenses"], icon = OctoIcons.Info) {
+            ActionRow(
+                SettingsIndex.OctoLicense,
+                onClick = { readingLicense = true },
+                helper = strings["about.octo_license_summary"],
+                trailing = strings["about.read"],
+                chevron = false,
+            )
+        }
         Credit()
     }
     WhatsNewPanel(visible = reading, onDismiss = { reading = false })
+    OctoLicenseSheet(visible = readingLicense, onDismiss = { readingLicense = false })
     BugDetailsSheet(
         details.shown,
         onShare = { details.shareIntent()?.let { context.startActivity(it) } },
@@ -202,13 +227,13 @@ fun AboutPage(onOpen: (NavKey) -> Unit, onBack: () -> Unit, highlight: String?) 
 }
 
 internal fun installName(choice: InstallWhen): String = when (choice) {
-    InstallWhen.Ask -> "Ask me"
-    InstallWhen.OnQuit -> "When I leave Octo"
+    InstallWhen.Ask -> OctoStrings.t("about.install_ask")
+    InstallWhen.OnQuit -> OctoStrings.t("about.install_on_quit")
 }
 
 private fun installHelp(choice: InstallWhen): String = when (choice) {
-    InstallWhen.Ask -> "A ready update waits here until you tap Install."
-    InstallWhen.OnQuit -> "A ready update goes in when you leave Octo with nothing playing. Android may still ask the first time."
+    InstallWhen.Ask -> OctoStrings.t("about.install_ask_help")
+    InstallWhen.OnQuit -> OctoStrings.t("about.install_on_quit_help")
 }
 
 // One quiet line.

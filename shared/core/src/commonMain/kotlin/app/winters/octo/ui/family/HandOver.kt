@@ -1,5 +1,7 @@
 package app.winters.octo.ui.family
 
+import app.winters.octo.connection.shown
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.connection.GatewayWords
 import app.winters.octo.subsonic.FamilyHandOverLink
 import app.winters.octo.subsonic.FamilyPlatform
@@ -74,8 +76,8 @@ object HandOverBox {
     }
 
     fun open(box: String, key: String): HandOverSignIn {
-        val raw = runCatching { decoder.decode(box.trim()) }.getOrNull() ?: throw HandOverException("The sign-in from your other device is damaged.")
-        if (raw.size <= NONCE_BYTES + TAG_BITS / 8) throw HandOverException("The sign-in from your other device is damaged.")
+        val raw = runCatching { decoder.decode(box.trim()) }.getOrNull() ?: throw HandOverException(OctoStrings.t("signin.handover.damaged"))
+        if (raw.size <= NONCE_BYTES + TAG_BITS / 8) throw HandOverException(OctoStrings.t("signin.handover.damaged"))
         val nonce = raw.copyOfRange(0, NONCE_BYTES)
         val sealed = raw.copyOfRange(NONCE_BYTES, raw.size)
         val cipher = XChaCha20Poly1305().apply { init(false, AEADParameters(KeyParameter(keyBytes(key)), TAG_BITS, nonce, PURPOSE)) }
@@ -84,26 +86,26 @@ object HandOverBox {
         try {
             cipher.doFinal(out, written)
         } catch (e: InvalidCipherTextException) {
-            throw HandOverException("This sign-in could not be opened here. Make a new QR code on your other device.")
+            throw HandOverException(OctoStrings.t("signin.handover.not_opened"))
         }
         return runCatching { json.decodeFromString(HandOverSignIn.serializer(), String(out, Charsets.UTF_8)) }
-            .getOrElse { throw HandOverException("The sign-in from your other device is damaged.") }
+            .getOrElse { throw HandOverException(OctoStrings.t("signin.handover.damaged")) }
     }
 
     private fun keyBytes(key: String): ByteArray {
         val bytes = runCatching { decoder.decode(key.trim()) }.getOrNull()
-        if (bytes == null || bytes.size != KEY_BYTES) throw HandOverException("This sign-in link is not complete. Scan the QR code again.")
+        if (bytes == null || bytes.size != KEY_BYTES) throw HandOverException(OctoStrings.t("signin.handover.incomplete"))
         return bytes
     }
 }
 
 // What the new device says at each step, in plain words.
-const val HANDOVER_WAITING = "Waiting for your other device"
-const val HANDOVER_ALLOWED = "Allowed, signing in"
-const val HANDOVER_SIGNED_IN = "Signed in"
-const val HANDOVER_DENIED = "Your other device said no. Nothing was shared."
-const val HANDOVER_EXPIRED = "This sign-in link expired. Make a new one on your other device."
-const val HANDOVER_UNREACHABLE = "Octo can't reach the server. Check this device is online, then try again."
+val HANDOVER_WAITING: String get() = OctoStrings.t("signin.handover.waiting")
+val HANDOVER_ALLOWED: String get() = OctoStrings.t("signin.handover.allowed")
+val HANDOVER_SIGNED_IN: String get() = OctoStrings.t("signin.handover.signed_in")
+val HANDOVER_DENIED: String get() = OctoStrings.t("signin.handover.denied")
+val HANDOVER_EXPIRED: String get() = OctoStrings.t("signin.handover.expired")
+val HANDOVER_UNREACHABLE: String get() = OctoStrings.t("signin.handover.unreachable")
 
 // How the new device's side ended: the sign-in to keep, or why not.
 sealed interface HandOverResult {
@@ -125,7 +127,7 @@ suspend fun receiveHandOver(
     pollMs: Long = 1_500,
     waitMs: Long = 130_000,
 ): HandOverResult {
-    val base = link.base.toHttpUrlOrNull() ?: return HandOverResult.Refused("This sign-in link has no server in it. Scan the QR code again.")
+    val base = link.base.toHttpUrlOrNull() ?: return HandOverResult.Refused(OctoStrings.t("signin.handover.no_server"))
     step(HANDOVER_WAITING)
     val id = try {
         redeemFamilySignIn(base, http, link.token, deviceName, platform)
@@ -135,7 +137,7 @@ suspend fun receiveHandOver(
         return HandOverResult.Refused(HANDOVER_EXPIRED)
     } catch (e: SubsonicException) {
         return gatewayRefusal(e)
-            ?: HandOverResult.Refused(if (e is SubsonicException.WrongCredentials || (e is SubsonicException.NotSubsonic && e.status == 404)) HANDOVER_EXPIRED else e.message ?: HANDOVER_EXPIRED)
+            ?: HandOverResult.Refused(if (e is SubsonicException.WrongCredentials || (e is SubsonicException.NotSubsonic && e.status == 404)) HANDOVER_EXPIRED else shown(e.words) { HANDOVER_EXPIRED })
     }
     var waited = 0L
     while (waited < waitMs) {

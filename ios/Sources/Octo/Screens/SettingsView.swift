@@ -13,6 +13,7 @@ struct SettingsView: View {
     @SceneStorage("settings.query") private var query = ""
     @State private var navigator = SettingsNavigator.shared
     @State private var settings = AppSettings.shared
+    @State private var language = LanguageState.shared
     @State private var phone = PhoneMusic.shared
     @State private var feeds = SettingsFeeds.shared
     @State private var updates = AppUpdates.shared
@@ -22,9 +23,15 @@ struct SettingsView: View {
     @FocusState private var searching: Bool
 
     var body: some View {
+        let _ = language.locale
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                ScreenTitle("Settings")
+                HStack(alignment: .center, spacing: 0) {
+                    ScreenTitle(language.t("settings.title"))
+                    DevicesButton()
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 8)
+                }
                 accountCard
                 searchField
                 if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -34,10 +41,11 @@ struct SettingsView: View {
                     categories
                 }
             }
+            .readableColumn()
             .padding(.top, 8)
         }
         .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
         .barClearance()
         .settingsRoutes()
         .navigationDestination(item: $driven) { SettingsDestination(route: $0) }
@@ -107,18 +115,18 @@ struct SettingsView: View {
                 run: run
             )
             AccountRow(icon: SettingsIcon.cloud, title: active.name, lines: [
-                (active.username.isEmpty ? "Signed in with a key" : active.username, AnyShapeStyle(OctoColor.textSecondary)),
+                (active.username.isEmpty ? language.t("server.signed_in_key") : active.username, AnyShapeStyle(OctoColor.textSecondary)),
                 (status, problem != nil ? AnyShapeStyle(OctoColor.error) : AnyShapeStyle(OctoColor.textMuted)),
             ]) { label in NavigationLink(value: SettingsRoute(.server)) { label } }
         } else if session.servers.isEmpty {
-            AccountRow(icon: SettingsIcon.cloud, title: "Connect a music server",
-                       lines: [("Add the music on your own server", AnyShapeStyle(OctoColor.textMuted))]) { label in
+            AccountRow(icon: SettingsIcon.cloud, title: language.t("server.connect_music"),
+                       lines: [(language.t("server.add_music_subtitle"), AnyShapeStyle(OctoColor.textMuted))]) { label in
                 Button { router.signIn = .signIn } label: { label }
             }
         } else {
             // Servers are kept, none in use: the list is where to go.
-            AccountRow(icon: SettingsIcon.cloud, title: "Your servers",
-                       lines: [("Signed out. Sign in to one, or add another.", AnyShapeStyle(OctoColor.textMuted))]) { label in
+            AccountRow(icon: SettingsIcon.cloud, title: language.t("server.your_servers"),
+                       lines: [(language.t("server.signed_out_help"), AnyShapeStyle(OctoColor.textMuted))]) { label in
                 NavigationLink(value: SettingsRoute(.server)) { label }
             }
         }
@@ -127,7 +135,7 @@ struct SettingsView: View {
     // MARK: Search
 
     private var searchField: some View {
-        SettingsSearchField(placeholder: "Search settings", text: $query, focused: $searching)
+        SettingsSearchField(placeholder: language.t("search.settings_placeholder"), text: $query, focused: $searching)
             .submitLabel(.search)
             .onSubmit { searching = false }
             .padding(.horizontal, 16)
@@ -136,7 +144,7 @@ struct SettingsView: View {
     /// What a search found: each setting, with the page it is on.
     private func results(_ found: [SettingEntry]) -> some View {
         SettingsGroup {
-            if found.isEmpty { NoteRow("No settings match.") }
+            if found.isEmpty { NoteRow(language.t("search.no_settings_match")) }
             ForEach(found) { entry in
                 if entry.page == .sound {
                     LinkRow(nil, title: entry.title, helper: entry.place, to: Route.sound)
@@ -152,12 +160,12 @@ struct SettingsView: View {
     private var categories: some View {
         let player = settings.player
         let serverLine: String = {
-            guard let active = session.active, session.client != nil else { return "Not connected" }
+            guard let active = session.active, session.client != nil else { return language.t("server.not_connected") }
             return SettingsSummaries.serverStatus(syncing: feeds.syncing, place: nil, syncedAt: syncedAt(active.id), now: now,
                                                   run: feeds.copyRun.flatMap { $0.account == active.id ? $0 : nil })
         }()
         return VStack(spacing: 20) {
-            SettingsGroup(title: "Listening", inset: iconRowInset) {
+            SettingsGroup(title: language.t("settings.page.listening"), inset: iconRowInset) {
                 CategoryRow(icon: SettingsIcon.playback, title: SettingsPage.playback.title,
                             summary: SettingsSummaries.playback(player), to: SettingsRoute(.playback))
                 CategoryRow(icon: SettingsIcon.sound, title: SettingsPage.sound.title,
@@ -168,7 +176,7 @@ struct SettingsView: View {
                             summary: SettingsSummaries.appearance(player.ambient, liveBackground: player.liveBackground),
                             to: SettingsRoute(.appearance))
             }
-            SettingsGroup(title: "Your music", inset: iconRowInset) {
+            SettingsGroup(title: language.t("library.your_music"), inset: iconRowInset) {
                 CategoryRow(icon: SettingsIcon.library, title: SettingsPage.library.title,
                             summary: SettingsSummaries.library(phone.access, songs: phone.songCount, folders: libraryFolders),
                             to: SettingsRoute(.library))
@@ -179,14 +187,14 @@ struct SettingsView: View {
                 CategoryRow(icon: SettingsIcon.audioQuality, title: SettingsPage.audioQuality.title,
                             summary: SettingsSummaries.audioQuality, to: SettingsRoute(.audioQuality))
             }
-            SettingsGroup(title: "Lyrics and history", inset: iconRowInset) {
+            SettingsGroup(title: language.t("settings.lyrics_and_history"), inset: iconRowInset) {
                 CategoryRow(icon: SettingsIcon.lyrics, title: SettingsPage.lyrics.title,
                             summary: SettingsSummaries.lyrics(online: player.lyricsOnline, keepScreenOn: settings.keepScreenOn),
                             to: SettingsRoute(.lyrics))
                 CategoryRow(icon: SettingsIcon.scrobbling, title: SettingsPage.scrobbling.title,
                             summary: SettingsSummaries.scrobbling(settings.listenBrainz), to: SettingsRoute(.scrobbling))
             }
-            SettingsGroup(title: "This app", inset: iconRowInset) {
+            SettingsGroup(title: language.t("settings.this_app"), inset: iconRowInset) {
                 CategoryRow(icon: SettingsIcon.backup, title: SettingsPage.backup.title, summary: SettingsSummaries.backup,
                             to: SettingsRoute(.backup))
                 // A ready update shows here, quietly, in place of the version.
@@ -300,7 +308,7 @@ struct SettingsSearchField: View {
                         .foregroundStyle(OctoColor.textMuted)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                .accessibilityLabel(OctoStrings.t("search.clear"))
             }
         }
         .padding(.horizontal, 14)

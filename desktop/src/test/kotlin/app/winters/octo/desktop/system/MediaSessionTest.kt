@@ -1,10 +1,15 @@
 package app.winters.octo.desktop.system
 
+import app.winters.octo.connect.RemotePlayback
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.PlayerState
 import app.winters.octo.desktop.player.QueueEntry
 import app.winters.octo.desktop.player.RepeatMode
+import app.winters.octo.desktop.player.SavedQueue
 import app.winters.octo.desktop.player.SilentPlayer
+import app.winters.octo.subsonic.ConnectDevice
+import app.winters.octo.subsonic.ConnectNowPlaying
+import app.winters.octo.subsonic.ConnectRepeat
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +96,37 @@ private class HandPlayer : DesktopPlayer by SilentPlayer() {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MediaSessionTest {
+    @Test
+    fun whileAnotherDeviceIsControlledTheSystemShowsThatDevicesSongAndPlace() = runTest(UnconfinedTestDispatcher()) {
+        val controls = FakeControls()
+        val player = SilentPlayer(clock = { clock })
+        val remote = MutableStateFlow<RemotePlayback?>(null)
+        val session = MediaSession(
+            player, controls, covers, backgroundScope,
+            clock = { clock }, checkEveryMs = 1_000, refreshEveryMs = 5_000, startOn = EmptyCoroutineContext,
+            systemLog = NoSystemLog, remote = { remote.value }, remoteChanges = remote,
+        )
+        session.start()
+        player.play(songs, 0)
+        runCurrent()
+        val phone = ConnectDevice(
+            deviceId = "phone", name = "Phone", playing = true, volume = 0.3f, shuffle = true, repeat = ConnectRepeat.ONE,
+            queueIndex = 0, queueCount = 2, current = ConnectNowPlaying(trackId = "far", title = "Far Song", artist = "Far Artist", durationMs = 240_000),
+        )
+        controls.calls.clear()
+        remote.value = RemotePlayback(phone, 61_000, reconnecting = false, rows = emptyList(), rowIndex = -1, queueTotal = 2)
+        runCurrent()
+        assertTrue(controls.calls.toString(), "track Far Song with cover" in controls.calls || "track Far Song" in controls.calls)
+        assertTrue(controls.calls.toString(), "playback playing at 61" in controls.calls)
+        assertTrue(controls.calls.toString(), "volume 0.3" in controls.calls)
+        assertTrue(controls.calls.toString(), "modes true One" in controls.calls)
+        controls.calls.clear()
+        remote.value = null
+        runCurrent()
+        assertTrue(controls.calls.toString(), "track Song 1 with cover" in controls.calls)
+        session.close()
+    }
+
     private var clock = 0L
     private val songs = (1..3).map { Song("s$it", "Song $it", artist = "Artist", duration = 100, coverArt = "c$it") }
     private val covers = CoverSource { id -> CoverArt(byteArrayOf(1, 2, 3), File("$id.img")) }
@@ -226,6 +262,19 @@ class MediaSessionTest {
         player.clear()
         runCurrent()
         assertEquals(listOf("clear"), controls.calls)
+    }
+
+    @Test
+    fun aMediaKeyPlayIsThePersonsPlay() = runTest(UnconfinedTestDispatcher()) {
+        val controls = FakeControls()
+        val (player, _) = session(controls)
+        val runs = ArrayList<Boolean>()
+        player.personStarts.listener = { runs += it }
+        player.restore(SavedQueue(songs, songs.indices.toList(), 0))
+        controls.events!!(SystemEvent.Play)
+        runCurrent()
+        assertTrue(player.state.value.playing)
+        assertEquals("a media key's Play runs the person-play hook once", listOf(false), runs)
     }
 
     @Test

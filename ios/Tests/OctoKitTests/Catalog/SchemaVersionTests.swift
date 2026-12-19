@@ -96,14 +96,43 @@ import Testing
         }
         let db = try SQLiteDatabase(path: path)
         try Schema.open(db)
-        #expect(db.userVersion == 5)
+        #expect(db.userVersion == Schema.version)
         let row = try #require(try db.rows(PlaylistRow.self, "SELECT * FROM playlist").first)
         #expect(row.family)
         #expect(row.syncedSongs == "a", "a family playlist keeps the base its family path wrote")
         #expect(row.upkeep == nil)
         #expect(!row.octoImport)
+        #expect(!row.serverReadOnly)
         let names = try tables(db)
         for table in ["folder_op", "playlist_base_mark", "playlist_folder", "playlist_place"] { #expect(names.contains(table)) }
+    }
+
+    @Test func aVersionFiveFileGainsServerReadOnlyAndKeepsExistingRows() throws {
+        let path = tempPath()
+        defer { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + end) } }
+        do {
+            let db = try SQLiteDatabase(path: path)
+            try db.execute("""
+                CREATE TABLE playlist (
+                    id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+                    serverId TEXT, sourceId TEXT, syncedAt INTEGER, syncedName TEXT, serverStamp TEXT, octoNotice TEXT,
+                    family INTEGER NOT NULL DEFAULT 0, syncedSongs TEXT, familyMayAdd INTEGER NOT NULL DEFAULT 0,
+                    familyMayRemove INTEGER NOT NULL DEFAULT 0, familyMayRename INTEGER NOT NULL DEFAULT 0,
+                    familyMayDelete INTEGER NOT NULL DEFAULT 0, upkeep TEXT, octoImport INTEGER NOT NULL DEFAULT 0);
+                INSERT INTO playlist (id, name, createdAt, updatedAt, serverId, sourceId, syncedAt, octoImport)
+                    VALUES ('p', 'Mix', 1, 2, 'pl9', 's', 2, 1);
+                """)
+            db.userVersion = 5
+        }
+        let db = try SQLiteDatabase(path: path)
+        try Schema.open(db)
+        #expect(db.userVersion == 6)
+        #expect(db.userVersion == Schema.version)
+        let row = try #require(try db.rows(PlaylistRow.self, "SELECT * FROM playlist").first)
+        #expect(row.id == "p")
+        #expect(row.name == "Mix")
+        #expect(row.octoImport)
+        #expect(!row.serverReadOnly)
     }
 
     @Test func openingTwiceStaysAtTheCurrentVersionAndKeepsRows() throws {

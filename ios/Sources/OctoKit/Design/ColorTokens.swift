@@ -143,6 +143,8 @@ public enum OctoRadii {
     public static let artL = 12.0
     /// Windows and dialogs.
     public static let dialog = 12.0
+    /// Glass panels that float above the bar, as the Connect strips.
+    public static let panel = 20.0
     /// Anything else.
     public static let xs = 2.0
     public static let s = 4.0

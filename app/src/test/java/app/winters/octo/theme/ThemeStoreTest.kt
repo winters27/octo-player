@@ -100,4 +100,34 @@ class ThemeStoreTest {
         store.see(AccentSeen(AccentChoice.Mint, 1, glass = true))
         assertEquals(ThemeSettings(), store.settings.value)
     }
+
+    @Test
+    fun pickLookClampsMaterialWhenNotOffered() {
+        val store = ThemeStore(context)
+        store.pickLook(AppLook.Material, offered = false)
+        assertEquals(AppLook.Octo, store.look.value)
+        store.pickLook(AppLook.Material, offered = true)
+        assertEquals(AppLook.Material, store.look.value)
+    }
+
+    @Test
+    fun leavingMaterialWithOppositePolarityDisablesMatchSoPickedThemeActivates() {
+        val store = ThemeStore(context)
+        store.setMatch(true, deviceDark = true)
+        store.pickLook(AppLook.Material, offered = true)
+
+        // Phone is dark, user picks a light theme (Daylight): match turns off so Daylight activates immediately.
+        store.pick(ThemeChoice.Daylight, deviceDark = true)
+        assertEquals(AppLook.Octo, store.look.value)
+        assertEquals(false, store.settings.value.match)
+        assertEquals(ThemeChoice.Daylight, activeTheme(store.settings.value, deviceDark = true))
+
+        // Phone is dark, match is on, user leaves Material for a dark theme (Moss): match stays on and Moss activates.
+        store.setMatch(true, deviceDark = true)
+        store.pickLook(AppLook.Material, offered = true)
+        store.pick(ThemeChoice.Moss, deviceDark = true)
+        assertEquals(AppLook.Octo, store.look.value)
+        assertEquals(true, store.settings.value.match)
+        assertEquals(ThemeChoice.Moss, activeTheme(store.settings.value, deviceDark = true))
+    }
 }

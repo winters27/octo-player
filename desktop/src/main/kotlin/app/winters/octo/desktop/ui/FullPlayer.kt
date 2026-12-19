@@ -313,6 +313,7 @@ fun FullPlayer(app: AppState, modifier: Modifier = Modifier, top: androidx.compo
                 IconAction(OctoIcons.Info, "Song details", { app.togglePlayerPanel(SidePanel.Info) }, size = 36.dp, iconSize = IconSize.Transport, toggled = app.playerPanel == SidePanel.Info, filledWhenOn = true, tint = ink)
                 FullPlayerMoreButton(app, state, ink)
             }
+            DevicesButton(app, size = 36.dp, iconSize = IconSize.Transport, tint = ink, inBar = false)
             IconAction(OctoIcons.Collapse, "Close the player", { app.fullPlayer = false }, size = 36.dp, iconSize = IconSize.Transport, tint = ink)
         }
     }
@@ -462,7 +463,7 @@ private fun PlayerColumn(
             LineSlider(
                 fraction = { if (duration > 0) position.value.toFloat() / duration else 0f },
                 onSeek = { app.player.seekTo((it * duration).toLong()) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().graphicsLayer(),
                 color = ink,
                 trackColor = ink.copy(alpha = 0.22f),
                 hoverLabel = { lengthText(((it * duration) / 1000).toInt()).ifEmpty { "0:00" } },
@@ -507,14 +508,14 @@ private fun PlayerColumn(
         Row(
             Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Scroll) { event ->
                 val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                if (dy != 0f) app.setVolume(volume - dy * 0.05f)
+                if (dy != 0f) app.stepVolume(-dy * 0.05f)
             },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            IconAction(OctoIcons.VolumeDown, "Quieter", { app.setVolume(volume - 0.1f) }, size = 30.dp, iconSize = IconSize.Toolbar, tint = muted)
-            LineSlider(fraction = { volume }, onSeek = app::setVolume, modifier = Modifier.weight(1f), live = true, color = ink, trackColor = ink.copy(alpha = 0.22f), label = "Volume")
-            IconAction(OctoIcons.VolumeUp, "Louder", { app.setVolume(volume + 0.1f) }, size = 30.dp, iconSize = IconSize.Toolbar, tint = muted)
+            IconAction(OctoIcons.VolumeDown, "Quieter", { app.stepVolume(-0.1f) }, size = 30.dp, iconSize = IconSize.Toolbar, tint = muted)
+            LineSlider(fraction = { if (state.muted) 0f else volume }, onSeek = app::setVolume, modifier = Modifier.weight(1f), live = true, color = ink, trackColor = ink.copy(alpha = 0.22f), label = "Volume")
+            IconAction(OctoIcons.VolumeUp, "Louder", { app.stepVolume(0.1f) }, size = 30.dp, iconSize = IconSize.Toolbar, tint = muted)
         }
     }
     Spacer(Modifier.weight((1f - foot).coerceAtLeast(0.0001f)))
@@ -545,14 +546,14 @@ private fun LivePlayerLines(app: AppState, song: Song, state: PlayerState, live:
     Row(
         Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Scroll) { event ->
             val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-            if (dy != 0f) app.setVolume(volume - dy * 0.05f)
+            if (dy != 0f) app.stepVolume(-dy * 0.05f)
         },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        IconAction(OctoIcons.VolumeDown, "Quieter", { app.setVolume(volume - 0.1f) }, size = 30.dp, iconSize = IconSize.Toolbar, tint = muted)
-        LineSlider(fraction = { volume }, onSeek = app::setVolume, modifier = Modifier.weight(1f), live = true, color = ink, trackColor = ink.copy(alpha = 0.22f), label = "Volume")
-        IconAction(OctoIcons.VolumeUp, "Louder", { app.setVolume(volume + 0.1f) }, size = 30.dp, iconSize = IconSize.Toolbar, tint = muted)
+        IconAction(OctoIcons.VolumeDown, "Quieter", { app.stepVolume(-0.1f) }, size = 30.dp, iconSize = IconSize.Toolbar, tint = muted)
+        LineSlider(fraction = { if (state.muted) 0f else volume }, onSeek = app::setVolume, modifier = Modifier.weight(1f), live = true, color = ink, trackColor = ink.copy(alpha = 0.22f), label = "Volume")
+        IconAction(OctoIcons.VolumeUp, "Louder", { app.stepVolume(0.1f) }, size = 30.dp, iconSize = IconSize.Toolbar, tint = muted)
     }
 }
 
@@ -616,7 +617,7 @@ private fun PlayTimes(position: State<Long>, duration: Long, color: Color) {
             (at / 1000).toInt() to ((duration - at).coerceAtLeast(0) / 1000).toInt()
         }
     }
-    Row(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().graphicsLayer()) {
         Txt(lengthText(times.first).ifEmpty { "0:00" }, OctoType.caption, color, Modifier.weight(1f))
         Txt("-" + lengthText(times.second).ifEmpty { "0:00" }, OctoType.caption, color, align = TextAlign.End)
     }

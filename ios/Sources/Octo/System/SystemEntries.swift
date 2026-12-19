@@ -321,14 +321,14 @@ final class OctoAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         }
         let ask = voiceAsk(SiriMediaHandler.request(intent))
         let shuffle = intent.playShuffled == true
+        let queueLocation = SiriMediaHandler.queueLocation(intent.playbackQueueLocation)
+        let repeatMode = SiriMediaHandler.repeatMode(intent.playbackRepeatMode)
         Task {
             guard await Launch.shared.parts(within: 5) != nil, let actions = SystemActions.shared else {
                 completionHandler(INPlayMediaIntentResponse(code: .failure, userActivity: nil))
                 return
             }
-            let words = await actions.voice(ask)
-            // "Shuffle ..." asks for the songs in a random order.
-            if words == nil, shuffle, !actions.player.shuffled { actions.player.toggleShuffle() }
+            let words = await actions.voice(ask, queueLocation: queueLocation, shuffle: shuffle, repeatMode: repeatMode)
             completionHandler(INPlayMediaIntentResponse(code: words == nil ? .success : .failure, userActivity: nil))
         }
     }

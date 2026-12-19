@@ -33,6 +33,9 @@ import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.desktop.player.wash.LocalWashProbe
 import app.winters.octo.desktop.secrets.SessionOnlySecrets
 import app.winters.octo.desktop.server.Accounts
+import app.winters.octo.desktop.server.Connection
+import app.winters.octo.subsonic.ConnectApi
+import app.winters.octo.subsonic.ConnectTransport
 import app.winters.octo.desktop.server.SignInOutcome
 import app.winters.octo.desktop.server.readCapped
 import app.winters.octo.desktop.settings.AppSettings
@@ -42,6 +45,9 @@ import app.winters.octo.desktop.songJson
 import app.winters.octo.desktop.ui.AmbienceProbe
 import app.winters.octo.desktop.ui.Shell
 import app.winters.octo.desktop.update.DesktopUpdates
+import app.winters.octo.i18n.AppLanguage
+import app.winters.octo.i18n.LocalOctoStrings
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.lyrics.OnlineLyrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +108,8 @@ class A11yScene(
     // How certificate files are read: from the disk, unless a test holds
     // its reads.
     readCertificate: (Path) -> ByteArray = ::readCapped,
+    // How Octo Connect reaches the server, for a test that pretends to be it.
+    private val connectTransport: ((Connection) -> ConnectTransport)? = null,
 ) : AutoCloseable {
     val server = FakeServer()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -156,6 +164,7 @@ class A11yScene(
                 restored = restored,
                 listeningRoot = File(folder, "listening"),
                 updates = updater,
+                connectTransport = { connection -> connectTransport?.invoke(connection) ?: ConnectApi(connection.client) },
             )
             if (withSystem) {
                 system = SystemIntegration(app, AppPlaces(File(folder, "config").apply { mkdirs() }, File(folder, "cache").apply { mkdirs() }), os, null, hotkeys = FakeHotkeys(), nativeHost = nativeHost)
@@ -167,6 +176,7 @@ class A11yScene(
             ProvideOctoTheme(palette) {
                 ProvideWindowLook(reduceMotion = reduceMotion, focus = keyboard, arrows = arrows) {
                     CompositionLocalProvider(
+                        LocalOctoStrings provides OctoStrings.current,
                         LocalTyping provides TypingState(),
                         LocalDensity provides Density(1f, textScale),
                         LocalSystem provides system,

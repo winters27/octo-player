@@ -115,6 +115,7 @@ struct SideScroller<Content: View>: View {
                 .padding(.horizontal, 20)
         }
         .scrollIndicators(.hidden)
+        .clipped()
         .fixedSize(horizontal: false, vertical: true)
     }
 }

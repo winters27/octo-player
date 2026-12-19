@@ -1,4 +1,4 @@
-import CoreImage
+import Accelerate
 import OctoKit
 import QuartzCore
 import SwiftUI
@@ -27,7 +27,9 @@ struct FlowingLayers: UIViewRepresentable {
     }
 
     func updateUIView(_ view: FlowingLayerView, context: Context) {
-        view.ink = UIColor(ink)
+        let nextInk = UIColor(ink)
+        let appearanceChanged = view.ink != nextInk || view.calm != calm
+        view.ink = nextInk
         view.calm = calm
         view.tap = tap
         view.hold = hold
@@ -36,6 +38,9 @@ struct FlowingLayers: UIViewRepresentable {
         view.dragBy = dragBy
         view.dragEnd = dragEnd
         if model.surface !== view { model.surface = view }
+        if appearanceChanged && view.window != nil && view.bounds.width > 0 && view.bounds.height > 0 {
+            view.render()
+        }
     }
 }
 
@@ -59,6 +64,8 @@ final class FlowingLayerView: UIView {
     private var pressed: Int?
     private var lastDrag: CGFloat = 0
     private var shownRange = LineRange.empty
+    private var shownAccessibilityFocus = -1
+    private var shownAccessibilityScroll = 0.0
 
     init(model: FlowingModel) {
         self.model = model
@@ -83,9 +90,16 @@ final class FlowingLayerView: UIView {
 
     // MARK: Drawing
 
-    /// Places every line shown for this frame, drawing again only the lines that changed.
+    /// Places the lines again whenever the view's size or place changes.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        render()
+    }
+
+    /// Syncs the line layers to the engine's state now: only what is on screen exists as a layer,
+    /// and a line's bitmap is drawn again only when its look changed.
     func render() {
-        guard let layout = model.layout else { return }
+        guard let layout = model.layout, bounds.width > 0, bounds.height > 0 else { return }
         let engine = model.engine
         let range = engine.shown
         CATransaction.begin()
@@ -96,7 +110,13 @@ final class FlowingLayerView: UIView {
             layer.removeFromSuperlayer()
             lines[index] = nil
         }
-        guard !range.isEmpty else { return }
+        guard !range.isEmpty else {
+            if !shownRange.isEmpty {
+                shownRange = .empty
+                accessibilityElements = nil
+            }
+            return
+        }
         let width = bounds.width
         for index in range.first...range.last where engine.states.indices.contains(index) {
             let state = engine.states[index]
@@ -119,18 +139,24 @@ final class FlowingLayerView: UIView {
             layer.transform = FlowingPlacement.transform(engine, state, box, nodeHeight: height)
             layer.opacity = Float(min(max(state.opacity, 0), 1))
         }
-        if range != shownRange {
+        let voiceOver = UIAccessibility.isVoiceOverRunning
+        let focusMoved = voiceOver && (engine.focus != shownAccessibilityFocus || abs(engine.scrollOffset - shownAccessibilityScroll) >= 8)
+        if range != shownRange || focusMoved {
             shownRange = range
+            shownAccessibilityFocus = engine.focus
+            shownAccessibilityScroll = engine.scrollOffset
             accessibilityElements = nil
         }
     }
 
     /// The line's picture, with room around it for its blur.
     private func draw(_ layer: LineLayer, index: Int, layout: LyricsLayout, size: CGSize, version: Int) {
+        guard size.width > 0, size.height > 0 else { return }
         let pad = LineLayer.pad
         let format = UIGraphicsImageRendererFormat()
         format.scale = window?.screen.scale ?? 3
         format.opaque = false
+        format.preferredRange = .standard
         let canvas = CGSize(width: size.width + pad * 2, height: size.height + pad * 2)
         let painter = LyricPainter(engine: model.engine, layout: layout, index: index, ink: ink, calm: calm)
         let picture = UIGraphicsImageRenderer(size: canvas, format: format).image { context in
@@ -142,12 +168,12 @@ final class FlowingLayerView: UIView {
 
     /// A blur rounded to the strengths kept, in points; 0 is sharp.
     private func blurBucket(_ blur: Double) -> Int {
-        let radius = blur <= 0 ? 0 : blur * 0.57735 + 0.5
-        return Int(radius.rounded())
+        LyricBlurMath.bucket(for: blur)
     }
 
     private func forgetPictures() {
         for layer in lines.values { layer.drawnVersion = -1 }
+        setNeedsLayout()
     }
 
     // MARK: Touch
@@ -248,7 +274,7 @@ final class FlowingLayerView: UIView {
             let element = LineElement(accessibilityContainer: self)
             element.index = index
             element.view = self
-            element.accessibilityLabel = line.isInterlude ? "Instrumental"
+            element.accessibilityLabel = line.isInterlude ? OctoStrings.t("lyrics.instrumental")
                 : [line.text, line.translation].compactMap { $0 }.joined(separator: ". ")
             let state = engine.states[index]
             let box = layout.lines[index]
@@ -293,6 +319,7 @@ final class LineLayer: CALayer, @unchecked Sendable {
     private var blurOrder: [Int] = []
     private var making = Set<Int>()
     private var shownBlur = -1
+    private var wantedBlur = 0
 
     override init() {
         super.init()
@@ -315,6 +342,7 @@ final class LineLayer: CALayer, @unchecked Sendable {
         blurOrder = []
         making = []
         shownBlur = -1
+        wantedBlur = 0
         picture.frame = CGRect(x: -Self.pad, y: -Self.pad, width: size.width + Self.pad * 2, height: size.height + Self.pad * 2)
     }
 
@@ -322,6 +350,7 @@ final class LineLayer: CALayer, @unchecked Sendable {
     /// sharper one until then.
     @MainActor func show(blur: Int, scale: CGFloat) {
         guard let sharp else { return }
+        wantedBlur = blur
         if blur <= 0 {
             if shownBlur != 0 {
                 picture.contents = sharp
@@ -353,6 +382,13 @@ final class LineLayer: CALayer, @unchecked Sendable {
             self.blurred[blur] = image
             self.blurOrder.removeAll { $0 == blur }
             self.blurOrder.append(blur)
+            if self.wantedBlur == blur && self.shownBlur != blur {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.picture.contents = image
+                self.shownBlur = blur
+                CATransaction.commit()
+            }
             while self.blurred.count > 2 {
                 guard let victim = self.blurOrder.firstIndex(where: { $0 != self.shownBlur }) else { break }
                 let key = self.blurOrder.remove(at: victim)
@@ -362,19 +398,92 @@ final class LineLayer: CALayer, @unchecked Sendable {
     }
 }
 
-/// Makes blurred copies of line pictures on a queue of its own.
+/// CPU gaussian approximation (3-pass Accelerate `vImageBoxConvolve_ARGB8888`) over deterministic
+/// 8-bit premultiplied BGRA pixels so lines never smear or stall on Metal Core Image intermediates.
 final class BlurMaker: @unchecked Sendable {
     static let shared = BlurMaker()
     private let queue = DispatchQueue(label: "app.winters.octo.lyrics.blur", qos: .userInitiated)
-    private let context = CIContext(options: [.cacheIntermediates: false])
 
     func make(_ image: CGImage, radiusPixels: CGFloat, done: @escaping @MainActor (CGImage?) -> Void) {
         nonisolated(unsafe) let source = image
-        queue.async { [context] in
-            let input = CIImage(cgImage: source)
-            let output = input.clampedToExtent().applyingGaussianBlur(sigma: Double(radiusPixels)).cropped(to: input.extent)
-            nonisolated(unsafe) let made = context.createCGImage(output, from: input.extent)
+        queue.async {
+            nonisolated(unsafe) let made = Self.gaussianBlurBGRA8(source, radiusPixels: radiusPixels)
             DispatchQueue.main.async { MainActor.assumeIsolated { done(made) } }
+        }
+    }
+
+    private static func gaussianBlurBGRA8(_ source: CGImage, radiusPixels: CGFloat) -> CGImage? {
+        let width = source.width
+        let height = source.height
+        guard width > 0, height > 0 else { return nil }
+        guard radiusPixels >= 0.25 else { return source }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        let bytesPerRow = width * 4
+        let byteCount = height * bytesPerRow
+        var bufferA = [UInt8](repeating: 0, count: byteCount)
+        var bufferB = [UInt8](repeating: 0, count: byteCount)
+
+        let drawn = bufferA.withUnsafeMutableBytes { raw -> Bool in
+            guard let ptr = raw.baseAddress,
+                  let ctx = CGContext(data: ptr, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo) else {
+                return false
+            }
+            ctx.setBlendMode(.copy)
+            ctx.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+
+        let kernels = LyricBlurMath.boxKernelWidths(sigma: Double(radiusPixels))
+        let maxKernel = UInt32(max(1, kernels.max() ?? 1))
+        var bg: [UInt8] = [0, 0, 0, 0]
+
+        let tempBytes: Int = bufferA.withUnsafeMutableBytes { aPtr in
+            bufferB.withUnsafeMutableBytes { bPtr in
+                var srcBuf = vImage_Buffer(data: aPtr.baseAddress, height: vImagePixelCount(height),
+                                           width: vImagePixelCount(width), rowBytes: bytesPerRow)
+                var dstBuf = vImage_Buffer(data: bPtr.baseAddress, height: vImagePixelCount(height),
+                                           width: vImagePixelCount(width), rowBytes: bytesPerRow)
+                return Int(vImageBoxConvolve_ARGB8888(&srcBuf, &dstBuf, nil, 0, 0, maxKernel, maxKernel, &bg,
+                                                     vImage_Flags(kvImageGetTempBufferSize | kvImageBackgroundColorFill)))
+            }
+        }
+        var tempBuffer = [UInt8](repeating: 0, count: max(0, tempBytes))
+
+        let convolved: Bool = bufferA.withUnsafeMutableBytes { aPtr in
+            bufferB.withUnsafeMutableBytes { bPtr in
+                tempBuffer.withUnsafeMutableBytes { tPtr in
+                    var bufA = vImage_Buffer(data: aPtr.baseAddress, height: vImagePixelCount(height),
+                                             width: vImagePixelCount(width), rowBytes: bytesPerRow)
+                    var bufB = vImage_Buffer(data: bPtr.baseAddress, height: vImagePixelCount(height),
+                                             width: vImagePixelCount(width), rowBytes: bytesPerRow)
+                    let k0 = UInt32(kernels[0])
+                    let k1 = UInt32(kernels[1])
+                    let k2 = UInt32(kernels[2])
+                    guard vImageBoxConvolve_ARGB8888(&bufA, &bufB, tPtr.baseAddress, 0, 0, k0, k0, &bg,
+                                                    vImage_Flags(kvImageBackgroundColorFill)) == kvImageNoError,
+                          vImageBoxConvolve_ARGB8888(&bufB, &bufA, tPtr.baseAddress, 0, 0, k1, k1, &bg,
+                                                    vImage_Flags(kvImageBackgroundColorFill)) == kvImageNoError,
+                          vImageBoxConvolve_ARGB8888(&bufA, &bufB, tPtr.baseAddress, 0, 0, k2, k2, &bg,
+                                                    vImage_Flags(kvImageBackgroundColorFill)) == kvImageNoError else {
+                        return false
+                    }
+                    return true
+                }
+            }
+        }
+        guard convolved else { return nil }
+
+        return bufferB.withUnsafeMutableBytes { bPtr -> CGImage? in
+            guard let ptr = bPtr.baseAddress,
+                  let ctx = CGContext(data: ptr, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo) else {
+                return nil
+            }
+            return ctx.makeImage()
         }
     }
 }

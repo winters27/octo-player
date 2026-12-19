@@ -10,6 +10,10 @@ android {
     namespace = "app.winters.octo"
     compileSdk = 37
 
+    androidResources {
+        localeFilters += setOf("en")
+    }
+
     defaultConfig {
         applicationId = "app.winters.octo"
         minSdk = 29
@@ -72,6 +76,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions.unitTests.isIncludeAndroidResources = providers.gradleProperty("octoLookShots").isPresent
 
     // A call to an Android API newer than the phone running it stops the app
     // there, so one anywhere fails the release build (lintVitalRelease runs

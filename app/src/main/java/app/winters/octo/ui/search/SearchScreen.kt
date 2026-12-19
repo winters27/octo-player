@@ -1,6 +1,7 @@
 package app.winters.octo.ui.search
 
 import app.winters.octo.ui.common.LocalReduceMotion
+import app.winters.octo.ui.common.barRoom
 import app.winters.octo.ui.common.LocalOwnedFinds
 import app.winters.octo.ui.common.rememberSteppedPulse
 import androidx.compose.foundation.background
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -81,6 +83,7 @@ import app.winters.octo.discovery.SEARCH_TOP_SHOWN
 import app.winters.octo.discovery.TOP_CHART_SHOWN
 import app.winters.octo.discovery.playsText
 import app.winters.octo.discovery.rankedBy
+import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.ui.common.SelectableSongs
 import app.winters.octo.ui.common.Pickable
 import app.winters.octo.ui.common.AlbumCard
@@ -88,6 +91,8 @@ import app.winters.octo.ui.common.ArtistCircle
 import app.winters.octo.ui.common.ArtistRow
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
 import app.winters.octo.discovery.inLibraryOnly
+import app.winters.octo.i18n.OctoLocale
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.server.searchAddHint
 import app.winters.octo.ui.common.LocalLibraryOnly
 import app.winters.octo.ui.common.LocalOutsideAdd
@@ -115,6 +120,20 @@ import app.winters.octo.ui.nav.PlaylistRoute
 import app.winters.octo.ui.playlist.PlaylistCover
 import app.winters.octo.ui.playlist.PlaylistLine
 
+/** The line under the search field: the [filters], then Devices at its end. */
+@Composable
+fun SearchTools(filters: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        filters()
+        Spacer(Modifier.weight(1f))
+        app.winters.octo.ui.connect.DevicesButton(compact = true)
+    }
+}
+
 @Composable
 fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()) {
     val results by vm.results.collectAsStateWithLifecycle()
@@ -130,7 +149,7 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
     val owned = LocalOwnedFinds.current
     val top = if (libraryOnly) anyTop?.inLibraryOnly(owned) else anyTop
     val chart = if (libraryOnly) anyChart?.inLibraryOnly(owned) else anyChart
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 120.dp
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + barRoom()
     val keyboard = LocalSoftwareKeyboardController.current
     val list = rememberLazyListState()
     val hider = rememberKeyboardHider(keyboard)
@@ -152,22 +171,18 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
         GlassInput(
             value = vm.text,
             onValueChange = { vm.text = it },
-            placeholder = "Search songs, albums, artists",
+            placeholder = OctoStrings.t("search.android_placeholder"),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
             modifier = Modifier.padding(horizontal = 20.dp),
             trailing = if (vm.text.isEmpty()) null else ({ ClearButton { vm.text = "" } }),
         )
         val sheet = LocalChoiceSheet.current
-        Row(
-            Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        SearchTools {
             HeaderDropdown(filter.label, onClick = {
-                showDropdown(sheet, "Show", SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
-            }, clickLabel = "Choose what to show")
-            if (signedIn && LocalOutsideMusic.current.showsOutside) FilterChip(LIBRARY_ONLY_SETTING, libraryOnly) { setLibraryOnly(!libraryOnly) }
+                showDropdown(sheet, OctoStrings.t("search.show"), SearchFilter.entries.map { it.label }, filter.ordinal) { pick(SearchFilter.entries[it]) }
+            }, clickLabel = OctoStrings.t("search.choose_show"))
+            if (signedIn && LocalOutsideMusic.current.showsOutside) FilterChip(OctoStrings.t("library.only_setting"), libraryOnly) { setLibraryOnly(!libraryOnly) }
         }
         val found = results
         // What the server found, of the kinds the filter shows, less any
@@ -191,16 +206,18 @@ fun SearchScreen(onOpen: (NavKey) -> Unit, vm: SearchViewModel = hiltViewModel()
             ) {
                 chart?.let { list ->
                     rankedSection(
-                        "chart", "Popular right now", list, TOP_CHART_SHOWN, vm.chartOpen, { vm.chartOpen = it },
+                        "chart", OctoStrings.t("search.popular_now"), list, TOP_CHART_SHOWN, vm.chartOpen, { vm.chartOpen = it },
                         withArtist = true, top = recent.isNotEmpty(),
                     ) { vm.playRanked(list, it) }
                 }
                 if (recent.isEmpty() && chart == null) {
-                    item(key = "hint") { Hint(if (signedIn) "Search your music and discover more" else "Search the music on your phone") }
+                    item(key = "hint") {
+                        Hint(OctoStrings.t(if (signedIn) "search.discover_prompt" else "search.phone_prompt"))
+                    }
                 }
             }
-            found == null -> Hint(if (signedIn) "Search your music and discover more" else "Search the music on your phone")
-            found.isEmpty && nothingOnline -> Hint("No results for \"${vm.text.trim()}\"")
+            found == null -> Hint(OctoStrings.t(if (signedIn) "search.discover_prompt" else "search.phone_prompt"))
+            found.isEmpty && nothingOnline -> Hint(OctoStrings.t("search.no_results", "query" to vm.text.trim()))
             // Songs from the library and from the server can be picked together.
             else -> SelectableSongs(pickableResults(found, online, top)) {
                 val query = vm.text.trim()
@@ -657,6 +674,7 @@ private fun LazyListScope.rankedSection(
     onPlay: (Int) -> Unit,
 ) {
     item(key = "$key:title") {
+        val strings = LocalOctoStrings.current
         Row(
             Modifier.fillMaxWidth().padding(top = if (top) 12.dp else 0.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -664,8 +682,8 @@ private fun LazyListScope.rankedSection(
             SectionTitle(title, Modifier.weight(1f))
             when {
                 list.songs.size <= shown -> Unit
-                open -> QuietButton("Show fewer") { onOpen(false) }
-                else -> QuietButton("Show all") { onOpen(true) }
+                open -> QuietButton(strings["action.show_less"]) { onOpen(false) }
+                else -> QuietButton(strings["search.show_all"]) { onOpen(true) }
             }
         }
     }

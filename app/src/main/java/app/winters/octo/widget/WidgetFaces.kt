@@ -45,10 +45,11 @@ const val UNKNOWN_SONG = "Unknown song"
 const val TEXT_LIMIT = 80
 
 fun nowPlayingFace(playback: WidgetPlayback?, size: WidgetSize): NowPlayingFace {
+    val strings = app.winters.octo.i18n.OctoStrings.currentNonReactive()
     if (playback == null) {
-        return NowPlayingFace(NOTHING_PLAYING, null, 1, playing = false, showSkips = false, empty = true)
+        return NowPlayingFace(strings["player.nothing_playing"], null, 1, playing = false, showSkips = false, empty = true)
     }
-    val title = clip(playback.title) ?: UNKNOWN_SONG
+    val title = clip(playback.title) ?: strings["common.unknown_song"]
     val artist = clip(playback.artist)
     return when (size) {
         // Only room for the title next to the button.

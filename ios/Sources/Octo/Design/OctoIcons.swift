@@ -15,7 +15,7 @@ enum OctoIcon: String, CaseIterable, Sendable {
     case speaker, speakerGroup, headphones, globe, lock, lockOpen, key, sparkle, sync, storage, servers
     case timer, listeners, layout, wifi, camera, qrCode, copy, link, audioQuality, visible, hidden
     case minimize, maximize, restore, system, keyboard, loudness, balance, crossfade, stop, playlistFolder
-    case person, forward
+    case person, forward, computer
 
     /// The SF Symbol drawn for it.
     var symbol: String {
@@ -122,6 +122,7 @@ enum OctoIcon: String, CaseIterable, Sendable {
         case .stop: "stop.fill"
         case .person: "person"
         case .forward: "arrow.right"
+        case .computer: "desktopcomputer"
         // A folder of playlists, set apart from the file Folders page's plain folder.
         case .playlistFolder: "folder.badge.music"
         }

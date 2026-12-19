@@ -111,7 +111,7 @@ val LocalThemeWrapper = staticCompositionLocalOf<@Composable (@Composable () -> 
 
 // Draws everything inside in `palette`. Placed once at each window's root.
 @Composable
-fun ProvideOctoTheme(palette: ResolvedPalette, content: @Composable () -> Unit) {
+fun ProvideOctoTheme(palette: ResolvedPalette, kit: LookKit? = null, content: @Composable () -> Unit) {
     val surfaces = surfacesOf(palette)
     val themeAccent = remember { OctoAccentFamily(palette.accents) }
     val overArtAccent = remember { OctoAccentFamily(palette.overArt) }
@@ -122,6 +122,7 @@ fun ProvideOctoTheme(palette: ResolvedPalette, content: @Composable () -> Unit) 
         LocalOctoAccent provides themeAccent,
         LocalOverArtSurfaces provides OctoDarkSurfaces,
         LocalOverArtAccent provides overArtAccent,
+        LocalLookKit provides kit,
     ) {
         LocalThemeWrapper.current(content)
     }
@@ -135,7 +136,8 @@ fun OverArt(enabled: Boolean = true, content: @Composable () -> Unit) {
     val surfaces = if (enabled) LocalOverArtSurfaces.current else LocalOctoSurfaces.current
     val accent = if (enabled) LocalOverArtAccent.current else LocalOctoAccent.current
     val on = enabled || LocalOverArtOn.current
-    CompositionLocalProvider(LocalOctoSurfaces provides surfaces, LocalOctoAccent provides accent, LocalOverArtOn provides on) {
+    val kit = if (enabled) null else LocalLookKit.current
+    CompositionLocalProvider(LocalOctoSurfaces provides surfaces, LocalOctoAccent provides accent, LocalOverArtOn provides on, LocalLookKit provides kit) {
         LocalThemeWrapper.current(content)
     }
 }
@@ -147,7 +149,16 @@ fun OverArt(enabled: Boolean = true, content: @Composable () -> Unit) {
 fun SelectedFill(selected: Boolean = true, content: @Composable () -> Unit) {
     val words = LocalOctoAccent.current.selectedWords
     val current = LocalOctoSurfaces.current
-    val surfaces = if (selected) current.copy(secondary = words, muted = words, inkSecondary = words, accentWords = words) else current
+    val kit = LocalLookKit.current
+    val surfaces = if (selected) {
+        if (kit != null) {
+            current.copy(text = words, inkPrimary = words, secondary = words, muted = words, inkSecondary = words, accentWords = words)
+        } else {
+            current.copy(secondary = words, muted = words, inkSecondary = words, accentWords = words)
+        }
+    } else {
+        current
+    }
     CompositionLocalProvider(LocalOctoSurfaces provides surfaces, content = content)
 }
 

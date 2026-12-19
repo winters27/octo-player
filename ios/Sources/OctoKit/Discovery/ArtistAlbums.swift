@@ -143,7 +143,7 @@ private func joinAround<Album>(_ old: [Album], _ new: [Album], onScreen: Range<I
     }
     let rest = new.filter { !used.contains(id($0)) }
     guard rest.count >= place.lowerBound else { return nil }
-    return rest.prefix(place.lowerBound) + kept + rest.dropFirst(place.lowerBound)
+    return Array(rest.prefix(place.lowerBound)) + kept + Array(rest.dropFirst(place.lowerBound))
 }
 
 public func sameAlbums<Shelf: Hashable, Album>(

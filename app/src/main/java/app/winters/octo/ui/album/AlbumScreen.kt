@@ -51,8 +51,21 @@ import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.rawQuery
+import app.winters.octo.discovery.AlbumFillInPhase
 import app.winters.octo.discovery.ONLY_MY_SONGS
+import app.winters.octo.discovery.SlotPlaces
+import app.winters.octo.discovery.albumFillInLine
+import app.winters.octo.discovery.albumFillInSlotSpoken
+import app.winters.octo.discovery.albumSlots
+import app.winters.octo.discovery.asksAlbumFillIn
 import app.winters.octo.discovery.highlightWalk
+import app.winters.octo.discovery.pollAlbumFillIn
+import app.winters.octo.discovery.slotPlaces
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import app.winters.octo.playback.ListSpec
 import app.winters.octo.playback.ListStart
 import app.winters.octo.playback.QUEUE_WINDOW
@@ -362,6 +375,16 @@ class AlbumViewModel @AssistedInject constructor(
     // How each song asked for is getting on.
     val downloadStates: StateFlow<Map<String, DownloadState>> = downloads.states
 
+    // How the server's fill-in of the songs the library lacks stands, and
+    // whether its line has shown on this visit, so its space stays and
+    // nothing below it moves when it goes.
+    private val fillInPhase = MutableStateFlow(AlbumFillInPhase.Settled)
+    val fillIn: StateFlow<AlbumFillInPhase> = fillInPhase
+    private val fillInLineSeen = MutableStateFlow(false)
+    val fillInSeen: StateFlow<Boolean> = fillInLineSeen
+
+    private val queueTopUp = AlbumQueueTopUp(playback)
+
     // The album's main song, starred as Apple Music does: the one first in
     // the artist's top songs on the server. None until known, or when no song
     // here is among them.
@@ -389,7 +412,8 @@ class AlbumViewModel @AssistedInject constructor(
         // song shows as the one it became, in place, and when a swap renamed,
         // removed or added one of its songs.
         viewModelScope.launch {
-            if (count.filterNotNull().first() > WHOLE_ALBUM_MAX) {
+            val held = count.filterNotNull().first()
+            if (held > WHOLE_ALBUM_MAX) {
                 hugeFinds.value = runCatching { copies.build(downloads.adoptions.value.orEmpty().keys) }.getOrDefault(false)
                 launch {
                     merge.swapStamp.filter { it % 2 == 0L }.distinctUntilChanged().drop(1).collectLatest {
@@ -401,7 +425,7 @@ class AlbumViewModel @AssistedInject constructor(
                 }
                 return@launch
             }
-            askServer(library.first { it.isNotEmpty() })
+            askServer(if (held == 0) emptyList() else library.first { it.isNotEmpty() })
             downloads.arrived.drop(1).collectLatest {
                 delay(CHECK_SETTLE_MS)
                 if (server.value.any { isFind(it.id) }) askServer(library.value)
@@ -434,13 +458,42 @@ class AlbumViewModel @AssistedInject constructor(
     // itself names at most WHOLE_ALBUM_MAX songs; a longer listing is never
     // held, and the page shows the library's songs. A bigger album is never
     // held, and its listing is read a page at a time into the page's copy.
+    // While the server is still looking up the songs the library lacks, it
+    // answers with the library's alone and says so: the page says so too,
+    // holds their places and asks again on a widening schedule until they
+    // come, or says quietly that they did not come in time. An album with
+    // none of its songs in the library asks all the same.
     private suspend fun askServer(songs: List<TrackEntity>) {
-        if (songs.isEmpty() || songs.size > WHOLE_ALBUM_MAX) return
-        try {
-            discovery.libraryAlbum(id, most = WHOLE_ALBUM_MAX)?.let { server.value = it }
-        } catch (e: SubsonicException) {
-            // Offline or refused: the library's songs are the album for now.
-        }
+        if (!asksAlbumFillIn(songs.size, most = WHOLE_ALBUM_MAX)) return
+        pollAlbumFillIn(
+            pending = { it.pending },
+            ask = {
+                try {
+                    discovery.libraryAlbum(id, most = WHOLE_ALBUM_MAX)
+                } catch (e: SubsonicException) {
+                    // Offline or refused: the library's songs are the album for now.
+                    null
+                }
+            },
+            show = { land(it.songs) },
+            phase = { phase ->
+                fillInPhase.value = phase
+                if (phase == AlbumFillInPhase.Finding) fillInLineSeen.value = true
+            },
+        )
+    }
+
+    // The server's listing lands in the page. Songs it brings while the
+    // queue still plays what the page showed join the queue, once the page
+    // lists them.
+    private suspend fun land(songs: List<TrackEntity>) {
+        val before = tracks.value.map(TrackEntity::id)
+        val changed = songs.map(TrackEntity::id) != server.value.map(TrackEntity::id)
+        server.value = songs
+        if (!changed || before.isEmpty()) return
+        val now = withTimeoutOrNull(LISTED_WAIT_MS) { tracks.first { shown -> shown.map(TrackEntity::id) != before } } ?: return
+        if (libraryOnly.value || onlyMine.value) return
+        queueTopUp.topUp(before, now, album.value?.title)
     }
 
     // Has the server add every song here it lacks and not yet asked for:
@@ -581,6 +634,9 @@ private const val WALK_PAGE = 500
 // How long a Play tapped before the album's songs are read waits for them.
 private const val PLAY_WAIT_MS = 10_000L
 
+// How long a landed listing waits to be what the page lists.
+private const val LISTED_WAIT_MS = 2_000L
+
 private val CoverShape = RoundedCornerShape(10.dp)
 private val CoverSide = 240.dp
 
@@ -623,6 +679,13 @@ private fun HeldAlbumSongs(id: String, vm: AlbumViewModel, onOpen: (NavKey) -> U
     val numbered = hasTrackNumbers(tracks)
     val moreByArtist by vm.moreByArtist.collectAsStateWithLifecycle()
     val highlight by vm.highlight.collectAsStateWithLifecycle()
+    val fillIn by vm.fillIn.collectAsStateWithLifecycle()
+    val libraryOnly by vm.libraryOnly.collectAsStateWithLifecycle()
+    val ownOnly by vm.ownOnly.collectAsStateWithLifecycle()
+    val places = remember(tracks, fillIn, libraryOnly, ownOnly, album?.songCount) {
+        heldPlaces(tracks, album?.songCount ?: 0, fillIn == AlbumFillInPhase.Finding && !libraryOnly && !ownOnly)
+    }
+    val rowOf = remember(tracks) { tracks.withIndex().associate { (at, track) -> track.id to at } }
 
     val pickable = remember(tracks) { tracks.map { Pickable(it.id, it) } }
     // Its songs' menus leave out the way back to this page.
@@ -658,18 +721,23 @@ private fun HeldAlbumSongs(id: String, vm: AlbumViewModel, onOpen: (NavKey) -> U
                     item(key = "disc:$disc") { DiscHeading(disc) }
                 }
                 items(onDisc, key = { it.id }) { track ->
-                    // Only say who is singing when it is not the album's artist.
-                    // In an album mixing in songs found online, each row
-                    // says after its number whether the song is in the
-                    // library, as the desktop's album does.
-                    SongRow(
-                        track,
-                        albumLead(track, numbered),
-                        subtitle = { it.artist.takeIf { artist -> artist != album?.artist } },
-                        menuContext = menuContext,
-                        ownership = mixed,
-                        highlight = track.id == highlight,
-                    ) { vm.play(track) }
+                    val row = rowOf[track.id] ?: -1
+                    Column {
+                        places?.before?.get(row)?.forEach { FillInSlotRow(it) }
+                        // Only say who is singing when it is not the album's artist.
+                        // In an album mixing in songs found online, each row
+                        // says after its number whether the song is in the
+                        // library, as the desktop's album does.
+                        SongRow(
+                            track,
+                            albumLead(track, numbered),
+                            subtitle = { it.artist.takeIf { artist -> artist != album?.artist } },
+                            menuContext = menuContext,
+                            ownership = mixed,
+                            highlight = track.id == highlight,
+                        ) { vm.play(track) }
+                        places?.after?.get(row)?.forEach { FillInSlotRow(it) }
+                    }
                 }
             }
             album?.let { a ->
@@ -783,6 +851,9 @@ private fun AlbumTop(
     val outsideMusic by vm.outsideMusic.collectAsStateWithLifecycle()
     val loop by vm.loop.collectAsStateWithLifecycle()
     val canFollow by vm.canFollow.collectAsStateWithLifecycle()
+    val fillIn by vm.fillIn.collectAsStateWithLifecycle()
+    val fillInSeen by vm.fillInSeen.collectAsStateWithLifecycle()
+    val outsideShown = !libraryOnly && !ownOnly
     val genre = facts.genre
     val note = if (facts.missing) albumLibraryNote(facts.whole, facts.outside) else null
     val share = albumShareItem(id, a.title)
@@ -815,6 +886,41 @@ private fun AlbumTop(
         keep = { FavouriteHeart(FavouriteKind.Album, id) },
         more = more,
         moreSlot = true,
+        fillInLine = if (outsideShown) albumFillInLine(fillIn) else null,
+        fillInSpace = outsideShown && fillInSeen && (note == null || albumFillInLine(fillIn) != null),
+    )
+}
+
+// The places held among an album's rows while songs are still being found,
+// or null when there are none to hold.
+private fun heldPlaces(tracks: List<TrackEntity>, listed: Int, finding: Boolean): SlotPlaces? {
+    if (!finding) return null
+    val disc = { track: TrackEntity -> track.discNo }
+    return slotPlaces(albumSlots(tracks, listed, disc) { it.trackNo }, disc).takeUnless { it.isEmpty }
+}
+
+// The place held for a song still being found: a quiet row the shape of a
+// song's, not a song to tap; a screen reader hears which track it holds.
+@Composable
+internal fun FillInSlotRow(track: Int) {
+    val spoken = albumFillInSlotSpoken(track)
+    Box(Modifier.clearAndSetSemantics { contentDescription = spoken }) { RowPlaceholder(numbered = true) }
+}
+
+// The fill-in's quiet line under an album's details, read out when it
+// changes. With no line (the songs came) it keeps its space, so nothing
+// below it moves, unless the library note in the details has taken that space.
+@Composable
+private fun FillInLine(line: String?) {
+    Text(
+        line ?: " ",
+        style = OctoType.bodySmall,
+        color = OctoColors.TextMuted,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (line == null) 0f else 1f)
+            .then(if (line == null) Modifier.clearAndSetSemantics {} else Modifier.semantics { liveRegion = LiveRegionMode.Polite }),
     )
 }
 
@@ -848,6 +954,8 @@ fun AlbumHeader(
     more: List<MoreItem> = emptyList(),
     moreSlot: Boolean = more.isNotEmpty(),
     loop: AnimatedClip? = null,
+    fillInLine: String? = null,
+    fillInSpace: Boolean = fillInLine != null,
 ) {
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         Column(
@@ -868,6 +976,7 @@ fun AlbumHeader(
             Spacer(Modifier.height(20.dp))
             Text(title, style = OctoType.title, color = OctoColors.TextPrimary, textAlign = TextAlign.Center)
             AlbumByline(artist, facts, onArtist, Modifier.padding(top = 4.dp))
+            if (fillInSpace) FillInLine(fillInLine)
         }
         AlbumActions(keep, onPlay, onShuffle, more, moreSlot, Modifier.padding(top = 14.dp))
     }

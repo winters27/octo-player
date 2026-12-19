@@ -91,6 +91,7 @@ import app.winters.octo.ui.common.TopOnNewOrder
 import app.winters.octo.ui.nav.AlbumRoute
 import app.winters.octo.ui.nav.ArtistRoute
 import app.winters.octo.ui.playlist.keepLikedItem
+import app.winters.octo.ui.playlist.keepLikedRetryItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -228,6 +229,7 @@ fun FavouritesScreen(
     Refreshable {
         Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 8.dp)) {
             val keep = keepLikedItem()
+            val keepRetry = keepLikedRetryItem()
             PageHeader(
                 "Favorites",
                 onBack,
@@ -246,7 +248,7 @@ fun FavouritesScreen(
                     LineSegments(FavouriteSegment.entries.map { it.label }, part.ordinal, "Show") { chosen = FavouriteSegment.entries[it] }
                 },
                 tail = if (segment == FavouriteSegment.Songs && (songCount ?: 0) > 0) playShuffleItems({ vm.playSongs(null) }, vm::shuffleSongs) else emptyList(),
-                more = if (segment == FavouriteSegment.Songs) listOfNotNull(keep) else emptyList(),
+                more = if (segment == FavouriteSegment.Songs) listOfNotNull(keep, keepRetry) else emptyList(),
             )
             when (segment) {
                 null -> Loading()

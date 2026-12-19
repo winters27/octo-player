@@ -12,6 +12,7 @@ import app.winters.octo.desktop.discord.DiscordPrefs
 import app.winters.octo.desktop.hotkeys.HotkeyPrefs
 import app.winters.octo.covers.PlaylistCoverStyle
 import app.winters.octo.home.HOME_SECTIONS_KEY
+import app.winters.octo.i18n.AppLanguage
 import app.winters.octo.livelists.accountKey
 import app.winters.octo.liveradio.LIVE_RADIUS_DEFAULT_INDEX
 import app.winters.octo.liveradio.LivePlace
@@ -288,6 +289,7 @@ data class SavedServer(
     // The person's own client certificate file, read each time Octo
     // connects; its password is in the system's store, beside its path.
     val certificate: CertFile? = null,
+    val startHidden: Boolean = false,
 )
 
 // A client certificate file where the person keeps it: its full path, and
@@ -375,6 +377,8 @@ data class Appearance(
     // place of the cover, "full_screen" behind the player, or "off"
     // (AnimatedArtSetting's keys; anything else reads as the default).
     @SerialName(AnimatedArtSetting.PREF_KEY) val animatedArt: String = AnimatedArtSetting.Default.key,
+    // The app language code ("system", "en", "ru").
+    val language: String = AppLanguage.System.code,
 )
 
 // The Animated art choice.
@@ -419,6 +423,17 @@ data class WashPrefs(
     val contrast: Float = 1.3f,
 )
 
+// Remote control, on unless switched off: whether this computer shows and
+// takes commands from the person's other devices, whether it pauses when
+// another of them starts playing, and what it is called there (empty for
+// the computer's own name).
+@Serializable
+data class ConnectPrefs(
+    val enabled: Boolean = true,
+    val pauseWhenElsewhere: Boolean = true,
+    val deviceName: String = "",
+)
+
 // Playback settings, read by the audio engine's player.
 @Serializable
 data class PlaybackPrefs(
@@ -460,6 +475,8 @@ data class PlaybackPrefs(
     val radioAdventure: RadioAdventure = RadioAdventure.Balanced,
     val radioVariety: RadioVariety = RadioVariety.Normal,
     val radioFavorites: Boolean = false,
+    // Octo Connect: steering playback across the person's devices.
+    val connect: ConnectPrefs = ConnectPrefs(),
 ) {
     // How radio and Autoplay pick their songs.
     val radioTuning: RadioTuning get() = RadioTuning(radioDiscoveryPercent, radioAdventure, radioVariety, radioFavorites)

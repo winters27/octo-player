@@ -51,7 +51,7 @@ extension Song {
             albumId: albumId.flatMap { $0.isEmpty ? nil : $0 },
             artistId: artistId.flatMap { $0.isEmpty ? nil : $0 },
             durationMs: knownLengthMs(self),
-            coverId: coverArt.flatMap { $0.isEmpty ? nil : $0 },
+            coverId: bareCoverId(coverArt),
             mimeType: mimeTypeOf(contentType: contentType, suffix: suffix),
             bitrate: bitRate.flatMap { $0 > 0 ? $0 : nil },
             seenAt: now,

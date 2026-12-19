@@ -92,14 +92,79 @@ class FamilyWebTest {
             web().join("tok", "password1", "Alex")
             fail("A used invite must not join")
         } catch (e: SubsonicException.NotFound) {
-            assertEquals("That invite has been used.", e.message)
+            assertEquals(ServerWords("That invite has been used."), e.words)
         }
         answer("", code = 401)
         try {
             web().resetMember("sam")
             fail("A call the server refuses must not pass")
         } catch (e: SubsonicException.WrongCredentials) {
-            assertEquals("The server did not take this sign-in for that.", e.message)
+            assertNull(e.words)
+            assertEquals(401, e.status)
+            assertTrue(e.alreadyLeft)
+        }
+    }
+
+    @Test
+    fun aManagerRemovesAMemberWithTheirChoices() = runTest {
+        answer("", code = 204)
+        assertEquals(Removal.Done, web().removeMember("sam rae", " sam rae ", MemberFiles.Delete, keepAccount = false))
+        val call = server.takeRequest()
+        assertEquals("DELETE", call.method)
+        assertEquals("/api/family/members/sam%20rae", call.url.encodedPath)
+        val body = call.body!!.utf8()
+        assertTrue(body, body.contains("\"confirm\":\"sam rae\""))
+        assertTrue(body, body.contains("\"files\":\"delete\""))
+        assertTrue(body, body.contains("\"keepAccount\":false"))
+        answer("""{"working":true}""", code = 202)
+        assertEquals(Removal.Working, web().removeMember("sam", "sam", MemberFiles.Keep, keepAccount = true))
+        answer("""{"error":"No one by that name is in the family."}""", code = 404)
+        assertEquals(Removal.Gone, web().removeMember("sam", "sam", MemberFiles.Keep, keepAccount = true))
+        answer("""{"error":"Type sam to confirm removing them."}""", code = 400)
+        try {
+            web().removeMember("sam", "sm", MemberFiles.Keep, keepAccount = true)
+            fail("A wrong name must not remove")
+        } catch (e: SubsonicException.Server) {
+            assertEquals(400, e.code)
+            assertEquals("Type sam to confirm removing them.", e.words!!.text)
+        }
+    }
+
+    @Test
+    fun leavingAnswersDoneOrWorking_AndAnAccountAlreadyGoneCountsAsLeft() = runTest {
+        answer("", code = 204)
+        assertEquals(Removal.Done, web().leave(" alex "))
+        val call = server.takeRequest()
+        assertEquals("POST", call.method)
+        assertEquals("/api/family/me/leave", call.url.encodedPath)
+        assertTrue(call.body!!.utf8().contains("\"confirm\":\"alex\""))
+        answer("""{"working":true}""", code = 202)
+        assertEquals(Removal.Working, web().leave("alex"))
+        answer("""{"error":"Not in the family.","code":"not_member"}""", code = 403)
+        try {
+            web().leave("alex")
+            fail("A refusal must not pass")
+        } catch (e: SubsonicException) {
+            assertTrue(e.alreadyLeft)
+        }
+        answer("""{"error":"Kids leave the family only with the owner."}""", code = 403)
+        try {
+            web().leave("alex")
+            fail("A refusal must not pass")
+        } catch (e: SubsonicException) {
+            assertFalse(e.alreadyLeft)
+            assertEquals("Kids leave the family only with the owner.", e.words!!.text)
+        }
+    }
+
+    @Test
+    fun theServersWordsKeepTheLanguageItAnsweredIn() = runTest {
+        server.enqueue(MockResponse.Builder().code(400).addHeader("Content-Language", "ru").body("""{"error":"Введите имя."}""").build())
+        try {
+            web().join("tok", "password1", "")
+            fail("A refusal must not pass")
+        } catch (e: SubsonicException) {
+            assertEquals(ServerWords("Введите имя.", "ru"), e.words)
         }
     }
 

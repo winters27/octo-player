@@ -13,7 +13,7 @@ settings:
     DEVELOPMENT_TEAM: C84UQRPAQ2
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
-    TARGETED_DEVICE_FAMILY: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
     GENERATE_INFOPLIST_FILE: YES
 packages:
   OctoPackage:
@@ -70,7 +70,7 @@ targets:
         buildPhase: resources
     dependencies:
       - package: OctoPackage
-        product: ShareInbox
+        products: [ShareInbox, OctoWords]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.winters.octo.share

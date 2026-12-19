@@ -72,6 +72,10 @@ fun LineSlider(
     touchHeight: Dp = 48.dp,
     enabled: Boolean = true,
 ) {
+    LocalLookKit.current?.let { kit ->
+        kit.Slider(fraction, onSeek, modifier, live, steps, valueLabel, interactionSource, onRelease, onCancel, resetKey, enabled)
+        return
+    }
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }

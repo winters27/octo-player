@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// The backup format. Raised when a change means an older app would read a newer file wrongly;
 /// an older file is always read.
@@ -380,16 +381,18 @@ public enum BackupFile {
             ("radioDiscovery", .string(legacyRadioDiscoveryMirror(p.radioDiscoveryPercent).storedName)),
             ("radioAdventure", .string(p.radioAdventure.storedName)), ("radioVariety", .string(p.radioVariety.storedName)),
             ("radioFavorites", .bool(p.radioFavorites)), ("resumeWired", .bool(p.resumeWired)), ("resumeBluetooth", .bool(p.resumeBluetooth)),
-            ("resumeAlways", .bool(p.resumeAlways)),
+            ("resumeAlways", .bool(effectiveResumeWindow(p) == .always)), ("resumeWindow", .string(effectiveResumeWindow(p).storedName)),
             ("ambient", .object([
                 ("strength", .string(a.strength.storedName)), ("home", .bool(a.home)), ("library", .bool(a.library)), ("search", .bool(a.search)),
                 ("settings", .bool(a.settings)), ("bar", .bool(a.bar)), ("pageArtwork", .bool(a.pageArtwork)),
             ])),
             ("reduceMotion", .bool(p.reduceMotion)), ("castRenderers", .bool(p.castRenderers)), ("castKeepPlaying", .bool(p.castKeepPlaying)),
+            ("remoteControl", .bool(p.remoteControl)), ("remotePauseElsewhere", .bool(p.remotePauseElsewhere)),
             ("libraryOnly", .bool(p.libraryOnlyChoice)), ("swipeAction", .string(p.swipeAction.storedName)), ("accent", .string(p.accent.storedName)), ("glassTint", .bool(p.glassTint)),
             ("animatedArt", .string(p.animatedArt.storedName)),
             ("theme", .string(p.theme.storedName)), ("themeLight", .string(p.themeLight.storedName)),
             ("themeDark", .string(p.themeDark.storedName)), ("themeMatch", .bool(p.themeMatch)),
+            ("language", .string(AppLanguage.fromCode(p.language).code)),
         ])
     }
 

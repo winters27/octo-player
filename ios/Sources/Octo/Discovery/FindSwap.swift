@@ -66,38 +66,6 @@ extension FindSwap where Item == LibraryTrack {
     }
 }
 
-/// The mark just after a song's number in a list mixing library songs with songs found online: the
-/// cloud for a song in the library (the arrow for one kept on the phone), the add button for one
-/// that is not. Once added, the button's check has its moment, then turns into the cloud.
-struct OwnershipMark: View {
-    let song: Song
-    let track: LibraryTrack
-    @Environment(LibraryActions.self) private var actions
-
-    var body: some View {
-        ZStack {
-            if song.isExternal {
-                FindSlot(serverId: findServerId(song.id)) {
-                    AddToLibraryButton(song: song, size: 32, iconSize: 20)
-                } heart: { _ in
-                    cloud
-                }
-            } else if track.onPhone || actions.state.kept(track.id)?.status == .done {
-                IconView(.downloaded, size: 18, color: OctoColor.textMuted)
-                    .accessibilityLabel("Downloaded")
-            } else {
-                cloud
-            }
-        }
-        .frame(width: 32, height: 32)
-    }
-
-    private var cloud: some View {
-        IconView(.cloud, size: 18, color: OctoColor.textMuted)
-            .accessibilityLabel("Streams from your server")
-    }
-}
-
 /// A player slot for a song found online: shows the add button until adopted, holds the check for
 /// `holdMs`, then turns in place into the library song's heart without waiting on a DB song lookup.
 /// Empty until `downloads.adoptions` has loaded once, so an already-owned song never flashes the check.

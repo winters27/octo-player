@@ -8,6 +8,10 @@ nlu:
         title: Play in Octo
       corpuses:
         training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Включи ${MusicItemEntity} в ${+applicationName}'
+          - '{${+prefix} }Поставь ${MusicItemEntity} в ${+applicationName}'
         - locale: en
           utterances:
           - '{${+prefix} }Play ${MusicItemEntity} in ${+applicationName}'
@@ -17,6 +21,10 @@ nlu:
         title: Play music
       corpuses:
         training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Включи музыку в ${+applicationName}'
+          - '{${+prefix} }Перемешай мою музыку в ${+applicationName}'
         - locale: en
           utterances:
           - '{${+prefix} }Play music in ${+applicationName}'
@@ -26,6 +34,10 @@ nlu:
         title: Resume
       corpuses:
         training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Продолжи ${+applicationName}'
+          - '{${+prefix} }Продолжи воспроизведение в ${+applicationName}'
         - locale: en
           utterances:
           - '{${+prefix} }Resume ${+applicationName}'
@@ -35,6 +47,10 @@ nlu:
         title: Play Liked songs
       corpuses:
         training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Включи любимые треки в ${+applicationName}'
+          - '{${+prefix} }Перемешай любимые треки в ${+applicationName}'
         - locale: en
           utterances:
           - '{${+prefix} }Play my Liked songs in ${+applicationName}'
@@ -44,6 +60,10 @@ nlu:
         title: Play Recently added
       corpuses:
         training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Включи недавно добавленное в ${+applicationName}'
+          - '{${+prefix} }Включи новые альбомы в ${+applicationName}'
         - locale: en
           utterances:
           - '{${+prefix} }Play recently added in ${+applicationName}'
@@ -53,6 +73,9 @@ nlu:
         title: Play an Album mix
       corpuses:
         training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Включи микс альбомов в ${+applicationName}'
         - locale: en
           utterances:
           - '{${+prefix} }Play an album mix in ${+applicationName}'
@@ -61,14 +84,60 @@ nlu:
         title: Start radio
       corpuses:
         training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Включи радио по ${MusicItemEntity} в ${+applicationName}'
+          - '{${+prefix} }Запусти радио ${MusicItemEntity} в ${+applicationName}'
         - locale: en
           utterances:
           - '{${+prefix} }Start radio from ${MusicItemEntity} in ${+applicationName}'
           - '{${+prefix} }Start ${MusicItemEntity} radio in ${+applicationName}'
     - metadata:
+        name: AddSongToLibraryIntent_7
+        title: Add Song to Library
+      corpuses:
+        training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Добавь трек в ${+applicationName}'
+          - '{${+prefix} }Сохрани трек в ${+applicationName}'
+        - locale: en
+          utterances:
+          - '{${+prefix} }Add a song to ${+applicationName}'
+          - '{${+prefix} }Save a song in ${+applicationName}'
+    - metadata:
+        name: LikeCurrentSongIntent_8
+        title: Like Current Song
+      corpuses:
+        training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Добавь этот трек в любимые в ${+applicationName}'
+          - '{${+prefix} }Лайкни этот трек в ${+applicationName}'
+        - locale: en
+          utterances:
+          - '{${+prefix} }Like this song in ${+applicationName}'
+          - '{${+prefix} }Heart this song in ${+applicationName}'
+    - metadata:
+        name: SetSleepTimerIntent_9
+        title: Set Sleep Timer
+      corpuses:
+        training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }Поставь таймер сна в ${+applicationName}'
+          - '{${+prefix} }Включи таймер сна в ${+applicationName}'
+        - locale: en
+          utterances:
+          - '{${+prefix} }Set a sleep timer in ${+applicationName}'
+          - '{${+prefix} }Start sleep timer in ${+applicationName}'
+    - metadata:
         name: +negative
       corpuses:
         training:
+        - locale: ru
+          utterances:
+          - '{${+prefix} }${+standardAppShortcutNegatives}'
         - locale: en
           utterances:
           - '{${+prefix} }${+standardAppShortcutNegatives}'
@@ -76,24 +145,69 @@ variables:
 - name: +applicationName
   type: ssu/expansion
   definitions:
+  - locale: ru
+    synomyms:
+    - Octo
   - locale: en
     synomyms:
     - Octo
 - name: MusicItemEntity
   type: ssu/parameter
   definitions:
+  - locale: ru
+    synomyms:
+    - Music
   - locale: en
     synomyms:
     - Music
+- name: SongEntity
+  type: ssu/parameter
+  definitions:
+  - locale: ru
+    synomyms:
+    - Song
+  - locale: en
+    synomyms:
+    - Song
+- name: PlaylistEntity
+  type: ssu/parameter
+  definitions:
+  - locale: ru
+    synomyms:
+    - Playlist
+  - locale: en
+    synomyms:
+    - Playlist
+- name: ShortcutSleepTimerModeEnum
+  type: ssu/parameter
+  definitions:
+  - locale: ru
+    synomyms:
+    - Minutes
+    - End of Current Song
+    - After Songs
+    - 'Off'
+  - locale: en
+    synomyms:
+    - Minutes
+    - End of Current Song
+    - After Songs
+    - 'Off'
 - name: +prefix
   type: ssu/expansion
   definitions:
   - locale: en
     synomyms:
       $ref: ssu://Resources/prefix/en.yaml
+  - locale: ru
+    synomyms:
+      $ref: ssu://Resources/prefix/ru.yaml
 - name: +standardAppShortcutNegatives
   type: ssu/expansion
   definitions:
   - locale: en
     synomyms:
       $ref: ssu://Resources/standardAppShortcutNegatives/en.yaml
+  - locale: ru
+    synomyms:
+      $ref: ssu://Resources/standardAppShortcutNegatives/ru.yaml

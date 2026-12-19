@@ -29,6 +29,7 @@ final class AppParts {
     let accounts: Accounts
     /// The ways in from outside the app; kept here so they live as long as it does.
     let entries: SystemEntries
+    let connect: ConnectBridge
 
     /// Makes every part on the opened catalog, then hands the player the button pressed before
     /// it existed.
@@ -83,13 +84,20 @@ final class AppParts {
         data.start()
         CacheUpkeep.start(activity: Launch.shared.activity)
         SegmentedAccent.tint(ThemeState.shared.resolved)
+        _ = LanguageState.shared
         let accounts = Accounts(session: session, router: router)
         libraryActions.state.family = accounts.family
         downloads.outsideAdd = { [weak family = accounts.family] in family?.outside.add ?? .none }
+        downloads.ensureFamilyPlan = { [weak family = accounts.family] in _ = await family?.model.plan() }
         downloads.saveOutside = { [weak family = accounts.family] song in family?.toggleSaved(findId(song.id), title: song.title) }
+        downloads.saveOutsideAndWait = { [weak family = accounts.family] song in
+            guard let family else { return DownloadAskResult(asked: false, error: "Could not reach the server") }
+            return await family.saveAndWait(findId(song.id), title: song.title)
+        }
         let entries = SystemEntries(session: session, player: player, router: router, accounts: accounts)
         SystemEntries.shared = entries
         SystemHooks.start(player: player, router: router)
+        let connect = ConnectBridge(player: player, session: session, router: router)
         FamilyNotices.session = session
         AccountHooks.install(data, session: session, family: accounts.family)
         AnimatedArtStore.shared.attach(session: session, player: player, library: data.library)
@@ -122,11 +130,17 @@ final class AppParts {
         self.artworkColors = artworkColors
         self.accounts = accounts
         self.entries = entries
+        self.connect = connect
         // Each command waits for the saved queue to come back, so it acts on what was kept. A
         // held play or play or pause resumes: nothing played before the parts, and a toggle with
         // an empty queue would shuffle the whole library.
         switch held {
-        case .resume?: player.resume()
+        case .resume?:
+            switch ConnectBridge.carPlayStart() {
+            case .hold: break
+            case .car: player.resume(byPerson: false)
+            case .person: player.resume()
+            }
         case .pause?: player.pause()
         case .next?: player.next()
         case .previous?: player.previous()

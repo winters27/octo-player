@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -65,12 +66,14 @@ import app.winters.octo.design.LocalPageSheets
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OverArt
 import app.winters.octo.design.StatusGlaze
+import app.winters.octo.design.glazeSource
 import app.winters.octo.device.DeviceLibrary
 import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.player.PlayerArtCorner
 import app.winters.octo.player.PlayerOverlay
 import app.winters.octo.animated.LocalPlayerCovers
 import app.winters.octo.ui.admin.OctoAdminScreen
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.imports.ImportScreen
 import app.winters.octo.ui.imports.ImportShellViewModel
 import app.winters.octo.ui.album.AlbumScreen
@@ -134,7 +137,6 @@ import app.winters.octo.ui.settings.SERVER_UPDATE_MARK
 import app.winters.octo.ui.settings.rememberServerUpdateDot
 import app.winters.octo.ui.signin.SignInScreen
 import app.winters.octo.ui.sound.SoundScreen
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
@@ -190,8 +192,19 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     val open: (NavKey) -> Unit = remember(stacks) { { stacks[selected].add(it) } }
     // A notice tapped or a family link opened: the Family screen, or the
     // join form filled in, on the Settings tab.
-    val familyHub = hiltViewModel<FamilyShellViewModel>().hub
+    val familyShell = hiltViewModel<FamilyShellViewModel>()
+    val familyHub = familyShell.hub
     val familyOpen by familyHub.opens.collectAsStateWithLifecycle()
+    val familyLeft = familyHub.model.left
+    LaunchedEffect(familyLeft) {
+        val gone = familyLeft ?: return@LaunchedEffect
+        familyHub.model.leftHandled()
+        familyShell.forgetLeft(gone)
+        barPlayer = false
+        stacks.forEach { tab -> tab.removeAll { it == FamilyRoute || it == ImportRoute } }
+        selected = stacks.lastIndex
+        stacks.last().add(ServerFormRoute(ServerForm.Add, said = gone.line))
+    }
     // Each opening of a family link counts, so it is a page of its own: the
     // same link opened again starts again, and a page drawn again does not.
     // Saved, so a page restored with opening N is never reused for the next.
@@ -321,8 +334,18 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     // A live list's options can open its editor.
     playlistSheets.editLiveList = remember(openFromMenu) { { id -> openFromMenu(LiveListEditRoute(id)) } }
     val nowMark = remember(now.trackId, now.isPlaying) { NowMark(now.trackId, now.isPlaying) }
+    val connectModel = hiltViewModel<app.winters.octo.ui.connect.ConnectViewModel>()
+    val controlling by connectModel.connect.target.collectAsStateWithLifecycle()
+    var stripHeight by remember { mutableStateOf(0.dp) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val offering = app.winters.octo.ui.connect.offerShows(connectModel)
+    val stripShows = controlling != null || offering
+    val stripSpace = if (stripShows) app.winters.octo.ui.connect.stripSpace(stripHeight) else 0.dp
+    var playerDevicesOpen by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(
+        app.winters.octo.ui.connect.LocalRemoteStripSpace provides stripSpace,
+        app.winters.octo.ui.connect.LocalOpenDevices provides { playerDevicesOpen = true },
         LocalHaze provides haze,
         LocalPressSpot provides pressSpot,
         LocalSongMenu provides songMenu,
@@ -346,7 +369,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     Modifier
                         .fillMaxSize()
                         .drawWithContent { if (!playerCovers) drawContent() }
-                        .hazeSource(haze),
+                        .glazeSource(haze),
                 ) {
                     AmbientBackdrop(stack.lastOrNull(), now, pageArtworks, awake = !playerOpen)
                     CompositionLocalProvider(LocalPageSheets provides pageSheets) {
@@ -377,16 +400,20 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                 }
 
                 // The bar steps aside while the full player is open (the artwork
-                // flies between the two) and while a page's sheet is.
+                // flies between the two), while a page's sheet is, and while
+                // multi-select shows its own bar in the same spot.
+                val selecting = songMenu.selectionBar.selecting != null
+                val barUp = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting)
+                SideEffect { connectModel.connect.stripShown = barUp && stripShows }
                 AnimatedVisibility(
-                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
+                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting),
                     enter = fadeIn(tween(300)),
                     exit = fadeOut(tween(300)),
                     modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
                     // The mirror of the player's card: a soft square while it
                     // flies back, a circle once it lands.
-                    val corner by transition.animateInt(label = "capsule art corners") {
+                    val corner by transition.animateInt(label = CAPSULE_ART_CORNERS) {
                         if (it == EnterExitState.Visible) 50 else PlayerArtCorner
                     }
                     BottomBar(
@@ -400,20 +427,37 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                         artShape = RoundedCornerShape(percent = corner),
                         film = barFilm.value,
                         marks = if (serverUpdateWaits) updateMarks else emptyMarks,
+                        strip = when {
+                            controlling != null -> { place ->
+                                app.winters.octo.ui.connect.RemoteStrip(
+                                    haze,
+                                    place.onSizeChanged { stripHeight = with(density) { it.height.toDp() } },
+                                    connectModel,
+                                )
+                            }
+                            offering -> { place ->
+                                app.winters.octo.ui.connect.OfferStrip(
+                                    haze,
+                                    place.onSizeChanged { stripHeight = with(density) { it.height.toDp() } },
+                                    connectModel,
+                                )
+                            }
+                            else -> null
+                        },
                     )
                 }
                 // Songs on their way: a small pill above the bar, on the
                 // right, that opens the server downloads sheet when tapped.
                 var downloadsPillActive by remember { mutableStateOf(false) }
                 AnimatedVisibility(
-                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
+                    visible = barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting),
                     enter = fadeIn(tween(300)),
                     exit = fadeOut(tween(300)),
                     modifier = Modifier.align(Alignment.BottomEnd),
                 ) {
                     DownloadsPill(
                         haze,
-                        Modifier.navigationBarsPadding().padding(end = 20.dp, bottom = BarBottomGap + BarHeight + 10.dp),
+                        Modifier.navigationBarsPadding().padding(end = 20.dp, bottom = barTop() + 10.dp),
                         onVisibleChange = { downloadsPillActive = it },
                     )
                 }
@@ -446,10 +490,12 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     app.winters.octo.ui.downloads.ServerDownloadsHost()
                     app.winters.octo.player.SongFixHost(songMenu)
                     app.winters.octo.ui.signin.CertificateChangeHost()
+                    app.winters.octo.ui.connect.DevicesPopup(playerDevicesOpen, onDismiss = { playerDevicesOpen = false })
+                    app.winters.octo.ui.connect.RemoteVolumeHud(haze, connectModel)
                     // Above the sheets, so an undo stays reachable while one is open.
                     FeedbackHost(
                         feedback,
-                        downloadsVisible = downloadsPillActive && barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0),
+                        downloadsVisible = downloadsPillActive && barShown(playerOpen, stack.lastOrNull(), pageSheets.intValue > 0, selecting),
                         playerOpen = playerOpen && hasTrack,
                     )
                 }
@@ -465,6 +511,7 @@ private val SideInsets: WindowInsets
 // One key for whichever song is on, so a song change mid-flight cannot
 // break the hand-off.
 private const val ArtKey = "now-playing-art"
+private const val CAPSULE_ART_CORNERS = "capsule_art_corners"
 
 // The app's pages, each opening further pages in, and going back within,
 // the tab it belongs to.
@@ -505,9 +552,9 @@ private fun pagesFor(stack: NavBackStack<NavKey>): (NavKey) -> NavEntry<NavKey> 
         }
         entry<SignInRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }) }
         entry<EditConnectionRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, editing = true) }
-        entry<ServerFormRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, form = route.form, serverId = route.id, note = route.note) }
+        entry<ServerFormRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, form = route.form, serverId = route.id, note = route.note, said = route.said) }
         entry<OctoAdminRoute> { OctoAdminScreen(back) }
-        entry<ImportRoute> { ImportScreen(back) }
+        entry<ImportRoute> { ImportScreen(back, open) }
         entry<FamilyRoute> { FamilyScreen(back, onImport = { open(ImportRoute) }) }
         entry<FamilyJoinRoute> { route -> SignInScreen(back, onDone = { stack.removeOwn(route) }, join = parseFamilyLink(route.link), joinOpened = route.opened) }
         entry<ChartsRoute> { app.winters.octo.ui.charts.ChartsScreen(back) }
@@ -544,7 +591,7 @@ internal fun routeFamilyOpen(
 ) {
     if (what is FamilyOpen.Join && running.open.value.isNotEmpty()) {
         running.noteLink(SignInWords.LINK_WHILE_SIGN_IN_OPEN)
-        feedback.show(SignInWords.LINK_WHILE_SIGN_IN_OPEN, "Use it", { reopen(what) })
+        feedback.show(SignInWords.LINK_WHILE_SIGN_IN_OPEN, OctoStrings.t("family.page.use_it"), { reopen(what) })
         return
     }
     select()
@@ -556,7 +603,7 @@ internal fun routeFamilyOpen(
             val offered = asked.asReversed().firstNotNullOfOrNull { ask -> nameOf(ask.serverId)?.let { ask to it } }
             if (offered != null) {
                 val (ask, name) = offered
-                feedback.show(SignInWords.askWhileSignInOpen(name), "Sign in", { askAgain(ask) })
+                feedback.show(SignInWords.askWhileSignInOpen(name), OctoStrings.t("server.sign_in"), { askAgain(ask) })
             }
         }
     }
@@ -580,7 +627,7 @@ internal fun routeSignInAsk(
 ) {
     val name = askName(ask.serverId, kept, state) ?: return
     if (running.open.value.isNotEmpty() || stack.any { it is FamilyJoinRoute }) {
-        feedback.show(SignInWords.askWhileSignInOpen(name), "Sign in", { askAgain(ask) })
+        feedback.show(SignInWords.askWhileSignInOpen(name), OctoStrings.t("server.sign_in"), { askAgain(ask) })
         return
     }
     select()

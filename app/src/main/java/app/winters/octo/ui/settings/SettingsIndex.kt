@@ -9,39 +9,63 @@ import app.winters.octo.radio.SONG_RADIO
 import app.winters.octo.covers.PLAYLIST_COVERS_SETTING
 import app.winters.octo.animated.AnimatedArtSetting
 import app.winters.octo.diagnostics.BugDetailsWords
+import app.winters.octo.i18n.LANGUAGE_CHOICE_OFFERED
+import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.theme.AppLook
 import app.winters.octo.ui.search.rankSettings
 import kotlinx.serialization.Serializable
 
 // The pages Settings opens, in the order the front page lists them.
 @Serializable
-enum class SettingsPage(val title: String) {
-    Playback("Playback"),
-    Sound("Sound"),
-    Radio("Radio"),
-    Appearance("Appearance"),
-    Library("Library"),
-    Server("Server and sync"),
-    Streaming("Streaming and downloads"),
-    AudioQuality("Audio quality"),
-    Lyrics("Lyrics"),
-    Scrobbling("Scrobbling"),
-    Backup("Backup and restore"),
-    About("About"),
+enum class SettingsPage(private val titleKey: String) {
+    Playback("settings.page.playback"),
+    Sound("settings.page.sound"),
+    Radio("settings.page.radio"),
+    Appearance("settings.page.appearance"),
+    Library("settings.page.library"),
+    Server("settings.page.server"),
+    Streaming("settings.page.streaming"),
+    AudioQuality("settings.page.audio_quality"),
+    Lyrics("settings.page.lyrics"),
+    Scrobbling("settings.page.scrobbling"),
+    Backup("settings.page.backup"),
+    About("settings.page.about");
+
+    val title: String get() = OctoStrings.t(titleKey)
 }
 
 // One setting as search finds it: the page it is on, the part of the page
 // when there is one, its title, a line about it, and other words people
 // might look for it by. The id marks its row, so search can point at it.
-data class SettingEntry(
+class SettingEntry(
     val id: String,
     val page: SettingsPage,
-    val title: String,
-    val summary: String = "",
+    title: String,
+    summary: String = "",
     val keywords: List<String> = emptyList(),
-    val section: String? = null,
+    section: String? = null,
+    private val titleKey: String? = null,
+    private val summaryKey: String? = null,
+    private val sectionKey: String? = null,
 ) {
+    private val rawTitle: String = title
+    private val rawSummary: String = summary
+    private val rawSection: String? = section
+
+    val title: String get() = titleKey?.let { OctoStrings.t(it) } ?: rawTitle
+    val summary: String get() = summaryKey?.let { OctoStrings.t(it) } ?: rawSummary
+    val section: String? get() = sectionKey?.let { OctoStrings.t(it) } ?: rawSection
+
     // Where it lives, for a search result: "Appearance · Where it shows".
     val place: String get() = listOfNotNull(page.title, section).joinToString(" · ")
+
+    override fun equals(other: Any?): Boolean = other is SettingEntry &&
+        id == other.id && page == other.page && rawTitle == other.rawTitle &&
+        rawSummary == other.rawSummary && keywords == other.keywords && rawSection == other.rawSection
+
+    override fun hashCode(): Int = listOf(id, page, rawTitle, rawSummary, keywords, rawSection).hashCode()
+
+    override fun toString(): String = "SettingEntry(id=$id, page=$page, title=$title)"
 }
 
 // The Radio page's part for the stations on the air; the other is SONG_RADIO.
@@ -59,66 +83,103 @@ object SettingsIndex {
         summary: String = "",
         keywords: List<String> = emptyList(),
         section: String? = null,
-    ): SettingEntry = SettingEntry(id, page, title, summary, keywords, section).also { registered += it }
+        titleKey: String? = null,
+        summaryKey: String? = null,
+        sectionKey: String? = null,
+    ): SettingEntry = SettingEntry(id, page, title, summary, keywords, section, titleKey, summaryKey, sectionKey).also { registered += it }
 
     // Playback. Between songs keeps the id the Crossfade switch had, and the
     // rows under it keep theirs.
     val BetweenSongs = add(
         "crossfade", SettingsPage.Playback, "Between songs", "Gapless, Crossfade or Automix",
-        listOf("crossfade", "gapless", "automix", "blend", "mix", "transition", "dj", "smart transitions", "between songs", "fade"),
+        listOf("crossfade", "gapless", "automix", "blend", "mix", "transition", "dj", "smart transitions", "between songs", "fade", "кроссфейд", "автомикс", "без пауз"),
+        titleKey = "between_songs.title", summaryKey = "between_songs.summary",
     )
     val CrossfadeLength = add(
         "crossfade_length", SettingsPage.Playback, "Length", "How many seconds a crossfade lasts",
-        listOf("fade", "seconds", "duration", "crossfade length", "longest blend"),
+        listOf("fade", "seconds", "duration", "crossfade length", "longest blend", "длительность"),
+        titleKey = "settings.crossfade_length",
     )
     val CrossfadeCurve = add(
         "crossfade_curve", SettingsPage.Playback, "Crossfade curve", "How one song fades into the next",
-        listOf("fade", "curve", "shape", "linear", "equal power", "s-curve", "logarithmic", "mix", "dj", "transition"),
+        listOf("fade", "curve", "shape", "linear", "equal power", "s-curve", "logarithmic", "mix", "dj", "transition", "кривая"),
+        titleKey = "settings.crossfade_curve",
     )
     val FilterSweeps = add(
         "filter_sweeps", SettingsPage.Playback, "Filter sweeps", "Songs thin out as they cross",
-        listOf("filter", "sweep", "bass", "eq", "dj"),
+        listOf("filter", "sweep", "bass", "eq", "dj", "фильтры"),
+        titleKey = "settings.filter_sweeps",
     )
     val MatchTempo = add(
         "match_tempo", SettingsPage.Playback, "Match tempo", "The next song nudges its speed to the beat",
-        listOf("tempo", "bpm", "beat", "beatmatch", "speed"),
+        listOf("tempo", "bpm", "beat", "beatmatch", "speed", "темп"),
+        titleKey = "settings.match_tempo",
     )
     val Speed = add(
         "speed", SettingsPage.Playback, "Speed", "How fast music plays, and its pitch",
-        listOf("tempo", "pitch", "faster", "slower", "rate", "semitones"),
+        listOf("tempo", "pitch", "faster", "slower", "rate", "semitones", "скорость"),
+        titleKey = "settings.speed",
     )
     val SkipSilence = add(
         "skip_silence", SettingsPage.Playback, "Skip silence", "Quiet stretches inside songs are skipped",
-        listOf("quiet", "gaps", "silent"),
+        listOf("quiet", "gaps", "silent", "тишина"),
+        titleKey = "settings.skip_silence",
     )
     val SongSwipe = add(
         "swipe_action", SettingsPage.Playback, "Swipe right", "Play it next or add it to the end of the queue",
-        listOf("swipe", "gesture", "play next", "add to queue", "queue", "row", "song"), section = "Queue",
+        listOf("swipe", "gesture", "play next", "add to queue", "queue", "row", "song", "свайп"),
+        section = "Queue", titleKey = "settings.swipe_right", sectionKey = "settings.queue",
     )
     val Autoplay = add(
         "autoplay", SettingsPage.Playback, "Autoplay", "Similar songs keep playing when the queue ends",
-        listOf("similar", "continue", "endless", "radio", "queue"), section = "Queue",
+        listOf("similar", "continue", "endless", "radio", "queue", "автовоспроизведение"),
+        section = "Queue", titleKey = "settings.autoplay", summaryKey = "settings.autoplay_summary", sectionKey = "settings.queue",
     )
     val ResumeWired = add(
         "resume_wired", SettingsPage.Playback, "Resume when headphones connect", "Plays again when a cable goes back in",
-        listOf("headphones", "cable", "wired", "usb", "plug"), section = "Headphones",
+        listOf("headphones", "cable", "wired", "usb", "plug", "наушники"),
+        section = "Headphones", titleKey = "settings.resume_wired", sectionKey = "settings.headphones",
     )
     val ResumeBluetooth = add(
         "resume_bluetooth", SettingsPage.Playback, "Resume when Bluetooth connects", "Plays again when Bluetooth reconnects",
-        listOf("bluetooth", "speaker", "car", "headphones"), section = "Headphones",
+        listOf("bluetooth", "speaker", "car", "headphones", "блютуз"),
+        section = "Headphones", titleKey = "settings.resume_bluetooth", sectionKey = "settings.headphones",
     )
-    val ResumeAlways = add(
-        "resume_always", SettingsPage.Playback, "Always play on connect", "Plays on connect however the music stopped",
-        listOf("headphones", "bluetooth", "connect"), section = "Headphones",
+    val ResumeWindow = add(
+        "resume_window", SettingsPage.Playback, "Resume window", "How long after disconnecting music still resumes, or resume anyway",
+        listOf(
+            "headphones", "earbuds", "airpods", "bluetooth", "connect", "always", "always play", "resume anyway",
+            "window", "minutes", "5 minutes", "10 minutes", "30 minutes", "1 hour",
+            "наушники", "блютуз", "всегда", "все равно", "всё равно", "все равно продолжать", "минут", "час", "1 час", "окно", "возобновление",
+        ),
+        section = "Headphones", titleKey = "settings.resume_window", summaryKey = "settings.resume_window_summary", sectionKey = "settings.headphones",
     )
 
     val CastRenderers = add(
         "cast_renderers", SettingsPage.Playback, "Show TVs and speakers (DLNA)", "Smart TVs, receivers and streamers on the Wi-Fi",
-        listOf("cast", "casting", "dlna", "upnp", "renderer", "tv", "speaker", "receiver", "streamer", "devices"), section = "Casting",
+        listOf("cast", "casting", "dlna", "upnp", "renderer", "tv", "speaker", "receiver", "streamer", "devices", "трансляция"),
+        section = "Casting", titleKey = "settings.cast_renderers", sectionKey = "settings.casting",
     )
     val CastKeepPlaying = add(
         "cast_keep_playing", SettingsPage.Playback, "Keep playing on the phone when casting ends", "Otherwise the music pauses",
-        listOf("cast", "casting", "chromecast", "tv", "speaker", "disconnect", "resume", "phone"), section = "Casting",
+        listOf("cast", "casting", "chromecast", "tv", "speaker", "disconnect", "resume", "phone", "трансляция"),
+        section = "Casting", titleKey = "settings.cast_keep_playing", sectionKey = "settings.casting",
+    )
+
+    val RemoteControl = add(
+        "remote_control", SettingsPage.Playback, "Remote control", "Control playback across your devices signed into this server.",
+        listOf("connect", "octo connect", "devices", "remote", "control", "other devices", "computer", "transfer", "move playback", "пульт", "устройства"),
+        section = "Devices", titleKey = "connect.setting_title", summaryKey = "connect.setting_note", sectionKey = "connect.setting_group",
+    )
+    val RemotePauseElsewhere = add(
+        "remote_pause_elsewhere", SettingsPage.Playback, "Play separately", "Play here without pausing other devices or being paused by them.",
+        listOf("play separately", "separate", "independent", "connect", "devices", "remote", "pause", "another device", "other device", "elsewhere", "single", "one device", "stop here", "отдельно", "пауза", "устройство"),
+        section = "Devices", titleKey = "connect.play_separately", summaryKey = "connect.play_separately_note", sectionKey = "connect.setting_group",
+    )
+    val RemoteDeviceName = add(
+        "remote_device_name", SettingsPage.Playback, "Device name", "How this phone shows on your other devices.",
+        listOf("connect", "devices", "name", "rename", "phone name", "имя"),
+        section = "Devices", titleKey = "connect.setting_name", summaryKey = "connect.setting_name_note_phone", sectionKey = "connect.setting_group",
     )
 
     // Radio: Octo's song radio, made from your music, and live radio, the
@@ -152,119 +213,165 @@ object SettingsIndex {
     // Sound, which has a page of its own
     val SoundPerOutput = add(
         "sound_per_output", SettingsPage.Sound, "Sound for each output", "Headphones and speakers keep their own sound",
-        listOf("bluetooth", "speaker", "device", "output"),
+        listOf("bluetooth", "speaker", "device", "output", "вывод звука"), titleKey = "sound.per_output",
     )
     val Equalizer = add(
         "sound_equalizer", SettingsPage.Sound, "Equalizer", "Shape the sound, with presets",
-        listOf("eq", "bass", "treble", "presets", "bands", "filters"),
+        listOf("eq", "bass", "treble", "presets", "bands", "filters", "звук", "эквалайзер", "бас"), titleKey = "sound.equalizer",
     )
     val Loudness = add(
         "sound_loudness", SettingsPage.Sound, "Loudness", "Even out the volume between songs",
-        listOf("volume", "levelling", "leveling", "normalize", "replaygain", "preamp"),
+        listOf("volume", "levelling", "leveling", "normalize", "replaygain", "preamp", "громкость"), titleKey = "sound.loudness",
     )
     val Balance = add(
         "sound_balance", SettingsPage.Sound, "Balance", "Left and right",
-        listOf("left", "right", "channel", "mono"),
+        listOf("left", "right", "channel", "mono", "баланс"), titleKey = "sound.balance",
     )
     val Crossfeed = add(
         "sound_crossfeed", SettingsPage.Sound, "Crossfeed", "Each ear hears a little of the other side, for headphones",
-        listOf("headphones", "stereo", "speakers", "fatigue", "bs2b", "chu moy", "meier", "blend"),
+        listOf("headphones", "stereo", "speakers", "fatigue", "bs2b", "chu moy", "meier", "blend", "кроссфид"), titleKey = "sound.crossfeed",
     )
     val HeadphoneCorrection = add(
         "sound_correction", SettingsPage.Sound, "Headphone correction", "A correction for the headphones in use",
-        listOf("headphones", "correction", "profile", "tuning"),
+        listOf("headphones", "correction", "profile", "tuning", "коррекция"), titleKey = "sound.correction",
     )
 
     // Appearance
+    val Language = add(
+        "language", SettingsPage.Appearance, "Language", "The language of every screen, menu and setting",
+        listOf("language", "russian", "locale", "translation", "язык", "русский", "перевод"),
+        section = "Language", titleKey = "lang.row_title", summaryKey = "lang.summary", sectionKey = "lang.title",
+    )
     val Ambient = add(
         "ambient", SettingsPage.Appearance, "Ambient color from the artwork", "The artwork's colors glowing behind the pages",
-        listOf("glow", "background", "colours", "colors", "theme", "strength"),
+        listOf("glow", "background", "colours", "colors", "theme", "strength", "подсветка", "фон"),
+        titleKey = "settings.ambient", summaryKey = "settings.ambient_summary",
     )
     val AmbientHome = add(
         "ambient_home", SettingsPage.Appearance, "Home", "The glow on the home page",
-        listOf("glow"), section = "Where it shows",
+        listOf("glow", "главная"), section = "Where it shows", titleKey = "settings.ambient_home", sectionKey = "settings.ambient_where",
     )
     val AmbientLibrary = add(
         "ambient_library", SettingsPage.Appearance, "Library", "The glow on library lists and pages",
-        listOf("glow"), section = "Where it shows",
+        listOf("glow", "медиатека"), section = "Where it shows", titleKey = "settings.ambient_library", sectionKey = "settings.ambient_where",
     )
     val AmbientSearch = add(
         "ambient_search", SettingsPage.Appearance, "Search", "The glow on the search page",
-        listOf("glow"), section = "Where it shows",
+        listOf("glow", "поиск"), section = "Where it shows", titleKey = "settings.ambient_search", sectionKey = "settings.ambient_where",
     )
     val AmbientSettings = add(
         "ambient_settings", SettingsPage.Appearance, "Settings", "The glow on these pages",
-        listOf("glow"), section = "Where it shows",
+        listOf("glow", "настройки"), section = "Where it shows", titleKey = "settings.ambient_settings", sectionKey = "settings.ambient_where",
     )
     val AmbientBar = add(
         "ambient_bar", SettingsPage.Appearance, "Mini player and bar", "A trace of the song's color in the bar",
-        listOf("glow", "bar", "tint"), section = "Where it shows",
+        listOf("glow", "bar", "tint", "мини-плеер", "панель"), section = "Where it shows", titleKey = "settings.ambient_bar", sectionKey = "settings.ambient_where",
     )
     val AmbientPageArtwork = add(
         "ambient_page_artwork", SettingsPage.Appearance, "Album and artist pages use their own artwork",
         "The glow follows the album or artist on the page",
-        listOf("glow", "album", "artist", "cover"), section = "Where it shows",
+        listOf("glow", "album", "artist", "cover", "обложка"), section = "Where it shows", titleKey = "settings.ambient_page_artwork", sectionKey = "settings.ambient_where",
     )
     val PlayerBackground = add(
         "immersive_background", SettingsPage.Appearance, "Player background", "What fills the player behind the lyrics",
-        listOf("immersive", "wash", "artwork", "cover", "colour", "color", "blur", "classic", "mesh"), section = "Player",
+        listOf("immersive", "wash", "artwork", "cover", "colour", "color", "blur", "classic", "mesh", "фон плеера"),
+        section = "Player", titleKey = "settings.player_background", sectionKey = "settings.full_player",
     )
     val LiveBackground = add(
         "live_background", SettingsPage.Appearance, "Live background", "The player's background drifting slowly",
-        listOf("player", "animated", "moving", "motion", "colours", "blur"), section = "Player",
+        listOf("player", "animated", "moving", "motion", "colours", "blur", "живой фон"),
+        section = "Player", titleKey = "settings.background_live", sectionKey = "settings.full_player",
     )
     val AnimatedArt = add(
         AnimatedArtSetting.PREF_KEY, SettingsPage.Appearance, AnimatedArtSetting.TITLE, AnimatedArtSetting.ABOUT,
-        listOf("animated", "cover", "artwork", "video", "loop", "apple music", "album art", "full screen", "square"), section = "Player",
+        listOf("animated", "cover", "artwork", "video", "loop", "apple music", "album art", "full screen", "square", "анимация обложек"),
+        section = "Player", titleKey = "animated_art.title", summaryKey = "animated_art.about", sectionKey = "settings.full_player",
     )
     val BackgroundBrightnessCap = add(
         "immersive_bg_brightness_cap", SettingsPage.Appearance, "Brightness cap", "How bright the background may get, so words stay readable",
-        listOf("background", "dim", "white", "readable"), section = "Player",
+        listOf("background", "dim", "white", "readable", "яркость"),
+        section = "Player", titleKey = "settings.background_brightness", sectionKey = "settings.full_player",
     )
     val BackgroundSaturation = add(
         "immersive_bg_saturation", SettingsPage.Appearance, "Saturation", "How vivid the background's colors are",
-        listOf("background", "vivid", "colours", "color"), section = "Player",
+        listOf("background", "vivid", "colours", "color", "насыщенность"),
+        section = "Player", titleKey = "settings.background_saturation", sectionKey = "settings.full_player",
     )
     val BackgroundContrast = add(
         "immersive_bg_contrast", SettingsPage.Appearance, "Contrast", "How far the background's light and dark parts are pushed apart",
-        listOf("background"), section = "Player",
+        listOf("background", "контраст"),
+        section = "Player", titleKey = "settings.background_contrast", sectionKey = "settings.full_player",
     )
     val BackgroundUseBpm = add(
         "immersive_bg_use_bpm", SettingsPage.Appearance, "Move with the beat", "The background drifts at the song's pace",
-        listOf("bpm", "beats", "background", "motion"), section = "Player",
+        listOf("bpm", "beats", "background", "motion", "ритм"),
+        section = "Player", titleKey = "settings.background_use_bpm", sectionKey = "settings.full_player",
     )
     val BackgroundSpeed = add(
         "immersive_bg_speed", SettingsPage.Appearance, "Drift speed", "How fast the background moves",
-        listOf("background", "slow", "fast", "motion", "speed", "ambience"), section = "Player",
+        listOf("background", "slow", "fast", "motion", "speed", "ambience", "скорость"),
+        section = "Player", titleKey = "settings.background_speed", sectionKey = "settings.full_player",
     )
     val HomeSections = add(
         "home_sections", SettingsPage.Appearance, "Home sections", "The order of Home's shelves, and which ones show",
-        listOf("home", "shelves", "sections", "order", "rearrange", "reorder", "move", "hide", "show", "layout", "customize", "edit home"),
-        section = "Home",
+        listOf("home", "shelves", "sections", "order", "rearrange", "reorder", "move", "hide", "show", "layout", "customize", "edit home", "главная", "разделы"),
+        section = "Home", titleKey = "home.sections_title", sectionKey = "nav.home",
     )
     val PlaylistCovers = add(
         "playlist_covers", SettingsPage.Appearance, PLAYLIST_COVERS_SETTING, "Designed covers, or the covers of their albums",
-        listOf("playlist", "cover", "artwork", "mosaic", "picture", "designed"), section = "Playlists",
+        listOf("playlist", "cover", "artwork", "mosaic", "picture", "designed", "обложки плейлистов"),
+        section = "Playlists", titleKey = "covers.setting", sectionKey = "nav.playlists",
     )
     val Theme = add(
         "theme", SettingsPage.Appearance, "Theme", "The colors every screen is drawn in",
-        listOf("theme", "light mode", "dark mode", "night", "day", "colors", "palette", "appearance"), section = "Theme",
+        listOf(
+            "theme", "light mode", "dark mode", "night", "day", "colors", "palette", "appearance",
+            "material", "material you", "material 3", "dynamic color", "wallpaper",
+            "тема", "оформление", "светлая", "темная", "обои",
+        ),
+        section = "Theme", titleKey = "settings.theme", sectionKey = "settings.theme",
     )
     val MatchSystem = add(
         "theme_match", SettingsPage.Appearance, "Match the system", "A light theme by day and a dark one by night, as the phone is set",
-        listOf("match", "system", "automatic", "day", "night"), section = "Theme",
+        listOf("match", "system", "automatic", "day", "night", "как в системе"),
+        section = "Theme", titleKey = "settings.match_system", sectionKey = "settings.theme",
     )
     val AccentColor = add(
         "accent_color", SettingsPage.Appearance, "Accent color", "The color of selections, sliders, switches and buttons",
-        listOf("accent", "color", "colour", "tint", "highlight", "album art", "cover", "personalize"), section = "Accent color",
+        listOf("accent", "color", "colour", "tint", "highlight", "album art", "cover", "personalize", "акцент", "цвет"),
+        section = "Accent color", titleKey = "settings.accent_color", summaryKey = "settings.accent_color_summary", sectionKey = "settings.accent_color",
     )
     val GlassTint = add(
         "accent_glass", SettingsPage.Appearance, "Color the glass", "The bar, glass buttons and sheets take the accent too",
-        listOf("glass", "glaze", "frosted", "bar", "tint", "accent", "color", "colour", "theme"), section = "Accent color",
+        listOf("glass", "glaze", "frosted", "bar", "tint", "accent", "color", "colour", "theme", "стекло"),
+        section = "Accent color", titleKey = "settings.glass_tint", sectionKey = "settings.accent_color",
+    )
+    val MaterialColor = add(
+        "material_color", SettingsPage.Appearance, "Color", "Choose a color for Material You, or follow album art or wallpaper",
+        buildList {
+            addAll(
+                listOf(
+                    "material", "material you", "color", "colour", "swatch", "album art", "monochrome", "slate",
+                    "indigo", "teal", "emerald", "amber", "coral", "rose", "violet",
+                    "цвет", "обложка", "палитра",
+                ),
+            )
+            if (AppLook.wallpaperOffered) addAll(listOf("wallpaper", "обои"))
+        },
+        section = "Material You",
+        titleKey = "material.color_title",
+        summaryKey = if (AppLook.wallpaperOffered) "material.color_summary" else "material.color_summary_no_wallpaper",
+        sectionKey = "theme.material",
+    )
+    val MaterialCustomColor = add(
+        "material_custom_color", SettingsPage.Appearance, "Custom color", "Pick any color by hue, vibrance or hex code",
+        listOf("custom", "color", "colour", "hex", "hue", "vibrance", "picker", "material you", "свой цвет", "оттенок", "насыщенность"),
+        section = "Material You", titleKey = "material.custom_title", summaryKey = "material.custom_summary", sectionKey = "theme.material",
     )
     val ReduceMotion = add(
         "reduce_motion", SettingsPage.Appearance, "Reduce motion", "What moves only for show holds still",
-        listOf("animation", "animations", "accessibility", "still", "calm", "motion sickness"), section = "Motion",
+        listOf("animation", "animations", "accessibility", "still", "calm", "motion sickness", "анимация"),
+        section = "Motion", titleKey = "settings.reduce_motion", sectionKey = "settings.motion",
     )
 
     // Library
@@ -282,27 +389,30 @@ object SettingsIndex {
     )
     val LibraryOnly = add(
         "library_only", SettingsPage.Library, LIBRARY_ONLY_SETTING, "Leave songs found online out of albums, search, artists and radio",
-        listOf("outside", "online", "found", "hide", "only", "my songs", "not in library", "discover"), section = "Songs found online",
+        listOf("outside", "online", "found", "hide", "only", "my songs", "not in library", "discover", "медиатека", "из сети"),
+        section = "Songs found online", titleKey = "settings.library_only", sectionKey = "settings.songs_found_online",
     )
     val MusicFolders = add(
         "music_folders", SettingsPage.Library, "Music folders", "Leave a folder's music out of your library",
-        listOf("folders", "exclude", "hide", "include", "podcasts", "recordings"),
+        listOf("folders", "exclude", "hide", "include", "podcasts", "recordings", "папки"),
+        titleKey = "settings.music_folders",
     )
 
     // Server and sync
     val ConnectServer = add(
         "connect_server", SettingsPage.Server, "Connect a server", "Add the music on your own server",
-        listOf("sign in", "login", "add server", "account"),
+        listOf("sign in", "login", "add server", "account", "сервер", "войти"),
+        titleKey = "server.connect",
     )
     val YourServers = add(
         "your_servers", SettingsPage.Server, "Your servers", "The servers kept on this phone, and the one in use",
-        listOf("servers", "switch server", "several servers", "accounts", "sign out", "remove server", "in use"),
-        section = "Your servers",
+        listOf("servers", "switch server", "several servers", "accounts", "sign out", "remove server", "in use", "серверы"),
+        section = "Your servers", titleKey = "server.your_servers", sectionKey = "server.your_servers",
     )
     val AddServer = add(
         "add_server", SettingsPage.Server, "Add a server", "Keep another server here and switch to it in one tap",
-        listOf("add server", "another server", "second server", "new server", "account"),
-        section = "Your servers",
+        listOf("add server", "another server", "second server", "new server", "account", "добавить сервер"),
+        section = "Your servers", titleKey = "server.add", sectionKey = "server.your_servers",
     )
     val ServerAddress = add(
         "server_address", SettingsPage.Server, "Address", "Where the server is",
@@ -345,16 +455,22 @@ object SettingsIndex {
         listOf("admin", "health", "services", "stations"), section = "Connection",
     )
     val Import = add(
-        "import", SettingsPage.Server, "Import", "Your music from another service, a file or a list, and fetching what is missing",
+        "import", SettingsPage.Server, "Bring your music", "Your music from another service, a file or a list, and keeping copies here",
         listOf(
-            "import", "get my music", "move", "transfer", "spotify", "apple music", "youtube music", "amazon music", "tidal", "deezer",
-            "qobuz", "soundcloud", "pandora", "youtube", "tunemymusic", "playlists", "liked", "file", "csv", "paste", "missing", "download",
+            "import", "bring", "bring my music", "get my music", "move", "transfer", "spotify", "apple music", "youtube music", "amazon music",
+            "tidal", "deezer", "qobuz", "soundcloud", "pandora", "youtube", "yandex", "yandex music", "tunemymusic", "playlists", "liked",
+            "file", "csv", "paste", "missing", "download", "keep", "импорт", "перенести", "яндекс",
         ),
         section = "Connection",
+        titleKey = "action.import",
+        summaryKey = "imports.page.settings_summary",
     )
     val Family = add(
         "family", SettingsPage.Server, "Family", "Your plan, requests and devices, and the family's",
-        listOf("family", "members", "requests", "devices", "approve", "plan", "storage"), section = "Connection",
+        listOf("family", "members", "requests", "devices", "approve", "plan", "storage", "remove", "leave", "invite", "семья"),
+        section = "Connection",
+        titleKey = "nav.family",
+        summaryKey = "family.page.settings_summary",
     )
     val SignInElsewhere = add(
         "sign_in_elsewhere", SettingsPage.Server, "Sign in on another device", "A QR code your phone or computer scans to sign in with your login",
@@ -396,7 +512,8 @@ object SettingsIndex {
     )
     val Disconnect = add(
         "disconnect", SettingsPage.Server, "Sign out", "Sign out of the server in use, which stays in your list",
-        listOf("sign out", "log out", "disconnect"),
+        listOf("sign out", "log out", "disconnect", "выйти"),
+        titleKey = "server.sign_out",
     )
 
     // Streaming and downloads
@@ -419,15 +536,18 @@ object SettingsIndex {
     )
     val StreamWifi = add(
         "stream_wifi", SettingsPage.AudioQuality, "Streaming on Wi-Fi", "This app's quality over Wi-Fi",
-        listOf("quality", "bitrate", "kbps", "streaming", "wifi"), section = "This app",
+        listOf("quality", "bitrate", "kbps", "flac", "lossless", "streaming", "wifi", "качество", "битрейт"),
+        section = "This app", titleKey = "quality.stream_wifi", sectionKey = "settings.this_app",
     )
     val StartAfter = add(
         "start_after", SettingsPage.Streaming, START_AFTER_SETTING, "How much of a song is ready before it starts",
-        listOf("buffer", "preload", "start", "slow", "wait", "stutter"), section = "Streaming",
+        listOf("buffer", "preload", "start", "slow", "wait", "stutter", "буфер"),
+        section = "Streaming", titleKey = "quality.start_after",
     )
     val StreamMobile = add(
         "stream_mobile", SettingsPage.AudioQuality, "Streaming on mobile data", "This app's quality over mobile data",
-        listOf("quality", "bitrate", "kbps", "cellular", "data saver", "streaming", "mobile"), section = "This app",
+        listOf("quality", "bitrate", "kbps", "flac", "lossless", "cellular", "data saver", "streaming", "mobile", "качество", "мобильная сеть"),
+        section = "This app", titleKey = "quality.stream_mobile", sectionKey = "settings.this_app",
     )
     val CacheSize = add(
         "cache_size", SettingsPage.Streaming, "Cache size", "Room for songs played lately, to play without a connection",
@@ -447,15 +567,18 @@ object SettingsIndex {
     )
     val DownloadQuality = add(
         "download_quality", SettingsPage.Streaming, "Download quality", "The file downloads come as",
-        listOf("bitrate", "kbps", "offline"), section = "Downloads",
+        listOf("bitrate", "kbps", "flac", "lossless", "offline", "качество загрузки"),
+        section = "Downloads", titleKey = "quality.download_quality", sectionKey = "downloads.title",
     )
     val DownloadFormat = add(
         "download_format", SettingsPage.Streaming, "Download format", "What smaller downloads are saved as",
-        listOf("opus", "aac", "mp3", "format", "codec", "offline"), section = "Downloads",
+        listOf("opus", "aac", "mp3", "flac", "lossless", "format", "codec", "offline", "формат"),
+        section = "Downloads", titleKey = "quality.download_format", sectionKey = "downloads.title",
     )
     val StreamFormat = add(
         "stream_format", SettingsPage.AudioQuality, STREAM_FORMAT_TITLE, STREAM_FORMAT_HELP,
-        listOf("opus", "aac", "mp3", "format", "codec", "data saver"), section = "This app",
+        listOf("opus", "aac", "mp3", "flac", "lossless", "format", "codec", "data saver", "формат"),
+        section = "This app", titleKey = "quality.stream_format", sectionKey = "settings.this_app",
     )
     val WifiOnly = add(
         "wifi_only", SettingsPage.Streaming, "Download on Wi-Fi only", "Downloads wait for Wi-Fi",
@@ -477,11 +600,13 @@ object SettingsIndex {
     // Lyrics
     val LyricsOnline = add(
         "lyrics_online", SettingsPage.Lyrics, "Find lyrics online", "Look lyrics up when your music has none",
-        listOf("internet", "lookup", "synced", "words"),
+        listOf("internet", "lookup", "lrclib", "synced", "words", "тексты", "текст"),
+        titleKey = "lyrics.find_online",
     )
     val LyricsScreenOn = add(
         "lyrics_screen_on", SettingsPage.Lyrics, "Keep the screen on", "While lyrics show in the player",
-        listOf("screen", "timeout", "awake", "display"),
+        listOf("screen", "timeout", "awake", "display", "экран"),
+        titleKey = "lyrics.keep_screen_on",
     )
     val LyricsStyle = add(
         "lyrics_style", SettingsPage.Lyrics, "Lyrics style", "Flowing, or the classic view",
@@ -521,7 +646,7 @@ object SettingsIndex {
     )
     val LyricsBloomFast = add(
         "lyrics_bloom_fast", SettingsPage.Lyrics, "Bloom fast singing", "A word held long for its line swells and glows too",
-        listOf("glow", "bloom", "rap", "fast", "swell", "emphasis"), section = "Look",
+        listOf("glow", "bloom", "rap", "fast", "swell", "emphasis", "текст"), section = "Look", titleKey = "lyrics.bloom_fast",
     )
     val LyricsArc = add(
         "lyrics_arc", SettingsPage.Lyrics, "Curved lyrics", "The lines bend around a drum",
@@ -529,7 +654,8 @@ object SettingsIndex {
     )
     val LyricsOutputTiming = add(
         "lyrics_output_timing", SettingsPage.Lyrics, "Lyrics timing on this output", "Words earlier or later on this speaker or headphones",
-        listOf("sync", "delay", "latency", "bluetooth", "earbuds", "offset", "late", "early", "behind"), section = "Timing",
+        listOf("sync", "delay", "latency", "bluetooth", "earbuds", "offset", "late", "early", "behind", "синхронизация", "задержка"),
+        section = "Timing", sectionKey = "lyrics.timing_section",
     )
 
     // Scrobbling
@@ -567,31 +693,36 @@ object SettingsIndex {
     // About
     val Version = add(
         "version", SettingsPage.About, "Version", "Which Octo this is",
-        listOf("about", "build", "update"),
+        listOf("about", "build", "update", "версия"), titleKey = "about.version",
     )
     val WhatsNew = add(
         "whats_new", SettingsPage.About, "What's new", "The latest additions, in plain words",
-        listOf("changes", "changelog", "release notes", "updates"),
+        listOf("changes", "changelog", "release notes", "updates", "что нового"), titleKey = "about.whats_new",
     )
     val CheckUpdates = add(
         "check_updates", SettingsPage.About, "Check for updates automatically", "Looks for a new version of Octo every few hours",
-        listOf("update", "new version", "upgrade", "auto update"), section = "Updates",
+        listOf("update", "new version", "upgrade", "auto update", "обновления"),
+        section = "Updates", titleKey = "about.check_updates", sectionKey = "about.updates",
     )
     val InstallUpdates = add(
         "install_updates", SettingsPage.About, "Install updates", "Ask me, or when I leave Octo",
-        listOf("update", "install", "automatic", "upgrade"), section = "Updates",
+        listOf("update", "install", "automatic", "upgrade", "обновления"),
+        section = "Updates", titleKey = "about.install_updates", sectionKey = "about.updates",
     )
     val EarlyVersions = add(
         "early_versions", SettingsPage.About, "Try early versions", "New versions before they're finished",
-        listOf("beta", "pre-release", "prerelease", "preview", "update"), section = "Updates",
+        listOf("beta", "pre-release", "prerelease", "preview", "update", "бета"),
+        section = "Updates", titleKey = "about.early_versions", sectionKey = "about.updates",
     )
     val CheckNow = add(
         "check_now", SettingsPage.About, "Check now", "Look for a new version of Octo",
-        listOf("update", "new version", "upgrade"), section = "Updates",
+        listOf("update", "new version", "upgrade", "проверить"),
+        section = "Updates", titleKey = "about.check_now", sectionKey = "about.updates",
     )
     val BugDetails = add(
         BugDetailsWords.SEARCH_ID, SettingsPage.About, BugDetailsWords.ROW_TITLE, BugDetailsWords.SEARCH_HELPER,
         BugDetailsWords.KEYWORDS, section = BugDetailsWords.GROUP,
+        titleKey = "about.bug_report", sectionKey = "about.help",
     )
 
     // The Crash reports row is always searchable; the switch only when the
@@ -599,17 +730,57 @@ object SettingsIndex {
     val CrashReports = add(
         CrashReportsWords.ROW_ID, SettingsPage.About, CrashReportsWords.ROW_TITLE, CrashReportsWords.ROW_SUMMARY,
         CrashReportsWords.ROW_KEYWORDS, section = BugDetailsWords.GROUP,
+        titleKey = "about.crash_reports", sectionKey = "about.help",
     )
     val SendCrashReports = add(
         CrashReportsWords.SWITCH_ID, SettingsPage.About, CrashReportsWords.SWITCH_TITLE, CrashReportsWords.SWITCH_SUMMARY,
         CrashReportsWords.SWITCH_KEYWORDS, section = BugDetailsWords.GROUP,
+        titleKey = "about.send_crashes", sectionKey = "about.help",
+    )
+    val OctoLicense = add(
+        "octo_license", SettingsPage.About, "Octo license", "PolyForm Noncommercial 1.0.0 and trademark notice",
+        listOf("license", "polyform", "noncommercial", "trademark", "legal", "terms", "лицензия"),
+        section = "Licenses", titleKey = "about.octo_license", summaryKey = "about.octo_license_summary", sectionKey = "about.licenses",
     )
 
     val all: List<SettingEntry> get() = registered
 
-    // What search may find: everything, but the crash switch only while the
-    // server in use is an Octo server that takes reports.
-    fun searchable(octoServer: Boolean): List<SettingEntry> = registered.filter { octoServer || it !== SendCrashReports }
+    // Settings that belong only to Octo's own glass/accent themes and are hidden
+    // on Appearance while Material You is active.
+    internal val octoOnlyAppearance: Set<SettingEntry> by lazy {
+        setOf(
+            MatchSystem,
+            AccentColor,
+            GlassTint,
+            Ambient,
+            AmbientHome,
+            AmbientLibrary,
+            AmbientSearch,
+            AmbientSettings,
+            AmbientBar,
+            AmbientPageArtwork,
+        )
+    }
+
+    // Settings that belong only to Material You and are hidden while an Octo
+    // theme is active.
+    internal val materialOnlyAppearance: Set<SettingEntry> by lazy {
+        setOf(
+            MaterialColor,
+            MaterialCustomColor,
+        )
+    }
+
+    // What search may find: everything, minus the crash switch when the server
+    // does not take reports, minus Octo-only appearance rows while Material
+    // You is active (and vice versa), and minus Language while the apps offer no choice.
+    fun searchable(octoServer: Boolean, material: Boolean = false): List<SettingEntry> =
+        registered.filter {
+            (octoServer || it !== SendCrashReports) &&
+                (!material || it !in octoOnlyAppearance) &&
+                (material || it !in materialOnlyAppearance) &&
+                (LANGUAGE_CHOICE_OFFERED || it !== Language)
+        }
 
     fun byId(id: String): SettingEntry? = registered.firstOrNull { it.id == id }
 }

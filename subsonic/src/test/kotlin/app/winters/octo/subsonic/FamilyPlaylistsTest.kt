@@ -144,4 +144,12 @@ class FamilyPlaylistsTest {
         assertTrue(family.family)
         assertFalse(family.reorder)
     }
+
+    @Test
+    fun smartPlaylistIsReadOnlyEvenWhenReadonlyFlagIsFalse() {
+        val row = Playlist(id = "sp1", owner = "alex", readonly = false, octoSmart = true)
+        assertEquals(PlaylistAccess(), row.access("alex", null, removesById = true))
+        val full = PlaylistWithSongs(id = "sp1", owner = "alex", readonly = false, octoSmart = true)
+        assertEquals(PlaylistAccess(), full.access("alex", null, removesById = true))
+    }
 }

@@ -34,26 +34,49 @@ private struct RowSwipeModifier: ViewModifier {
         if case .none = swipe {
             content
         } else {
-            content
-                .background(offset < 0 ? AnyShapeStyle(OctoColor.background) : AnyShapeStyle(Color.clear),
-                            in: RoundedRectangle(cornerRadius: OctoRadius.row))
-                .offset(x: offset)
-                .background { wash }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                .gesture(SidePan(allowRight: enabled && right, allowLeft: enabled && left, changed: { dx in
-                    offset = right ? max(0, dx) : min(0, dx)
-                }, ended: finish))
-                .sensoryFeedback(.success, trigger: confirmed)
-                #if DEBUG
-                .modifier(SwipeDriveMark(run: enabled && right ? { if case .queue(_, let run) = swipe { run() } } : nil, peek: {
-                    withAnimation(.easeOut(duration: 0.2)) { offset = width / 3 }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(4))
-                        withAnimation(.spring) { offset = 0 }
-                    }
-                }))
-                #endif
+            accessible(swipeable(content))
         }
+    }
+
+    /// The same actions as the system's swipe actions, for VoiceOver: the row keeps its tap
+    /// action and adds Play next, Add to queue or Remove to its actions rotor.
+    @ViewBuilder
+    private func accessible(_ row: some View) -> some View {
+        if enabled, case .queue(let action, let run) = swipe {
+            row.accessibilityAction(named: Text(action.label)) {
+                confirmed += 1
+                run()
+            }
+        } else if enabled, case .remove(let run) = swipe {
+            row.accessibilityAction(named: Text(OctoStrings.t("action.remove"))) {
+                confirmed += 1
+                run()
+            }
+        } else {
+            row
+        }
+    }
+
+    private func swipeable(_ content: Content) -> some View {
+        content
+            .background(offset < 0 ? AnyShapeStyle(OctoColor.background) : AnyShapeStyle(Color.clear),
+                        in: RoundedRectangle(cornerRadius: OctoRadius.row))
+            .offset(x: offset)
+            .background { wash }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .gesture(SidePan(allowRight: enabled && right, allowLeft: enabled && left, changed: { dx in
+                offset = right ? max(0, dx) : min(0, dx)
+            }, ended: finish))
+            .sensoryFeedback(.success, trigger: confirmed)
+            #if DEBUG
+            .modifier(SwipeDriveMark(run: enabled && right ? { if case .queue(_, let run) = swipe { run() } } : nil, peek: {
+                withAnimation(.easeOut(duration: 0.2)) { offset = width / 3 }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(4))
+                    withAnimation(.spring) { offset = 0 }
+                }
+            }))
+            #endif
     }
 
     @ViewBuilder
@@ -149,23 +172,23 @@ private struct SidePan: UIGestureRecognizerRepresentable {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: pan.view)
             guard abs(velocity.x) > abs(velocity.y) * 1.5 else { return false }
-            return velocity.x > 0 ? allowRight : allowLeft
+            if velocity.x > 0 {
+                guard allowRight else { return false }
+                // Leave the leading edge strip to UIKit's native interactive pop gesture.
+                if let view = pan.view, let window = view.window {
+                    let point = pan.location(in: window)
+                    let isRTL = window.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                    let leadingDistance = isRTL ? window.bounds.width - point.x : point.x
+                    if leadingDistance < 32 { return false }
+                }
+                return true
+            }
+            return allowLeft
         }
-    }
-}
 
-extension View {
-    /// While the list is picking songs, going back stops the picking instead of leaving the
-    /// page. Goes inside `selectableSongs`, which hands down the picks.
-    func backStopsPicking() -> some View { modifier(BackStopsPicking()) }
-}
-
-private struct BackStopsPicking: ViewModifier {
-    @Environment(\.songSelection) private var selection
-
-    func body(content: Content) -> some View {
-        let picking = selection?.active == true
-        let selection = selection
-        return content.backAction(picking ? { selection?.clear() } : nil)
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer is UIScreenEdgePanGestureRecognizer
+        }
     }
 }

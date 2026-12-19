@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,11 +87,10 @@ val ListRowSide = 12.dp
 val ListRowPickInset = 4.dp
 
 // A song row's geometry: at least this tall, its cover this big with these
-// corners, a number lead this wide, and this far between its parts.
+// corners, and this far between its parts.
 val SongRowMinHeight = 56.dp
 val SongRowCover = 44.dp
 val SongRowCoverCorner = 6.dp
-val SongRowNumberWidth = 28.dp
 val SongRowGap = 12.dp
 
 // Opens the menu on a long press, with a little buzz, floating beside
@@ -253,33 +253,55 @@ fun rowAlbum(track: TrackEntity): String =
 fun songSubtitle(track: TrackEntity): String =
     listOf(track.artist, rowAlbum(track)).filter { it.isNotEmpty() }.joinToString(" • ")
 
-// How wide the add button is in a row, and its plus.
-private val AddButtonSize = 40.dp
+// A song row's status place, at its very end, as wide as the add button, and
+// what sits in it: the plus, the arrow or the cloud.
+val SongRowStatusWidth = 40.dp
 private val AddIconSize = 22.dp
+private val StatusIconSize = 18.dp
 
-// The column just after a song's number, in a list mixing library songs
-// with songs found online: the cloud for a song in the library (the arrow
-// for one kept on the phone), the add button for one that is not. Once
-// added, the button's check has its moment, then turns into the cloud.
-private val OwnershipWidth = 32.dp
-private val OwnedIconSize = 18.dp
+// The filled arrow and error discs are drawn smaller than the outline cloud,
+// so all three carry the same weight in the status place.
+private val StatusDiscSize = 15.dp
 
+// The length sits close to the status place, as the number sits close to the title.
+private val SongRowStatusGap = 4.dp
+
+// A song row's edges: the status place nearly reaches the page's edge, like
+// the page's own More button above it, and a numbered row's star place sits
+// in the margin so its number starts where the page's buttons start.
+val SongRowEnd = 4.dp
+val SongRowNumberedStart = 6.dp
+
+// Before a numbered row's number, the place for the star of the album's most
+// popular song; the number takes the rest of the lead.
+private val StarSlotWidth = 14.dp
+private val StarSize = 12.dp
+val SongRowNumberLeadWidth = StarSlotWidth + 20.dp
+
+// The one place a song row says what the song is to the library (RowStatus).
+// In a list mixing library songs with finds (`ownership`), an added find's
+// check has its moment, then turns into the cloud.
 @Composable
-private fun OwnershipMark(track: TrackEntity) {
-    Box(Modifier.width(OwnershipWidth), contentAlignment = Alignment.Center) {
-        if (isFind(track.id) && track.id !in LocalOwnedFinds.current) {
-            FindSlotFace(
-                track.id,
-                LocalReduceMotion.current,
-                OwnershipWidth,
-                add = { AddToLibraryButton(track, size = OwnershipWidth, iconSize = 20.dp) },
-            ) {
-                CloudMark(size = OwnedIconSize)
+private fun StatusPlace(track: TrackEntity, sign: AddSign, ownership: Boolean) {
+    val find = isFind(track.id)
+    val status = rowStatus(sign, find, track.id in LocalOwnedFinds.current, ownership, isDownloaded(track), track.onPhone)
+    Box(Modifier.width(SongRowStatusWidth), contentAlignment = Alignment.Center) {
+        when (status) {
+            RowStatus.Add -> if (ownership) {
+                FindSlotFace(
+                    track.id,
+                    LocalReduceMotion.current,
+                    SongRowStatusWidth,
+                    add = { AddToLibraryButton(track, size = SongRowStatusWidth, iconSize = AddIconSize) },
+                ) {
+                    CloudMark(size = StatusIconSize)
+                }
+            } else {
+                AddToLibraryButton(track, size = SongRowStatusWidth, iconSize = AddIconSize)
             }
-        } else if (track.onPhone || isDownloaded(track)) {
-            DownloadedMark(OwnedIconSize)
-        } else {
-            CloudMark(size = OwnedIconSize)
+            RowStatus.Downloaded -> DownloadedMark(StatusDiscSize)
+            RowStatus.Cloud -> CloudMark(size = StatusIconSize)
+            RowStatus.Empty -> Unit
         }
     }
 }
@@ -290,17 +312,17 @@ private fun OwnershipMark(track: TrackEntity) {
 // a list that picks songs, `selectKey` is the row's key; a tap then picks it
 // instead. A swipe right plays it next or adds it to the queue, as Settings
 // say, on lists where a swipe does nothing else (`queueSwipe`).
-// A song found online that is not in the library carries a small plus on
-// its artwork. In a list that offers adding (`offerAdd`), it gets the add
-// button at the end instead, and the row says it once. A library song in
-// such a list keeps that space empty, so the lengths line up, unless the
-// list's library songs end at their length (`librarySpace` false).
+// Every song row has the same places, left to right: the lead (artwork,
+// rank, or the star place and number), the title and the line under it,
+// the length, then the status place at the very end (the plus, the arrow or
+// the cloud, or nothing, always the same width), then the list's own end
+// such as a drag handle. In a list that offers adding (`offerAdd`) or mixes
+// library songs with finds (`ownership`, an album with songs found online),
+// a find gets the plus; elsewhere its artwork says it is not in the library.
 // Once a find is in the library, its row becomes the library song's row in
 // place: after the check has its moment when that happens in view, or
 // straight away when it already had. The swipe and the menu are then the
-// library song's, and so is what plays. With `ownership`, every row has a
-// mark just after its number instead: the cloud for a library song, the add
-// button for a find (an album with songs found online).
+// library song's, and so is what plays.
 @Composable
 fun SongRow(
     track: TrackEntity,
@@ -311,7 +333,6 @@ fun SongRow(
     selectKey: String = track.id,
     queueSwipe: Boolean = true,
     offerAdd: Boolean = false,
-    librarySpace: Boolean = offerAdd,
     ownership: Boolean = false,
     highlight: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -322,7 +343,7 @@ fun SongRow(
     val nowId = LocalNowPlayingId.current.trackId
     val isNow = nowId == track.id || nowId == song.id
     val face: @Composable (TrackEntity) -> Unit = { shown ->
-        SongFace(shown, lead, subtitle(shown), trailing, offerAdd, librarySpace, selectKey, isNow, ownership, highlight)
+        SongFace(shown, lead, subtitle(shown), trailing, offerAdd, selectKey, isNow, ownership, highlight)
     }
     val menu = LocalSongMenu.current
     val action = menu.swipeAction
@@ -336,12 +357,14 @@ fun SongRow(
                 SwipeAction.Off -> Unit
             }
         }) {
-            SongLine(song, swap, menuContext, selectKey, onClick, face)
+            SongLine(song, swap, menuContext, selectKey, onClick, songRowStart(lead), face)
         }
     } else {
-        SongLine(song, swap, menuContext, selectKey, onClick, face)
+        SongLine(song, swap, menuContext, selectKey, onClick, songRowStart(lead), face)
     }
 }
+
+private fun songRowStart(lead: SongLead): Dp = if (lead is SongLead.Number) SongRowNumberedStart else ListRowSide
 
 // The row around a song: a tap plays it, a long press opens its menu. For a
 // find, what it shows fades into the library song it became, in the same
@@ -353,6 +376,7 @@ private fun SongLine(
     menuContext: SongMenuContext,
     selectKey: String,
     onClick: (() -> Unit)?,
+    start: Dp,
     face: @Composable (TrackEntity) -> Unit,
 ) {
     val menu = LocalSongMenu.current
@@ -406,7 +430,7 @@ private fun SongLine(
                 }
                 // At least a row tall; taller when large text needs it.
                 .heightIn(min = SongRowMinHeight)
-                .padding(horizontal = ListRowSide, vertical = 4.dp)
+                .padding(start = start, end = SongRowEnd, top = 4.dp, bottom = 4.dp)
                 // With no connection, a song that cannot play is drawn faint.
                 .alpha(if (faint) OutOfReachAlpha else 1f),
             contentAlignment = Alignment.CenterStart,
@@ -427,8 +451,7 @@ private fun SongLine(
     }
 }
 
-// What a song row shows: its artwork or number, title and subtitle, marks
-// and length, and what goes at its end.
+// What a song row shows, in SongRow's places.
 @Composable
 private fun SongFace(
     track: TrackEntity,
@@ -436,18 +459,12 @@ private fun SongFace(
     subtitle: String?,
     trailing: (@Composable () -> Unit)?,
     offerAdd: Boolean,
-    librarySpace: Boolean,
     selectKey: String,
     isNow: Boolean,
     ownership: Boolean = false,
     highlight: Boolean = false,
 ) {
     val sign = rowAddSign(track.id, LocalAdoptedFinds.current, offerAdd, LocalOwnedFinds.current)
-    val end: (@Composable () -> Unit)? = when (rowEnd(sign, librarySpace, hasTrailing = trailing != null)) {
-        RowEnd.AddButton -> ({ AddToLibraryButton(track, size = AddButtonSize, iconSize = AddIconSize) })
-        RowEnd.AddSpace -> ({ Spacer(Modifier.width(AddButtonSize)) })
-        RowEnd.Trailing -> trailing
-    }
     val picked = LocalSongSelection.current?.isPicked(selectKey) == true
     val playing = LocalNowPlayingId.current.playing
     Row(
@@ -476,53 +493,95 @@ private fun SongFace(
                 )
                 artwork()
             }
-            is SongLead.Number -> Box(Modifier.width(SongRowNumberWidth), contentAlignment = Alignment.CenterEnd) {
-                when {
-                    picked -> PickedMark()
-                    isNow -> NowPlayingBars(playing, Modifier.size(14.dp))
-                    else -> Text(
-                        lead.track?.toString() ?: "",
-                        style = OctoType.caption,
-                        color = OctoColors.TextMuted,
-                        textAlign = TextAlign.End,
-                    )
+            is SongLead.Number -> Row(Modifier.width(SongRowNumberLeadWidth), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(StarSlotWidth), contentAlignment = Alignment.CenterEnd) {
+                    if (highlight) {
+                        Icon(painterResource(OctoIcons.StarFilled), contentDescription = "Most popular", tint = OctoColors.Star, modifier = Modifier.size(StarSize))
+                    }
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    when {
+                        picked -> PickedMark()
+                        isNow -> NowPlayingBars(playing, Modifier.size(14.dp))
+                        else -> Text(
+                            lead.track?.toString() ?: "",
+                            style = OctoType.caption,
+                            color = OctoColors.TextMuted,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
-        if (ownership) OwnershipMark(track)
-        Column(Modifier.weight(1f)) {
-            SongTitle(
-                track.title,
-                explicit = track.explicit == true,
-                style = OctoType.bodySmall,
-                color = OctoColors.TextPrimary,
-                leading = if (highlight) {
-                    {
-                        // The album's main song, starred as Apple Music marks it.
-                        Icon(
-                            painterResource(OctoIcons.StarFilled),
-                            contentDescription = "Most popular",
-                            tint = OctoColors.Star,
-                            modifier = Modifier.padding(end = 6.dp).size(14.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
-            )
-            if (!subtitle.isNullOrEmpty()) {
-                val stacked = answersStack(LocalDensity.current.fontScale)
-                Text(if (stacked) stackedSubtitle(subtitle) else subtitle, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            // A song found online has no mark here: its artwork or add
-            // button says it. Its length may only be learned by playing it.
-            if (!ownership) SourceMark(track)
+        SongRowWords(track.title, track.explicit == true, subtitle)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SongRowStatusGap)) {
             LengthSlot(shownLengthMs(track.durationMs, LocalLearnedLengths.current[track.id]))
+            StatusPlace(track, sign, ownership)
+        }
+        trailing?.invoke()
+    }
+}
+
+// SongRow's places for a list whose songs are not library rows, such as the
+// queue or downloads: the cover, the words, the length (none for a list
+// that does not know it), the status place (`status`; a list whose songs
+// have no library status, such as the queue, passes none and has no place)
+// and the list's own end.
+@Composable
+fun SongRowPlaces(
+    artwork: String?,
+    title: String,
+    explicit: Boolean,
+    subtitle: String?,
+    lengthMs: Long?,
+    modifier: Modifier = Modifier,
+    outside: Boolean = false,
+    subtitleColor: Color = OctoColors.TextMuted,
+    status: (@Composable () -> Unit)? = null,
+    end: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = SongRowMinHeight),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SongRowGap),
+    ) {
+        Artwork(artwork, SongRowCover, shape = RoundedCornerShape(SongRowCoverCorner), outside = outside)
+        SongRowWords(title, explicit, subtitle, subtitleColor)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SongRowStatusGap)) {
+            if (lengthMs != null) LengthSlot(lengthMs)
+            if (status != null) Box(Modifier.width(SongRowStatusWidth), contentAlignment = Alignment.Center) { status() }
         }
         end?.invoke()
     }
+}
+
+// A song row's title and the line under it, taking the room the other places leave.
+@Composable
+private fun RowScope.SongRowWords(title: String, explicit: Boolean, subtitle: String?, subtitleColor: Color = OctoColors.TextMuted) {
+    Column(Modifier.weight(1f)) {
+        SongTitle(title, explicit = explicit, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
+        if (!subtitle.isNullOrEmpty()) {
+            val stacked = answersStack(LocalDensity.current.fontScale)
+            Text(if (stacked) stackedSubtitle(subtitle) else subtitle, style = OctoType.caption, color = subtitleColor, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+fun SongRowDownloadedMark() = DownloadedMark(StatusDiscSize)
+
+// A download that could not finish, in the status place: the row is not
+// left blank where the others show their arrow.
+@Composable
+fun SongRowFailedMark() {
+    Icon(
+        painterResource(OctoIcons.Error),
+        contentDescription = null,
+        tint = OctoColors.Error,
+        modifier = Modifier.size(StatusDiscSize),
+    )
 }
 
 // Shaded over a row's artwork, so a mark on it reads.

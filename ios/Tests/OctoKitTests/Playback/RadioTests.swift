@@ -100,8 +100,10 @@ import Testing
     var plenty: [RadioSong] { [seedSong] + (1...60).map { song("lib\($0)", "L\($0)") } }
     var found: [RadioSong] { (1...60).map { song("new\($0)", "S\($0)", genre: "", year: nil) } }
 
-    func kinds(_ tuning: RadioTuning = RadioTuning(), runs: Int = 200, count: Int = 30) -> [String] {
-        let seed = seedSong, library = plenty, suggested = found
+    var vouching: [RadioSong] { found + Array(plenty.dropFirst()) }
+
+    func kinds(_ tuning: RadioTuning = RadioTuning(), runs: Int = 200, count: Int = 30, outside: [RadioSong]? = nil) -> [String] {
+        let seed = seedSong, library = plenty, suggested = (outside ?? found) + Array(plenty.dropFirst())
         return (0..<runs).map { run in
             mix([seed], library, count, seed: Int32(run), suggested: suggested, tuning: tuning).map { $0.hasPrefix("new") ? "O" : "L" }.joined()
         }
@@ -162,13 +164,101 @@ import Testing
     }
 
     @Test func aShareTheOutsideSongsCannotReachEndsWithoutABlockOfLibrarySongs() {
-        let few = Array(found.prefix(35)), seed = seedSong, library = plenty
+        let few = Array(found.prefix(35)) + Array(plenty.dropFirst()), seed = seedSong, library = plenty
         let radios = (0..<200).map { run in
             mix([seed], library, 50, seed: Int32(run), suggested: few, tuning: RadioTuning(discoveryPercent: 85))
                 .map { $0.hasPrefix("new") ? "O" : "L" }.joined()
         }
         #expect(!radios.contains { $0.contains("LLL") }, "\(radios.filter { $0.contains("LLL") })")
         #expect(radios.allSatisfy { $0.filter { $0 == "O" }.count >= 33 })
+    }
+
+    @Test func outsideSongsWithBlankAlbumsKeepTheirShare() {
+        let blank = found.map { song($0.id, $0.artists[0], genre: "", year: nil, album: "") }
+        for pct in [25, 50, 75, 85] {
+            let radios = kinds(RadioTuning(discoveryPercent: pct), runs: 100, outside: blank)
+            let expected = Double(pct) / 100.0
+            #expect(((expected - 0.04)...(expected + 0.04)).contains(share(radios)), "\(pct)% \(share(radios))")
+            if pct >= 50 { #expect(!radios.contains { $0.contains("LLL") }, "\(pct)%") }
+        }
+    }
+
+    @Test func theSliderMovesTheOutsideShareInStepsAllTheWay() {
+        let blank = found.map { song($0.id, $0.artists[0], genre: "", year: nil, album: "") }
+        let shares = [0, 25, 50, 75, 100].map { share(kinds(RadioTuning(discoveryPercent: $0), runs: 60, outside: blank)) }
+        #expect(shares.first == 0)
+        #expect(shares.last == 1)
+        #expect(zip(shares, shares.dropFirst()).allSatisfy { $1 > $0 + 0.15 }, "\(shares)")
+    }
+
+    @Test func aBlankAlbumIsNoAlbum() {
+        #expect(song("s", "A", album: "").album == nil)
+        #expect(song("s", "A", album: "  ").album == nil)
+        #expect(song("s", "A", album: "al").album == "al")
+    }
+
+    @Test func aLibrarySongNoSourceVouchedForWaitsWhileOutsideSongsLast() {
+        let tagged = (1...40).map { song("tag\($0)", "T\($0)") }
+        let vouched = (1...10).map { song("v\($0)", "V\($0)", genre: "") }
+        let library = [seedSong] + tagged + vouched
+        for run in 0..<50 {
+            let picks = mix([seedSong], library, 30, seed: Int32(run), suggested: found + vouched)
+            #expect(picks.count == 30)
+            #expect(!picks.contains { $0.hasPrefix("tag") }, "\(picks)")
+            #expect(picks.filter { $0.hasPrefix("v") }.count >= 8, "\(picks)")
+        }
+    }
+
+    @Test func aVouchedLibrarySongPlaysWithoutSharingAGenre() {
+        let library = [seedSong, song("other", "B", genre: "Jazz"), song("tag", "C")]
+        #expect(mix([seedSong], library, 1, suggested: [song("other", "B", genre: "Jazz")]) == ["other"])
+    }
+
+    @Test func aRadioKeptToTheLibraryFillsFromSongsThatShareAGenre() {
+        let tagged = (1...40).map { song("tag\($0)", "T\($0)") }
+        let vouched = (1...5).map { song("v\($0)", "V\($0)") }
+        let library = [seedSong] + tagged + vouched
+        let onlyLibrary = RadioTuning(discoveryPercent: 0)
+        for run in 0..<50 {
+            let kept = mix([seedSong], library, 20, seed: Int32(run), suggested: found + vouched, tuning: onlyLibrary)
+            #expect(kept.count == 20)
+            #expect(!kept.contains { $0.hasPrefix("new") }, "\(kept)")
+            #expect(kept.filter { $0.hasPrefix("v") }.count == 5, "\(kept)")
+            let ownedOnly = mix([seedSong], library, 20, seed: Int32(run), suggested: vouched)
+            #expect(ownedOnly.count == 20)
+            #expect(ownedOnly.filter { $0.hasPrefix("v") }.count == 5, "\(ownedOnly)")
+        }
+        let early = (0..<200).reduce(0) { sum, run in
+            sum + mix([seedSong], library, 20, seed: Int32(run), suggested: found + vouched, tuning: onlyLibrary)
+                .prefix(5).filter { $0.hasPrefix("v") }.count
+        }
+        #expect(early > 600, "\(early)")
+    }
+
+    @Test func theLastPlacesFillFromSongsThatShareAGenre() {
+        let tagged = (1...40).map { song("tag\($0)", "T\($0)") }
+        let vouched = (1...3).map { song("v\($0)", "V\($0)") }
+        let library = [seedSong] + tagged + vouched
+        let picks = mix([seedSong], library, 30, suggested: Array(found.prefix(5)) + vouched)
+        #expect(picks.count == 30)
+        #expect(!picks.prefix(8).contains { $0.hasPrefix("tag") }, "\(picks)")
+    }
+
+    @Test func songsHeardLatelyWaitBehindFreshFill() {
+        let heard = (1...10).map { song("v\($0)", "V\($0)", lastPlayedAt: now - day) }
+        let tagged = (1...40).map { song("tag\($0)", "T\($0)") }
+        let library = [seedSong] + heard + tagged
+        for run in 0..<50 {
+            let picks = mix([seedSong], library, 40, seed: Int32(run), suggested: Array(found.prefix(10)) + heard,
+                            tuning: RadioTuning(discoveryPercent: 25))
+            #expect(picks.count == 40)
+            #expect(!picks.contains { $0.hasPrefix("v") }, "\(picks)")
+        }
+    }
+
+    @Test func withoutSuggestionsTheSongsThatShareAGenreMakeTheRadio() {
+        let library = [seedSong] + (1...20).map { song("tag\($0)", "T\($0)") }
+        #expect(mix([seedSong], library, 10).count == 10)
     }
 
     @Test func pacedShareFollowsWhatThereIs() {
@@ -191,7 +281,7 @@ import Testing
 
     @Test func theRunCarriesOnFromTheSongsBefore() {
         let before = [song("x1", "X1", genre: "", year: nil), song("x2", "X2", genre: "", year: nil)]
-        let seed = seedSong, library = plenty, suggested = found
+        let seed = seedSong, library = plenty, suggested = vouching
         for run in 0..<200 {
             let first = mix([seed], library, 1, seed: Int32(run), suggested: suggested, before: before)[0]
             #expect(first.hasPrefix("lib"), "\(first)")

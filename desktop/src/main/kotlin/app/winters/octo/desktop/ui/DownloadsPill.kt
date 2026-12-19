@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
@@ -101,7 +102,7 @@ fun DownloadsPill(app: AppState, backdrop: HazeState?, modifier: Modifier = Modi
             seesAll = true,
         ) {
             Row(
-                Modifier.align(Alignment.Center).padding(start = Space.M, end = if (more > 0) Space.S else Space.L),
+                Modifier.align(Alignment.Center).graphicsLayer().padding(start = Space.M, end = if (more > 0) Space.S else Space.L),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.S),
             ) {

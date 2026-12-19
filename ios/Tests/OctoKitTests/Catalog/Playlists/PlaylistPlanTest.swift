@@ -82,28 +82,82 @@ import Testing
         #expect(planLinked(server("a"), linked("a")) == nil)
     }
 
-    func listed(_ id: String, owner: String? = "winters", readonly: Bool = false) -> ServerPlaylistInfo {
-        ServerPlaylistInfo(id: id, name: id, owner: owner, readonly: readonly)
+    func listed(_ id: String, owner: String? = "winters", readonly: Bool = false, isPublic: Bool = false,
+                octoGroup: String? = nil, octoList: String? = nil, octoSmart: Bool = false, duration: Int = 0) -> ServerPlaylistInfo {
+        ServerPlaylistInfo(id: id, name: id, owner: owner, isPublic: isPublic, duration: duration, readonly: readonly,
+                           octoList: octoList, octoGroup: octoGroup, octoSmart: octoSmart)
     }
 
-    @Test func readOnlyStationsAndOtherPeoplesPlaylistsAreSkipped() {
-        let all = [listed("mine"), listed("or7", readonly: true), listed("orStation"), listed("smart", readonly: true),
-                   listed("theirs", owner: "someone"), listed("noOwner", owner: nil), listed("orchestra"),
-                   ServerPlaylistInfo(id: "og1", name: "New Releases", owner: "winters", readonly: true, octoList: "newReleases")]
-        #expect(importable(all, stationIds: ["orStation"], username: "Winters").map(\.id) == ["mine", "noOwner", "orchestra"])
+    @Test func smartAndPublicPlaylistsAreImportedWhileOctoListsStationsAndOthersPrivateAreSkipped() {
+        let all = [
+            listed("mine"),
+            listed("or7", readonly: true),
+            listed("orStation"),
+            listed("or00000000000000000001", readonly: true),
+            listed("og00000000000000000002", readonly: true),
+            listed("smart", readonly: true),
+            listed("nsp-file", owner: nil, readonly: true),
+            listed("octo-smart", readonly: true, octoSmart: true),
+            listed("theirs-private", owner: "someone"),
+            listed("theirs-public", owner: "someone", isPublic: true),
+            listed("noOwner", owner: nil),
+            listed("orchestra"),
+            listed("og1", readonly: true, octoList: "newReleases"),
+            listed("liked-list", readonly: true, octoList: "liked"),
+        ]
+        #expect(importable(all, stationIds: ["orStation", "or7"], username: "Winters").map(\.id)
+            == ["mine", "smart", "nsp-file", "octo-smart", "theirs-public", "noOwner", "orchestra"])
+    }
+
+    @Test func octoGroupMarkedListsAreNeverImportedAndDisableIdGuessing() {
+        let all = [
+            listed("mine"),
+            listed("smart-nav", readonly: true),
+            listed("octo-smart", readonly: true, octoSmart: true),
+            listed("og00000000000000000001", readonly: true, octoGroup: "genre"),
+            listed("og00000000000000000002", readonly: true, octoGroup: "liked"),
+            listed("or00000000000000000003", readonly: true, octoGroup: "station"),
+            listed("og00000000000000000004", readonly: true),
+        ]
+        #expect(importable(all, stationIds: [], username: "winters").map(\.id) == ["mine", "smart-nav", "octo-smart", "og00000000000000000004"])
+        #expect(stationSuspects(all).isEmpty)
     }
 
     @Test func onlyUnmarkedPlaylistsThatLookLikeStationsAreSuspects() {
-        #expect(stationSuspects([listed("or1", readonly: true), listed("or2"), listed("abc")]).map(\.id) == ["or2"])
+        let all = [
+            listed("or1", readonly: true),
+            listed("or2"),
+            listed("or00000000000000000001", readonly: true),
+            listed("orSmart", readonly: true, octoSmart: true),
+            listed("abc"),
+        ]
+        #expect(stationSuspects(all).map(\.id) == ["or1", "or2"])
+    }
+
+    @Test func isServerReadOnlyDistinguishesSmartPublicImportedAndFamilyLists() {
+        #expect(!isServerReadOnly(listed("mine"), username: "winters"))
+        #expect(isServerReadOnly(listed("smart", readonly: true), username: "winters"))
+        #expect(isServerReadOnly(listed("octoSmart", readonly: false, octoSmart: true), username: "winters"))
+        #expect(isServerReadOnly(listed("theirsPublic", owner: "alex", isPublic: true), username: "winters"))
+        #expect(isServerReadOnly(ServerPlaylistInfo(id: "imp", owner: "winters", readonly: true, octoImport: true), username: "winters"))
+        #expect(!isServerReadOnly(listed("fam", owner: "Family", readonly: true), username: "winters"))
     }
 
     @Test func anUnknownUserOwnsEverything() {
         #expect(importable([listed("x", owner: "someone")], stationIds: [], username: "").count == 1)
     }
 
-    @Test func theStampFollowsTimeAndCount() {
+    @Test func theStampFollowsTimeCountAndReadOnlyDuration() {
         #expect(stampOf("2026-09-26T10:00:00Z", 12) == "2026-09-26T10:00:00Z|12")
+        #expect(stampOf("2026-09-26T10:00:00Z", 12, duration: 3600) == "2026-09-26T10:00:00Z|12|3600")
         #expect(stampOf(nil, 0) == "|0")
+        #expect(changedOf("2026-09-26T10:00:00Z|12") == "2026-09-26T10:00:00Z")
+        #expect(changedOf("2026-09-26T10:00:00Z|12|3600") == "2026-09-26T10:00:00Z")
+        #expect(changedOf("|12|3600") == nil)
+        let own = ServerPlaylistInfo(id: "m", owner: "winters", songCount: 10, duration: 1200, changed: "t1")
+        let smart = ServerPlaylistInfo(id: "s", owner: "winters", songCount: 10, duration: 1200, changed: "t1", readonly: true)
+        #expect(playlistStamp(own, username: "winters") == "t1|10")
+        #expect(playlistStamp(smart, username: "winters") == "t1|10|1200")
     }
 
     func track(_ id: String, _ title: String, _ artist: String) -> LibraryTrack {
@@ -161,19 +215,26 @@ import Testing
         #expect(!playlistsStale(now, now))
     }
 
-    @Test func aFamilyPlaylistIsImportedEvenReadOnlyButNotSomeoneElses() {
-        let all = [listed("fam", owner: "Family"), listed("famRo", owner: "Family", readonly: true), listed("sam", owner: "sam"),
-                   listed("ownRo", owner: "alex", readonly: true)]
-        #expect(importable(all, stationIds: [], username: "alex").map(\.id) == ["fam", "famRo"])
+    @Test func familySmartAndPublicPlaylistsAreImportedButNotOthersPrivateOnes() {
+        let all = [
+            listed("fam", owner: "Family"),
+            listed("famRo", owner: "Family", readonly: true),
+            listed("samPrivate", owner: "sam"),
+            listed("samPublic", owner: "sam", isPublic: true),
+            listed("ownRo", owner: "alex", readonly: true),
+        ]
+        #expect(importable(all, stationIds: [], username: "alex").map(\.id) == ["fam", "famRo", "samPublic", "ownRo"])
     }
 
-    @Test func aPullOnlyPlaylistFollowsTheServerEvenWhenEdited() {
-        let here = LinkedPlaylist("local-s", "s", "s", true, "s", "t1|3", family: true, pullOnly: true)
-        #expect(planLinked(server("s"), here) == .pull(localId: "local-s", serverId: "s", stamp: "t1|3", keepName: false))
-        #expect(planLinked(server("s", stamp: "new"), here) == .pull(localId: "local-s", serverId: "s", stamp: "new", keepName: false))
+    @Test func aPullOnlyPlaylistFollowsTheServerOnStampNameOrLocalEdit() {
+        let here = LinkedPlaylist("local-s", "s", "s", true, "s", "t1|3|600", family: false, pullOnly: true)
+        #expect(planLinked(server("s", stamp: "t1|3|600"), here) == .pull(localId: "local-s", serverId: "s", stamp: "t1|3|600", keepName: false))
+        #expect(planLinked(server("s", stamp: "t1|3|750"), here) == .pull(localId: "local-s", serverId: "s", stamp: "t1|3|750", keepName: false))
         var quiet = here
         quiet.edited = false
-        #expect(planLinked(server("s"), quiet) == nil)
+        #expect(planLinked(server("s", stamp: "t1|3|600"), quiet) == nil)
+        #expect(planLinked(server("s", name: "Renamed", stamp: "t1|3|600"), quiet) == .pull(localId: "local-s", serverId: "s", stamp: "t1|3|600", keepName: false))
+        #expect(planLinked(nil, quiet) == .remove(localId: "local-s"))
     }
 
     @Test func aLostAnswerIsToldFromCounts() {
@@ -185,8 +246,11 @@ import Testing
         #expect(!familySendLanded(current: ["a", "b", "a"], after: ["a", "b", "a"], changes: remove))
     }
 
-    @Test func aNewPlaylistIsNeverMatchedToAFamilyOne() {
+    @Test func aNewPlaylistIsNeverMatchedToAFamilySmartReadOnlyOrOtherUsersOne() {
         let all = [ServerPlaylistInfo(id: "f", name: "Road trip", owner: "Family", readonly: false),
+                   ServerPlaylistInfo(id: "ro", name: "Road trip", owner: "alex", readonly: true),
+                   ServerPlaylistInfo(id: "sm", name: "Road trip", owner: "alex", readonly: true, octoSmart: true),
+                   ServerPlaylistInfo(id: "pub", name: "Road trip", owner: "sam", isPublic: true, readonly: false),
                    ServerPlaylistInfo(id: "o", name: "Road trip", owner: "alex", readonly: false),
                    ServerPlaylistInfo(id: "l", name: "Road trip", owner: "alex", readonly: false)]
         #expect(newestNamedCandidates(all, name: "Road trip", username: "alex", linked: ["l"]).map(\.id) == ["o"])

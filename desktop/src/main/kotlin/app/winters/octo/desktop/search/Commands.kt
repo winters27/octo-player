@@ -21,6 +21,7 @@ import app.winters.octo.desktop.ui.newPlaylist
 import app.winters.octo.playback.SleepState
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.ui.family.FAMILY
+import app.winters.octo.ui.imports.BRING_YOUR_MUSIC
 import app.winters.octo.ui.imports.IMPORT_SERVICE_WORDS
 import kotlinx.coroutines.launch
 import java.text.Normalizer
@@ -51,7 +52,7 @@ fun commandsFor(app: AppState): List<Command> = buildList {
     page("Library health", Page.LibraryHealth, "duplicates missing tags problems")
     if (app.connection?.isOcto == true) {
         val services = app.imports.services?.services.orEmpty().joinToString(" ") { it.name }
-        page("Import", Page.Imports, "get my music move transfer $IMPORT_SERVICE_WORDS $services tunemymusic playlists liked songs file csv txt paste list missing download")
+        page(BRING_YOUR_MUSIC, Page.Imports, "import bring get my music move transfer $IMPORT_SERVICE_WORDS $services tunemymusic playlists liked songs file csv txt paste list missing download")
     }
     page(LIVE_RADIO_NEAR, Page.LiveRadio, "live radio stations fm am local near me nearby internet stream broadcast")
     if (app.connection?.family == true) page(FAMILY, Page.Family, "family members requests devices plan approve")
@@ -74,9 +75,9 @@ fun commandsFor(app: AppState): List<Command> = buildList {
     val song = state.current?.song
     val player = "Player"
     if (song != null) {
-        add(Command(if (state.playing) "Pause" else "Play", player, "resume toggle") { app.player.togglePlay() })
-        add(Command("Next song", player, "skip") { app.player.next() })
-        add(Command("Previous song", player, "back") { app.player.previous() })
+        add(Command(if (state.playing) "Pause" else "Play", player, "resume toggle") { app.controls.togglePlay() })
+        add(Command("Next song", player, "skip") { app.controls.next() })
+        add(Command("Previous song", player, "back") { app.controls.previous() })
         add(Command(if (state.stopAfterCurrent) "Keep playing after this song" else "Stop after this song", player, "end") { app.player.setStopAfterCurrent(!state.stopAfterCurrent) })
         song.albumId?.takeIf(String::isNotBlank)?.let { id -> add(Command("Go to the album playing", go, "current song") { app.navigator.go(Page.Album(id)) }) }
         song.artistId?.takeIf(String::isNotBlank)?.let { id -> add(Command("Go to the artist playing", go, "current song") { app.navigator.go(Page.Artist(id, song.artist.orEmpty())) }) }

@@ -17,8 +17,16 @@ struct AlbumView: View {
     @Environment(Router.self) private var router
     @State private var shown: LibraryAlbum?
     @State private var tracks: [LibraryTrack] = []
-    /// The server's listing with songs found online in their places, when it lists any.
-    @State private var whole: [LibraryTrack]?
+    /// The server's listing for the album in view, once asked: songs found online join the
+    /// library's in their places.
+    @State private var serverSongs: [LibraryTrack] = []
+    /// Which album and server `serverSongs` belongs to, so a new album or server starts clear.
+    @State private var serverKey = ""
+    /// Bumped when a downloaded find arrives so the server listing is asked again.
+    @State private var serverRound = 0
+    /// Which `album.id` has finished `library.resolveAlbum`, so the online fallback waits for it.
+    @State private var resolvedAlbumId: String?
+    @State private var arrivalTask: Task<Void, Never>?
     @State private var more: [LibraryAlbum] = []
     @State private var highlight: String?
     @State private var onlyMine = false
@@ -30,10 +38,28 @@ struct AlbumView: View {
     @State private var coverShown = false
     /// The album on the server in use that most of the page's songs come from.
     @State private var serverAlbum: String?
+    /// How the server's fill-in of the songs the library lacks stands, for the album in view and
+    /// for an album the library does not hold.
+    @State private var fillIn: AlbumFillInPhase = .settled
+    @State private var onlineFillIn: AlbumFillInPhase = .settled
+    /// Whether the fill-in line has shown on this visit, so its space stays and nothing below it
+    /// moves when it goes.
+    @State private var fillInShown = false
+    @Environment(Player.self) private var player
     @Environment(\.tabWake) private var tabWake
     @Environment(\.shellAwake) private var fallbackAwake
 
     private var awake: Bool { tabWake?.awake ?? fallbackAwake }
+
+    private var currentServerKey: String { "\(shown?.id ?? "")|\(session.activeId ?? "")" }
+
+    /// The server's listing with songs found online in their places, when it lists any.
+    private var whole: [LibraryTrack]? {
+        guard !serverKey.isEmpty, serverKey == currentServerKey, serverSongs.contains(where: \.isFound) else { return nil }
+        var adoptions: [String: String] = [:]
+        for (serverId, trackId) in downloads.adoptions ?? [:] { adoptions[findId(serverId)] = trackId }
+        return wholeAlbum(tracks, server: serverSongs, adoptions: adoptions)
+    }
 
     /// The songs the page lists: the whole album with its finds, unless only the library's are
     /// wanted.
@@ -50,6 +76,16 @@ struct AlbumView: View {
 
     private var finds: [LibraryTrack] { (whole ?? []).filter(\.isFound) }
 
+    /// The fill-in's line, unless songs found online are left out here anyway.
+    private var fillInLine: String? { onlyMine || libraryOnly ? nil : albumFillInLine(fillIn) }
+
+    /// The places held among the rows for songs still being found, by row.
+    private func heldPlaces(_ list: [LibraryTrack], album: LibraryAlbum) -> SlotPlaces? {
+        guard fillIn == .finding, !onlyMine, !libraryOnly else { return nil }
+        let places = slotPlaces(albumSlots(list, listed: album.songCount, disc: \.discNo, track: \.trackNo), disc: \.discNo)
+        return places.isEmpty ? nil : places
+    }
+
     var body: some View {
         LibraryList {
             if let shown {
@@ -62,25 +98,29 @@ struct AlbumView: View {
                     .padding(.top, 16)
                 }
             } else if let online {
-                OnlineAlbum(album: online)
+                OnlineAlbum(album: online, fillIn: libraryOnly ? .settled : onlineFillIn)
             }
         }
         .barClearance()
         .inlineTitle(shown?.title ?? online?.name ?? album.name)
         .pageArtwork(.album(album), shown.flatMap { coverRef(of: $0.artwork) } ?? album.coverArt)
-        .backStopsPicking()
         .selectableSongs(state.pickables(listed), tracks: listed)
         .libraryRefreshable {}
         .task(id: "\(album.id)|\(library.stamp(.library, .ratings, .finds))") { await read() }
+        .task(id: "\(shown?.id ?? "")|\(library.stamp(.library))|\(session.activeId ?? "")|\(serverRound)") { await askServer() }
+        .task(id: "\(album.id)|\(resolvedAlbumId == album.id && shown == nil)|\(session.activeId ?? "")") { await askOnline() }
         .task(id: "\(shown?.id ?? "")|\(state.canShare)") { await lookUpShareAlbum() }
         .task(id: loopAlbumId) { _ = await animated.want(loopAlbumId) }
         .onChange(of: downloads.arrived) { _, _ in
             guard !finds.isEmpty else { return }
-            Task {
+            arrivalTask?.cancel()
+            arrivalTask = Task {
                 try? await Task.sleep(for: .milliseconds(1_500))
-                await read()
+                guard !Task.isCancelled else { return }
+                serverRound += 1
             }
         }
+        .onDisappear { arrivalTask?.cancel() }
     }
 
     /// Finds the server album most of the page's songs came from; "Share" is hidden while it
@@ -94,15 +134,24 @@ struct AlbumView: View {
 
     private func read() async {
         guard let found = await library.resolveAlbum(album.id) else {
+            guard !Task.isCancelled else { return }
             shown = nil
-            if online == nil, let client = session.client, let full = try? await client.album(album.id) {
-                animated.note(full.id, full.animatedArt)
-                online = full
-            }
+            serverSongs = []
+            serverKey = ""
+            if online?.id != album.id { online = nil }
+            resolvedAlbumId = album.id
             return
         }
+        let loadedTracks = await library.albumTracks(found.id)
+        guard !Task.isCancelled else { return }
+        if shown?.id != found.id {
+            serverSongs = []
+            serverKey = ""
+        }
+        tracks = loadedTracks
         shown = found
-        tracks = await library.albumTracks(found.id)
+        online = nil
+        resolvedAlbumId = album.id
         serverAlbum = await state.data.controls.shareableAlbumId(found.id)
         more = await library.artistAlbums(found.artistId)
             .filter { $0.id != found.id }
@@ -110,17 +159,85 @@ struct AlbumView: View {
                 let ya = a.year ?? 0, yb = b.year ?? 0
                 return ya != yb ? ya > yb : a.sortKey < b.sortKey
             }
-        // The album as Octo lists it now, found from its songs' copies there: the songs it marks as
-        // outside the library join the library's in the server's order.
-        if let listing = try? await state.data.discovery.libraryAlbum(tracks.map(\.id)) {
-            let server = outsideAlbumSongs(listing.sent, listing.resolved)
-            var adoptions: [String: String] = [:]
-            for (serverId, trackId) in downloads.adoptions ?? [:] { adoptions[findId(serverId)] = trackId }
-            whole = server.contains(where: \.isFound) ? wholeAlbum(tracks, server: server, adoptions: adoptions) : nil
-        } else {
-            whole = nil
-        }
         highlight = await mainSong(found)
+    }
+
+    /// Asks the signed-in server for an album the local library does not hold yet and, while the
+    /// server is still finding the songs it lacks, asks again on the widening fill-in schedule.
+    private func askOnline() async {
+        guard resolvedAlbumId == album.id, shown == nil, let client = session.client else { return }
+        let targetId = album.id
+        let targetServer = session.activeId
+        if online?.id != targetId {
+            online = nil
+            onlineFillIn = .settled
+        }
+        guard online == nil || online?.octoFillInPending == true else { return }
+        func stillAsked() -> Bool {
+            !Task.isCancelled && resolvedAlbumId == targetId && shown == nil && session.activeId == targetServer
+                && (online?.id == nil || online?.id == targetId)
+        }
+        await pollAlbumFillIn(
+            pending: \.octoFillInPending,
+            ask: { try? await client.album(targetId) },
+            show: { full in
+                guard stillAsked() else { return }
+                animated.note(full.id, full.animatedArt)
+                online = full
+            },
+            phase: { phase in
+                guard stillAsked() else { return }
+                onlineFillIn = phase
+            }
+        )
+    }
+
+    /// Asks the signed-in Octo server for this album's listing and, while the server is still
+    /// finding the songs the library lacks, asks again on the widening fill-in schedule. Kept in
+    /// its own task so `.finds` updates from storing resolved finds never re-trigger polling. Songs
+    /// that arrive while the queue still plays what the page showed join it.
+    private func askServer() async {
+        guard let found = shown else { return }
+        let key = "\(found.id)|\(session.activeId ?? "")"
+        if key != serverKey {
+            serverSongs = []
+            serverKey = key
+            fillIn = .settled
+            fillInShown = false
+        }
+        let trackIds = await library.albumTracks(found.id).map(\.id)
+        guard !Task.isCancelled, asksAlbumFillIn(librarySongs: trackIds.count) else { return }
+        await pollAlbumFillIn(
+            pending: \.pending,
+            ask: { try? await state.data.discovery.libraryAlbum(trackIds) },
+            show: { listing in
+                guard serverKey == key, currentServerKey == key else { return }
+                let before = listed.map(\.id)
+                serverSongs = outsideAlbumSongs(listing.sent, listing.resolved)
+                let now = listed
+                if now.map(\.id) != before, !onlyMine, !libraryOnly { topUpQueue(shown: before, album: now) }
+            },
+            phase: { phase in
+                guard serverKey == key, currentServerKey == key else { return }
+                fillIn = phase
+                if phase == .finding { fillInShown = true }
+            }
+        )
+    }
+
+    /// Songs that arrived while the queue still plays what the page showed (`shown`, by id) join it
+    /// as the album's own: in album order after the album song before each, or shuffled among the
+    /// songs still to come.
+    private func topUpQueue(shown: [String], album: [LibraryTrack]) {
+        guard let current = player.currentItem, case .played = current.source else { return }
+        let queue = player.engine.queue
+        let queued = queue.trackIds
+        guard stillPlayingFromAlbum(shown: shown, queued: queued, current: current.trackId) else { return }
+        let upcoming = queue.upcoming().compactMap { queue.items.indices.contains($0) ? queue.items[$0].trackId : nil }
+        let runs = albumQueueTopUp(album, id: \.id, queued: Set(queued), current: current.trackId, upcoming: upcoming, shuffled: queue.shuffle)
+        for run in runs {
+            player.insertFromList(run.songs.map(\.queueSong), after: run.after, source: current.source)
+        }
     }
 
     /// The album's main song: of its songs, the one that comes first in the artist's top songs on
@@ -187,6 +304,7 @@ struct AlbumView: View {
             .padding(.top, 4)
             FactsLine(facts: fullDetails(album))
                 .padding(.top, 6)
+            if fillInShown && (fillInLine != nil || finds.isEmpty) { FillInLineView(line: fillInLine) }
             HStack(spacing: 8) {
                 PlayShuffle(enabled: !listed.isEmpty) {
                     actions.play(listed, source: album.title)
@@ -233,15 +351,17 @@ struct AlbumView: View {
         if !serverOnly.isEmpty {
             let held = serverOnly.filter { state.kept($0.id) != nil }.count
             let done = serverOnly.filter { state.kept($0.id)?.status == .done }.count
+            let failed = serverOnly.filter { state.kept($0.id)?.status == .failed }.map(\.id)
+            let retries = albumDownloadRetries(songs: serverOnly.count, held: held, done: done, failed: failed.count)
             // The page's songs outside the library, as its library note counts them.
             let outside = finds.isEmpty ? 0 : max(0, (whole ?? tracks).count - tracks.count)
             Button {
-                state.offline.download(serverOnly.map(\.id))
+                if retries { state.offline.retry(failed) } else { state.offline.download(serverOnly.map(\.id)) }
             } label: {
-                Label(albumDownloadLabel(songs: serverOnly.count, held: held, done: done, outside: outside),
-                      systemImage: (held < serverOnly.count ? OctoIcon.download : (done < serverOnly.count ? .downloading : .downloaded)).symbol)
+                Label(albumDownloadLabel(songs: serverOnly.count, held: held, done: done, outside: outside, failed: failed.count),
+                      systemImage: (retries || held < serverOnly.count ? OctoIcon.download : (done < serverOnly.count ? .downloading : .downloaded)).symbol)
             }
-            .disabled(held >= serverOnly.count)
+            .disabled(!retries && held >= serverOnly.count)
         }
         if !finds.isEmpty {
             addMissing
@@ -289,7 +409,8 @@ struct AlbumView: View {
         let list = listed
         let discs = discGroups(list)
         let numbered = hasTrackNumbers(list.map(\.trackNo))
-        ForEach(Array(discs.enumerated()), id: \.offset) { _, disc in
+        let places = heldPlaces(list, album: album)
+        ForEach(discs, id: \.number) { disc in
             if discs.count > 1 {
                 Text("Disc \(disc.number)")
                     .font(.system(size: 12, weight: .bold))
@@ -298,24 +419,38 @@ struct AlbumView: View {
                     .padding(.top, 16)
                     .padding(.bottom, 4)
             }
-            ForEach(disc.positions, id: \.self) { position in
-                let track = list[position]
+            ForEach(disc.items) { item in
+                let track = item.track
+                ForEach(places?.before[item.position] ?? [], id: \.self) { FillInSlotRow(track: $0) }
                 TrackRow(track: track, lead: numbered ? .number(track.trackNo) : .artwork, subtitle: track.artist == album.artist ? "" : track.artist,
                          context: SongMenuContext(albumId: album.id), ownership: mixed, highlighted: track.id == highlight) {
-                    actions.play(list, from: position, source: album.title)
+                    actions.play(list, from: item.position, source: album.title)
                 }
+                ForEach(places?.after[item.position] ?? [], id: \.self) { FillInSlotRow(track: $0) }
             }
         }
     }
 
+    private struct IndexedAlbumTrack: Identifiable {
+        let id: String
+        let position: Int
+        let track: LibraryTrack
+    }
+
     /// Songs by disc (no disc number counts as disc 1), discs in the order they first appear.
-    private func discGroups(_ list: [LibraryTrack]) -> [(number: Int, positions: [Int])] {
+    /// Row keys stay stable by track id (with an occurrence suffix if duplicates exist) so tracks
+    /// joining ahead do not shift existing rows' identity.
+    private func discGroups(_ list: [LibraryTrack]) -> [(number: Int, items: [IndexedAlbumTrack])] {
         var order: [Int] = []
-        var groups: [Int: [Int]] = [:]
+        var groups: [Int: [IndexedAlbumTrack]] = [:]
+        var seen: [String: Int] = [:]
         for (position, track) in list.enumerated() {
             let disc = track.discNo ?? 1
+            let occurrence = seen[track.id, default: 0]
+            seen[track.id] = occurrence + 1
+            let key = occurrence == 0 ? track.id : "\(track.id)#\(occurrence)"
             if groups[disc] == nil { order.append(disc) }
-            groups[disc, default: []].append(position)
+            groups[disc, default: []].append(IndexedAlbumTrack(id: key, position: position, track: track))
         }
         return order.map { ($0, groups[$0] ?? []) }
     }
@@ -332,16 +467,90 @@ enum TopSongsKept {
     }
 }
 
-/// An album the library does not hold, as the server lists it.
+/// The fill-in's quiet line under an album's details, read out when it changes. With no line (the
+/// songs came) it keeps its space, so nothing below it moves, unless the library note under the
+/// details has taken that space.
+private struct FillInLineView: View {
+    let line: String?
+
+    var body: some View {
+        Text(line ?? " ")
+            .font(.octoCaption)
+            .foregroundStyle(OctoColor.textMuted)
+            .multilineTextAlignment(.center)
+            .opacity(line == nil ? 0 : 1)
+            .accessibilityHidden(line == nil)
+            .padding(.top, 4)
+            .onChange(of: line) { _, now in
+                if let now { AccessibilityNotification.Announcement(now).post() }
+            }
+    }
+}
+
+/// The place held for a song still being found: its track number and the faint, slowly breathing
+/// bar of a title, the height of a song row. Not a song, so nothing to tap; VoiceOver says which
+/// track it holds.
+private struct FillInSlotRow: View {
+    let track: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dim = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(String(track))
+                .font(.octoCaption.monospacedDigit())
+                .foregroundStyle(OctoColor.textMuted)
+                .frame(width: 28, alignment: .trailing)
+            Capsule().fill(OctoInkColor.quaternary).frame(width: [150, 118, 170, 132][track % 4], height: 11)
+            Spacer(minLength: 0)
+        }
+        .opacity(dim ? 0.45 : 1)
+        .padding(.horizontal, ListRow.side)
+        .padding(.vertical, 4)
+        .frame(minHeight: 56)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(albumFillInSlotSpoken(track))
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+        }
+    }
+}
+
+/// An album the library does not hold, as the server lists it, with the fill-in's line and the
+/// places held for songs still being found.
 private struct OnlineAlbum: View {
     let album: Album
+    var fillIn: AlbumFillInPhase = .settled
     @Environment(Player.self) private var player
     @Environment(\.tabWake) private var tabWake
     @Environment(\.shellAwake) private var fallbackAwake
     @State private var animated = AnimatedArtStore.shared
     @State private var coverShown = false
+    @State private var lineShown = false
 
     private var awake: Bool { tabWake?.awake ?? fallbackAwake }
+
+    private var heldPlaces: SlotPlaces? {
+        guard fillIn == .finding else { return nil }
+        let places = slotPlaces(albumSlots(album.song, listed: album.songCount, disc: \.discNumber, track: \.track), disc: \.discNumber)
+        return places.isEmpty ? nil : places
+    }
+
+    private struct IndexedOnlineSong: Identifiable {
+        let id: String
+        let position: Int
+        let song: Song
+    }
+
+    private var indexedSongs: [IndexedOnlineSong] {
+        var seen: [String: Int] = [:]
+        return album.song.enumerated().map { position, song in
+            let occurrence = seen[song.id, default: 0]
+            seen[song.id] = occurrence + 1
+            return IndexedOnlineSong(id: "\(song.id)#\(occurrence)", position: position, song: song)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -356,14 +565,21 @@ private struct OnlineAlbum: View {
                 .octoShadow(0.35, radius: 10, y: 4)
             Text(album.name).font(.octoTitle).multilineTextAlignment(.center).bigTitle().padding(.top, 20)
             Text(album.byline).font(.octoBody).foregroundStyle(OctoColor.textSecondary).padding(.top, 4)
+            if lineShown { FillInLineView(line: albumFillInLine(fillIn)) }
             PlayButtons(songs: album.song).padding(.top, 14)
         }
         .padding(.horizontal, 20)
         .padding(.top, detailTopGap)
         .padding(.bottom, 12)
-        ForEach(Array(album.song.enumerated()), id: \.offset) { position, song in
-            SongRow(song: song, list: album.song, position: position, showsCover: false, number: song.track ?? position + 1,
-                    subtitle: song.byline == album.byline ? "" : song.byline, offersAdd: true, addSpace: true)
+        .onChange(of: fillIn, initial: true) { _, now in
+            if now == .finding { lineShown = true }
+        }
+        let places = heldPlaces
+        ForEach(indexedSongs) { item in
+            ForEach(places?.before[item.position] ?? [], id: \.self) { FillInSlotRow(track: $0) }
+            SongRow(song: item.song, list: album.song, position: item.position, showsCover: false, number: item.song.track ?? item.position + 1,
+                    subtitle: item.song.byline == album.byline ? "" : item.song.byline, offersAdd: true)
+            ForEach(places?.after[item.position] ?? [], id: \.self) { FillInSlotRow(track: $0) }
         }
     }
 }
@@ -402,8 +618,12 @@ struct ArtistView: View {
     @State private var sights = AlbumSights<ReleaseGroup>()
     @State private var width: CGFloat = 390
     @State private var screenBottom: CGFloat = 852
+    @Environment(\.duoFold) private var fold
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
+    private var columns: [GridItem] {
+        let count = AdaptiveGrid.layout(containerWidth: Double(width), fold: fold).columns
+        return Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: count)
+    }
 
     var body: some View {
         let order = state.order(.artistAlbums)
@@ -577,7 +797,7 @@ struct ArtistView: View {
         ForEach(Array(top.enumerated()), id: \.element.id) { position, track in
             TrackRow(track: track,
                      subtitle: rowAlbum(title: track.title, album: track.album, find: track.isFound),
-                     context: SongMenuContext(artistId: artist?.id), offersAdd: offersAdd, addSpace: offersAdd) {
+                     context: SongMenuContext(artistId: artist?.id), offersAdd: offersAdd) {
                 actions.play(top, from: position, source: artistName)
             }
         }
@@ -608,8 +828,9 @@ struct ArtistView: View {
     private var outsideShelves: some View {
         let shown: [(group: ReleaseGroup, items: [OctoKit.OnlineAlbum])] =
             AppSettings.shared.player.libraryOnly(session.outsideMusic) ? [] : (outside?.shelves ?? [])
-        let count: Int = max(1, Int((width - 40 + 14) / (150 + 14)))
-        let cell: CGFloat = (width - 40 - 14 * CGFloat(count - 1)) / CGFloat(count)
+        let grid = AdaptiveGrid.layout(containerWidth: Double(width), fold: fold)
+        let count: Int = grid.columns
+        let cell: CGFloat = CGFloat(grid.cellWidth)
         ForEach(shown, id: \.group) { shelf in
             outsideShelf(shelf.group, shelf.items, count: count, cell: cell)
         }
@@ -677,6 +898,7 @@ struct ArtistView: View {
                 }
                 .padding(.horizontal, 20)
             }
+            .clipped()
             .scrollIndicators(.hidden)
         }
     }
@@ -776,7 +998,10 @@ struct PlaylistsView: View {
         .inlineTitle("Playlists")
         .barClearance()
         .libraryRefreshable {}
-        .task { sync.syncAgain() }
+        .task {
+            sync.syncAgain()
+            state.data.playlists.freshen()
+        }
         .task(id: library.stamp(.playlists, .library)) {
             let all = await library.playlists()
             var ids: [String: String] = [:]
@@ -963,7 +1188,7 @@ struct ServerListPage: View {
                         MutedNote(hiddenNote ?? "Nothing is lined up on \(playlist.name) right now.", vertical: 20)
                     }
                     ForEach(Array(songs.enumerated()), id: \.element.id) { position, song in
-                        SongRow(song: song, list: songs, position: position, offersAdd: true, addSpace: true, tap: {
+                        SongRow(song: song, list: songs, position: position, offersAdd: true, tap: {
                             play(songs, from: position)
                         })
                     }
@@ -1045,8 +1270,11 @@ struct PlaylistPage: View {
 
     private var reordering: Bool { editMode.isEditing }
 
-    /// Whether songs can be taken out here: not from a family playlist unless the listener is known not to hear only clean songs.
-    private func takesOut(_ playlist: PlaylistSummary) -> Bool { (!playlist.family || playlist.familyMayRemove) && !playlist.octoImport }
+    /// Whether songs can be taken out here: not from a read-only server playlist, an imported copy,
+    /// or a family playlist unless the listener may remove songs.
+    private func takesOut(_ playlist: PlaylistSummary) -> Bool {
+        (!playlist.family || playlist.familyMayRemove) && !playlist.octoImport && !playlist.serverReadOnly
+    }
 
     var body: some View {
         LibraryList {
@@ -1057,7 +1285,10 @@ struct PlaylistPage: View {
                     MutedNote(hiddenNote, vertical: 10)
                 }
                 if read, rows.isEmpty {
-                    MutedNote(hiddenNote ?? "This playlist is empty. Long press any song and choose Add to playlist.", vertical: 20)
+                    let emptyText = ShortcutPlaylistAccess.canAdd(summary)
+                        ? "This playlist is empty. Long press any song and choose Add to playlist."
+                        : OctoStrings.t("playlist.empty")
+                    MutedNote(hiddenNote ?? emptyText, vertical: 20)
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.itemId) { position, row in
                     playlistRow(position, row, summary)
@@ -1069,12 +1300,18 @@ struct PlaylistPage: View {
         .environment(\.editMode, $editMode)
         .barClearance()
         .inlineTitle(summary?.name ?? "")
-        .backAction(reordering ? { editMode = .inactive } : nil)
-        .backStopsPicking()
+        .toolbar {
+            if reordering {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(OctoStrings.t("action.done")) { withAnimation { editMode = .inactive } }
+                }
+            }
+        }
         .selectableSongs(state.pickables(rows), tracks: rows.map(\.track), onRemove: summary.map(takesOut) == true ? { picked in
             guard let summary else { return }
             actions.remove(picked.compactMap { Int64($0.key) }, from: summary)
         } : nil)
+        .task(id: id) { state.data.playlists.freshen() }
         .task(id: "\(id)|\(library.stamp(.playlists, .library))") { await readPage() }
     }
 
@@ -1107,10 +1344,12 @@ struct PlaylistPage: View {
                     .foregroundStyle(OctoColor.textMuted)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if rows.count > 1 && !playlist.family && !playlist.octoImport { ReorderButton(editMode: $editMode) }
+                if rows.count > 1 && !playlist.family && !playlist.octoImport && !playlist.serverReadOnly { ReorderButton(editMode: $editMode) }
                 Menu {
                     KeepDownloadedToggle(tracks: tracks, playlistId: playlist.id)
-                    PlaylistOptionsItems(playlist: playlist, serverOnly: tracks.contains { !$0.onPhone && !$0.isFound }) { dismiss() }
+                    PlaylistOptionsItems(playlist: playlist,
+                                         serverOnly: offersDownload(kept: keptDownloaded(offline, playlistId: playlist.id),
+                                                                    keepCounts(offline, tracks: tracks))) { dismiss() }
                 } label: {
                     QuietActionLabel(icon: .more, text: "More")
                 }
@@ -1134,10 +1373,10 @@ struct PlaylistPage: View {
             track: row.track,
             context: SongMenuContext(playlistId: playlist.id, playlistItemId: takesOut(playlist) ? row.itemId : nil, selectKey: String(row.itemId)),
             selectKey: String(row.itemId),
-            swipe: reordering || !takesOut(playlist) ? .none : .remove {
+            swipe: reordering ? .none : (takesOut(playlist) ? .remove {
                 rows.removeAll { $0.itemId == row.itemId }
                 actions.remove([row.itemId], from: playlist)
-            }
+            } : .queue)
         ) {
             actions.play(rows.map(\.track), from: position, source: playlist.name)
         }

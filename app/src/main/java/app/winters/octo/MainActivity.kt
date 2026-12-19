@@ -5,6 +5,8 @@ import app.winters.octo.family.ClipReads
 import app.winters.octo.family.FamilyOpen
 import app.winters.octo.family.FamilyNotifier
 import app.winters.octo.family.FamilyHub
+import app.winters.octo.i18n.LanguageStore
+import app.winters.octo.theme.AppLook
 import app.winters.octo.theme.LAUNCH_PAGE
 import app.winters.octo.theme.ThemeApplier
 import app.winters.octo.theme.ThemeRoot
@@ -12,6 +14,7 @@ import app.winters.octo.theme.ThemeStore
 import app.winters.octo.theme.activeTheme
 import app.winters.octo.theme.barStyleFor
 import app.winters.octo.theme.base
+import app.winters.octo.theme.materialPageColor
 import app.winters.octo.ui.imports.ImportInbox
 import app.winters.octo.ui.imports.fromHistory
 import app.winters.octo.ui.imports.sharedImport
@@ -57,6 +60,7 @@ import app.winters.octo.ui.nav.MainShell
 import app.winters.octo.widget.EXTRA_OPEN_PLAYER
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
@@ -76,12 +80,15 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var imports: ImportInbox
     // The theme showing, kept where the first frame can read it.
     @Inject lateinit var themes: ThemeStore
+    // The app language, kept synchronously so the first frame renders in the chosen language.
+    @Inject lateinit var languages: LanguageStore
     // Whether the library can open, and the space an upgrade still needs.
     @Inject lateinit var upgradeGuard: UpgradeGuard
     // Play counts that could not be brought up to date try again on return.
     @Inject lateinit var totals: PlayTotals
     // Songs found online whose version changed on the server, read on return.
     @Inject lateinit var versionFeed: app.winters.octo.playback.StreamVersionFeed
+    @Inject lateinit var connect: app.winters.octo.connect.AndroidConnect
 
     // Counts up each time a home screen widget asks for the full player.
     private var openPlayer by mutableIntStateOf(0)
@@ -92,18 +99,29 @@ class MainActivity : ComponentActivity() {
         val firstScreen = !app.screenCreated
         app.screenCreated = true
         val settings = themes.settings.value
-        // The window behind the first frame is the page of the theme showing,
-        // so nothing flashes before the first frame is drawn.
+        val look = themes.look.value
+        // The window behind the first frame is the page of the theme or
+        // wallpaper look showing, so nothing flashes before the first frame.
         val deviceDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val theme = activeTheme(settings, deviceDark)
-        val page = theme.base.page
+        val material = look == AppLook.Material && AppLook.materialOffered
+        val page = if (material) {
+            materialPageColor(this, themes.materialColor.value, themes.seen.art, deviceDark)
+        } else {
+            theme.base.page
+        }
+        val light = if (material) !deviceDark else theme.light
         window.setBackgroundDrawable(ColorDrawable(page))
         // The bars match that page from the first frame too; the root keeps
         // them in step from then on.
-        val (status, navigation) = barStyleFor(theme.light, theme.light)
+        val (status, navigation) = barStyleFor(light, light)
         enableEdgeToEdge(status, navigation)
-        ThemeApplier.applySplash(this, settings)
-        lifecycleScope.launch { themes.settings.collect { ThemeApplier.applySplash(this@MainActivity, it) } }
+        ThemeApplier.applySplash(this, settings, look)
+        lifecycleScope.launch {
+            combine(themes.settings, themes.look, ::Pair).collect { (nextSettings, nextLook) ->
+                ThemeApplier.applySplash(this@MainActivity, nextSettings, nextLook)
+            }
+        }
         // Android 12 shows its own launch screen; when the theme's page is not
         // Octo's it fades out over the page instead of cutting to it.
         if (Build.VERSION.SDK_INT in Build.VERSION_CODES.S until Build.VERSION_CODES.TIRAMISU && page != LAUNCH_PAGE) {
@@ -113,7 +131,7 @@ class MainActivity : ComponentActivity() {
         }
         // The app opens on the library; servers are an optional add-on.
         setContent {
-            ThemeRoot(themes, launchFade = firstScreen || savedInstanceState == null) {
+            ThemeRoot(themes, launchFade = firstScreen || savedInstanceState == null, languages = languages) {
                 when (val state = upgradeGuard.state.collectAsState().value) {
                     is UpgradeState.NeedsSpace -> {
                         var checking by remember { mutableStateOf(false) }
@@ -207,20 +225,30 @@ class MainActivity : ComponentActivity() {
 
     // While casting, the volume buttons turn the TV or speaker up and down.
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (isVolumeKey(keyCode) && remoteTakesVolume()) {
+            connect.volumeKey(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+            return true
+        }
         if (isVolumeKey(keyCode) && playback.stepDeviceVolume(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP)) return true
         return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (isVolumeKey(keyCode) && playback.now.value.casting) return true
+        if (isVolumeKey(keyCode) && (remoteTakesVolume() || playback.now.value.casting)) return true
         return super.onKeyUp(keyCode, event)
     }
 
     private fun isVolumeKey(keyCode: Int) = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
 
+    private fun remoteTakesVolume(): Boolean {
+        val calm = getSystemService(android.media.AudioManager::class.java)?.mode == android.media.AudioManager.MODE_NORMAL
+        return calm && connect.routesControls && connect.takesVolumeKeys()
+    }
+
     override fun onStart() {
         super.onStart()
         playback.connect()
+        connect.foreground(true)
         // A queue left on another device may be waiting on the server.
         queueSync.check()
         sessions.refreshExtensions()
@@ -228,9 +256,15 @@ class MainActivity : ComponentActivity() {
         versionFeed.foreground()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        languages.onConfigurationChanged(newConfig)
+    }
+
     // The first time Octo is in front in this process, for the memory log.
     override fun onResume() {
         super.onResume()
+        languages.syncFromPlatformLocale()
         DiagnosticsLog.mark(PHASE_ACTIVE)
     }
 
@@ -240,6 +274,7 @@ class MainActivity : ComponentActivity() {
         // unless music is playing.
         if (!isChangingConfigurations) updates.leaving(playing = playback.now.value.isPlaying)
         playback.release()
+        connect.foreground(false)
         super.onStop()
     }
 }

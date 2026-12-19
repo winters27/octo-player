@@ -117,6 +117,10 @@ import Testing
         #expect(albumDownloadLabel(songs: 3, held: 3, done: 1, outside: 9) == "Downloading")
         #expect(albumDownloadLabel(songs: 1, held: 1, done: 1, outside: 29) == "1 song downloaded")
         #expect(albumDownloadLabel(songs: 3, held: 3, done: 3, outside: 9) == "3 songs downloaded")
+        // A song the server could not send is offered again once the rest is done.
+        #expect(albumDownloadLabel(songs: 3, held: 3, done: 2, failed: 1) == "Try 1 song again")
+        #expect(albumDownloadLabel(songs: 3, held: 3, done: 1, outside: 9, failed: 2) == "Try 2 songs again")
+        #expect(albumDownloadLabel(songs: 10, held: 10, done: 7, failed: 1) == "Downloading")
         #expect(albumLibraryNote(inLibrary: 3, songs: 10) == "3 of 10 in your library")
         #expect(albumLibraryNote(inLibrary: 10, songs: 10) == nil)
         #expect(addMissingLabel(missing: 1) == "Add the missing song")
@@ -142,9 +146,78 @@ import Testing
         #expect(downloadDetail(.done, progress: 1, sizeBytes: 1024, reasons: ["liked"], playlistNames: [:]) == "1 KB · Kept with Liked songs")
         #expect(keptBy(["playlist:p1"], playlistNames: ["p1": "Road trip"]) == "Kept with Road trip")
         #expect(keptBy(["playlist:gone"], playlistNames: [:]) == "Kept with a playlist")
-        #expect(keptSummary(serverOnly: 0, done: 0) == "Every song is already on this phone")
-        #expect(keptSummary(serverOnly: 5, done: 5) == "All 5 downloaded")
-        #expect(keptSummary(serverOnly: 5, done: 2) == "2 of 5 downloaded")
+        #expect(keptBy(["playlist:p1", "playlist:p2"], playlistNames: ["p1": "Road trip", "p2": "Gym"]) == "Kept with Gym and Road trip")
+        #expect(keptBy(["playlist:p1", "playlist:p2", "playlist:p3"], playlistNames: ["p1": "Road trip", "p2": "Gym", "p3": "Chill"]) == "Kept with Chill and 2 other playlists")
+        #expect(keptBy(["playlist:gone", "playlist:p1"], playlistNames: ["p1": "Road trip"]) == "Kept with Road trip and 1 other playlist")
+        #expect(keptBy(["playlist:g1", "playlist:g2"], playlistNames: [:]) == "Kept with 2 playlists")
+        #expect(keptBy(["playlist:p1", "playlist:p2"], playlistNames: ["p1": "Gym", "p2": "Gym"]) == "Kept with Gym and 1 other playlist")
+        #expect(keptBy(["liked", "playlist:p1"], playlistNames: ["p1": "Gym"]) == "Kept with Liked songs and Gym")
+        #expect(keptBy(["liked", "playlist:gone"], playlistNames: [:]) == "Kept with Liked songs and a playlist")
+        #expect(keptBy(["liked", "playlist:p1", "playlist:p2"], playlistNames: ["p1": "Road trip", "p2": "Gym"]) == "Kept with Liked songs and 2 playlists")
+        #expect(keptBy(["manual", "liked", "playlist:p1"], playlistNames: ["p1": "Gym"]) == nil)
+        #expect(keptBy([], playlistNames: [:]) == nil)
+    }
+
+    @Test func keepCountsCountEachSongOnceAndLocalFilesAsOnThePhone() {
+        let counts = KeepCounts(
+            tracks: [
+                (id: "s1", onPhone: false, isFound: false),
+                (id: "s1", onPhone: false, isFound: false),
+                (id: "s2", onPhone: false, isFound: false),
+                (id: "local", onPhone: true, isFound: false),
+                (id: "find", onPhone: false, isFound: true),
+            ],
+            isDone: { $0 == "s1" }
+        )
+        #expect(counts == KeepCounts(serverOnly: 2, done: 1, total: 3))
+        #expect(counts.onPhone == 2)
+        #expect(keptSummary(counts) == "2 of 3 on this phone")
+        #expect(keepingNote(counts) == "2 of 3 on this phone")
+        #expect(keptSummary(KeepCounts(serverOnly: 0, done: 0, total: 4)) == "Every song is already on this phone")
+        #expect(keptSummary(KeepCounts(serverOnly: 5, done: 5)) == "All 5 on this phone")
+        #expect(keptSummary(KeepCounts(serverOnly: 5, done: 2)) == "2 of 5 on this phone")
+        #expect(keepingNote(KeepCounts(serverOnly: 5, done: 5)) == nil)
+        #expect(keepingNote(KeepCounts(serverOnly: 0, done: 0)) == nil)
+    }
+
+    @Test func anOffKeepSwitchSaysWhatItDoesAndWhatIsAlreadyThere() {
+        #expect(keepDetail(checked: true, KeepCounts(serverOnly: 12, done: 12)) == "All 12 on this phone")
+        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 0)) == keepDownloadedOff)
+        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 4))
+            == "4 of 12 on this phone. Turn on for the rest")
+        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 0, total: 14))
+            == "2 of 14 on this phone. Turn on for the rest")
+        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 12, done: 12)) == "All 12 on this phone. Turn on to keep them")
+        #expect(keepDetail(checked: false, KeepCounts(serverOnly: 1, done: 1)) == "Its 1 song is on this phone. Turn on to keep it")
+    }
+
+    @Test func songsThatCouldNotDownloadAreCountedSaidAndOfferedAgain() {
+        let counts = KeepCounts(
+            tracks: [
+                (id: "ok", onPhone: false, isFound: false),
+                (id: "bad", onPhone: false, isFound: false),
+                (id: "bad", onPhone: false, isFound: false),
+                (id: "wait", onPhone: false, isFound: false),
+            ],
+            isDone: { $0 == "ok" },
+            isFailed: { $0 == "bad" }
+        )
+        #expect(counts == KeepCounts(serverOnly: 3, done: 1, total: 3, failed: 1))
+        #expect(counts.onTheirWay == 1)
+        #expect(keptSummary(counts) == "1 of 3 on this phone. 1 couldn't download")
+        let stuck = KeepCounts(serverOnly: 40, done: 38, failed: 2)
+        #expect(keepingNote(stuck) == "38 of 40 on this phone. 2 couldn't download")
+        #expect(keepRetryLabel(stuck) == "Try 2 songs again")
+        #expect(keepRetryLabel(KeepCounts(serverOnly: 3, done: 3)) == nil)
+        #expect(keptSummary(KeepCounts(serverOnly: 1, done: 1)) == "Its 1 song is on this phone")
+        #expect(keptSummary(KeepCounts(serverOnly: 0, done: 0, total: 0)) == "No songs yet")
+    }
+
+    @Test func downloadIsOfferedOnlyWhileSomethingIsLeftAndTheListIsNotKept() {
+        #expect(!offersDownload(kept: false, KeepCounts(serverOnly: 12, done: 12)))
+        #expect(!offersDownload(kept: true, KeepCounts(serverOnly: 12, done: 3)))
+        #expect(offersDownload(kept: false, KeepCounts(serverOnly: 12, done: 3)))
+        #expect(offersDownload(kept: false, KeepCounts(serverOnly: 12, done: 11, failed: 1)))
     }
 
     @Test func playlistLinesAndNotes() {

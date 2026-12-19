@@ -428,12 +428,13 @@ struct CollectionMenuItems: View {
             return artistActions(radio: true, favorite: state.favoriteArtistIds.contains(artist.id), pin: spot,
                                  discoveryRadio: canDiscover)
         case .playlist(let playlist):
-            let renames = (!playlist.family || playlist.familyMayRename) && !playlist.octoImport
-            let deletes = (!playlist.family || playlist.familyMayDelete) && !playlist.octoImport
-            let canTogglePublic = !playlist.family && !playlist.octoImport && playlist.upkeep == nil && playlist.octoNotice == nil
+            let readOnly = playlist.octoImport || playlist.serverReadOnly
+            let renames = (!playlist.family || playlist.familyMayRename) && !readOnly
+            let deletes = (!playlist.family || playlist.familyMayDelete) && !readOnly
+            let canTogglePublic = !playlist.family && !readOnly && playlist.upkeep == nil && playlist.octoNotice == nil
             let isPublic = canTogglePublic ? playlist.serverId.flatMap { state.data.playlistSync.isPublic(serverId: $0) } : nil
-            return playlistActions(empty: playlist.songCount == 0, pin: spot, imported: playlist.octoImport,
-                                   folders: state.data.folders.offered && playlist.upkeep == nil,
+            return playlistActions(empty: playlist.songCount == 0, pin: spot, imported: readOnly,
+                                   folders: state.data.folders.offered && playlist.upkeep == nil && PlaylistFolderTree.fileable(playlist.placeKey),
                                    renames: renames, deletes: deletes, isPublic: isPublic)
         }
     }
@@ -501,7 +502,7 @@ struct CollectionMenuItems: View {
                     .disabled(album.artistId.isEmpty)
             }
         case .rename:
-            if case .playlist(let playlist) = subject, !playlist.family || playlist.familyMayRename {
+            if case .playlist(let playlist) = subject, !playlist.octoImport, !playlist.serverReadOnly, !playlist.family || playlist.familyMayRename {
                 item("Rename", .rename) { actions.askRename(playlist) }
             }
         case .duplicate:
@@ -517,7 +518,7 @@ struct CollectionMenuItems: View {
                 item("Make private", .share) { actions.setPlaylistPublic(playlist, isPublic: false) }
             }
         case .delete:
-            if case .playlist(let playlist) = subject, !playlist.family || playlist.familyMayDelete {
+            if case .playlist(let playlist) = subject, !playlist.octoImport, !playlist.serverReadOnly, !playlist.family || playlist.familyMayDelete {
                 item("Delete", .delete, role: .destructive) { actions.askDeletePlaylist(playlist) }
             }
         case .moveToFolder:
@@ -538,8 +539,8 @@ struct PlaylistOptionsItems: View {
     let deleted: @MainActor () -> Void
     @Environment(LibraryActions.self) private var actions
 
-    private var mayRename: Bool { (!playlist.family || playlist.familyMayRename) && !playlist.octoImport }
-    private var mayDelete: Bool { (!playlist.family || playlist.familyMayDelete) && !playlist.octoImport }
+    private var mayRename: Bool { (!playlist.family || playlist.familyMayRename) && !playlist.octoImport && !playlist.serverReadOnly }
+    private var mayDelete: Bool { (!playlist.family || playlist.familyMayDelete) && !playlist.octoImport && !playlist.serverReadOnly }
 
     var body: some View {
         Section(playlist.name) {
@@ -549,7 +550,7 @@ struct PlaylistOptionsItems: View {
             if actions.canSaveToServer(playlist) {
                 item("Save to server", .cloud) { actions.saveToServer(playlist) }
             }
-            if !playlist.family && !playlist.octoImport && playlist.upkeep == nil && playlist.octoNotice == nil,
+            if !playlist.family && !playlist.octoImport && !playlist.serverReadOnly && playlist.upkeep == nil && playlist.octoNotice == nil,
                let serverId = playlist.serverId,
                let isPublic = actions.state.data.playlistSync.isPublic(serverId: serverId) {
                 item(isPublic ? "Make private" : "Make public", .share) {
@@ -560,7 +561,7 @@ struct PlaylistOptionsItems: View {
                 item("Download", .download) { actions.downloadSongs(of: .playlist(playlist.id)) }
             }
             item("Export as M3U", .share) { actions.exportPlaylist(playlist) }
-            if actions.state.data.folders.offered && playlist.upkeep == nil {
+            if actions.state.data.folders.offered && playlist.upkeep == nil && PlaylistFolderTree.fileable(playlist.placeKey) {
                 item(PlaylistFolderWords.moveToFolder, .playlistFolder) { actions.moveToFolder([playlist]) }
             }
         }

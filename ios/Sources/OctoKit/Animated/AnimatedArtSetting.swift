@@ -1,4 +1,5 @@
 import Foundation
+import OctoWords
 
 /// How an album's animated art (Apple Music's animated covers, through an Octo server) shows in
 /// the app. Kept under `prefKey` by its key, the same on every app.
@@ -18,17 +19,17 @@ public enum AnimatedArtSetting: String, StoredChoice, Codable {
 
     public var label: String {
         switch self {
-        case .square: "Square"
-        case .fullScreen: "Full screen"
-        case .off: "Off"
+        case .square: OctoStrings.t("animated_art.square")
+        case .fullScreen: OctoStrings.t("animated_art.full_screen")
+        case .off: OctoStrings.t("animated_art.off")
         }
     }
 
     public var detail: String {
         switch self {
-        case .square: "Plays in place of the cover on the player and on album pages."
-        case .fullScreen: "Fills the player when the album has a tall version, otherwise plays in place of the cover."
-        case .off: "Always shows the still cover."
+        case .square: OctoStrings.t("animated_art.square_about")
+        case .fullScreen: OctoStrings.t("animated_art.full_screen_about")
+        case .off: OctoStrings.t("animated_art.off_about")
         }
     }
 

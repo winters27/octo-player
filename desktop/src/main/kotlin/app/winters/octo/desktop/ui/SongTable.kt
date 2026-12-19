@@ -74,6 +74,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -239,6 +240,8 @@ fun SongTable(
     // A line among the rows, on their columns, and rows that hold the places
     // of songs still to come.
     note: TableNote? = null,
+    // Places among the rows held for songs still on their way, by track number.
+    held: HeldPlaces? = null,
     footer: LazyListScope.() -> Unit = {},
     header: LazyListScope.() -> Unit = {},
 ) {
@@ -429,6 +432,7 @@ fun SongTable(
                     // A detail says why, so it wraps rather than being cut short.
                     if (detail != null) Txt(detail, DesktopType.meta, OctoColors.TextMuted, Modifier.padding(start = Space.M, end = Space.M, top = Space.Xxs, bottom = Space.S), maxLines = 3)
                 }
+                held?.let { places -> places.before[index]?.forEach { track -> WaitingRow(track, shown, rowHeight, showCovers, marks, ::cell, places.spoken(track)) } }
                 SongRow(
                     app, row, index, shown, rowHeight,
                     playing = row.song.id == currentId,
@@ -470,6 +474,7 @@ fun SongTable(
                         "$id:${row.key}" to Modifier.dropTarget("$id:${row.key}", taken.action) { songs -> taken.onDrop(songs, drag.from, row, drag.below) }
                     },
                 )
+                held?.let { places -> places.after[index]?.forEach { track -> WaitingRow(track, shown, rowHeight, showCovers, marks, ::cell, places.spoken(track)) } }
             }
             if (note != null && note.at >= rows.size) {
                 item(key = "note") { NoteRow(note, shown, ::cell) }
@@ -505,7 +510,19 @@ class TableNote(
     val words: @Composable RowScope.() -> Unit,
 )
 
-// The note on the rows' columns: the columns before the title stay empty.
+// Places held among a table's rows for songs still on their way, by track
+// number: those just before row i (`before`) and just after it (`after`),
+// with what a screen reader says for each. A place after a row stays put
+// when the song arrives as a row of its own, so nothing under the pointer
+// moves.
+class HeldPlaces(
+    val before: Map<Int, List<Int>>,
+    val after: Map<Int, List<Int>>,
+    val spoken: (Int) -> String,
+)
+
+// The note on the rows' columns: its icon in the number's column, its words
+// from where the titles start, the other columns before the title empty.
 @Composable
 private fun NoteRow(note: TableNote, shown: List<SongColumn>, cell: (RowScope, SongColumn) -> Modifier) {
     Row(
@@ -513,10 +530,10 @@ private fun NoteRow(note: TableNote, shown: List<SongColumn>, cell: (RowScope, S
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ColumnGap),
     ) {
-        for ((at, column) in shown.withIndex()) {
-            if (at == markAt(shown)) Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { note.icon() }
+        if (SongColumn.Number !in shown) Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { note.icon() }
+        for (column in shown) {
             if (column == SongColumn.Title) break
-            Spacer(cell(this, column))
+            if (column == SongColumn.Number) Box(cell(this, column), contentAlignment = Alignment.CenterEnd) { note.icon() } else Spacer(cell(this, column))
         }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) { note.words(this) }
     }
@@ -526,18 +543,17 @@ private fun NoteRow(note: TableNote, shown: List<SongColumn>, cell: (RowScope, S
 // artist, album and length will be, and its cover's square when rows show
 // covers, breathing slowly. Their lengths change from row to row.
 @Composable
-private fun WaitingRow(n: Int, shown: List<SongColumn>, height: Dp, covers: Boolean, marks: Boolean, cell: (RowScope, SongColumn) -> Modifier) {
+private fun WaitingRow(n: Int, shown: List<SongColumn>, height: Dp, covers: Boolean, marks: Boolean, cell: (RowScope, SongColumn) -> Modifier, spoken: String? = null) {
     val breath by rememberSteppedPulse(0.45f, 900, running = !LocalReduceMotion.current && LocalWindowShown.current)
     val fill = OctoColors.TextPrimary.copy(alpha = 0.10f * breath)
     @Composable
     fun bar(width: Dp) = Box(Modifier.width(width).height(10.dp).background(fill, RoundedCornerShape(5.dp)))
     Row(
-        Modifier.fillMaxWidth().height(height).padding(horizontal = Space.M).clearAndSetSemantics {},
+        Modifier.fillMaxWidth().height(height).padding(horizontal = Space.M).clearAndSetSemantics { spoken?.let { contentDescription = it } },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ColumnGap),
     ) {
-        shown.forEachIndexed { at, column ->
-            if (marks && at == markAt(shown)) Spacer(Modifier.width(MarkWidth))
+        shown.forEach { column ->
             Box(cell(this, column), contentAlignment = if (specOf(column).endAligned) Alignment.CenterEnd else Alignment.CenterStart) {
                 when (column) {
                     SongColumn.Number -> bar(12.dp)
@@ -552,11 +568,11 @@ private fun WaitingRow(n: Int, shown: List<SongColumn>, height: Dp, covers: Bool
                 }
             }
         }
+        if (marks) Spacer(Modifier.width(MarkWidth))
         Spacer(Modifier.width(RowEnd))
     }
 }
 
-private fun markAt(shown: List<SongColumn>): Int = shown.indexOf(SongColumn.Number) + 1
 private const val HeaderKey = "columns"
 
 // Tells a second click on the same row soon after the first.
@@ -622,13 +638,7 @@ private fun HeaderRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(ColumnGap),
         ) {
-            shown.forEachIndexed { at, column ->
-                // The mark column's heading says what its clouds and "+"s mean.
-                if (marks && at == markAt(shown)) {
-                    OctoTooltip(MarkHeading, Modifier.width(MarkWidth)) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Glyph(OctoIcons.Cloud, size = IconSize.Inline, tint = OctoColors.TextMuted) }
-                    }
-                }
+            shown.forEach { column ->
                 val sortable = onSort != null && order != null && column.sort != null
                 val active = sortable && order.by == column.sort
                 // A sortable heading is a target as tall as the heading row.
@@ -661,6 +671,12 @@ private fun HeaderRow(
                     if (specOf(column).resizable) {
                         ResizeHandle(onDrag = { onDrag(column, it) }, onDone = { onDragEnd(column) }, modifier = Modifier.align(Alignment.CenterEnd))
                     }
+                }
+            }
+            // The mark column's heading says what its clouds and "+"s mean.
+            if (marks) {
+                OctoTooltip(MarkHeading, Modifier.width(MarkWidth)) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Glyph(OctoIcons.Cloud, size = IconSize.Inline, tint = OctoColors.TextMuted) }
                 }
             }
             Box(Modifier.width(RowEnd), contentAlignment = Alignment.Center) {
@@ -823,10 +839,7 @@ private fun SongRow(
         }
         drop?.let { DropLine(it.first) }
         CompositionLocalProvider(LocalTabStops provides false) { Row(Modifier.fillMaxWidth().padding(horizontal = Space.M), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ColumnGap)) {
-            shown.forEachIndexed { at, column ->
-                if (marks && at == markAt(shown)) {
-                    Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { LibraryMark(app, row.song, outside) }
-                }
+            shown.forEach { column ->
                 Box(cell(this, column), contentAlignment = if (specOf(column).endAligned) Alignment.CenterEnd else Alignment.CenterStart) {
                     // The keyboard's row shows its cut title whole.
                     CompositionLocalProvider(LocalKeyboardHere provides (focused && ringed && column == SongColumn.Title)) {
@@ -834,6 +847,7 @@ private fun SongRow(
                     }
                 }
             }
+            if (marks) Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { LibraryMark(app, row.song, outside) }
             Box(Modifier.width(RowEnd), contentAlignment = Alignment.Center) {
                 if (hovered || picked) {
                     Box(Modifier.onGloballyPositioned { moreAnchor = it.windowRect() }) {
@@ -885,10 +899,10 @@ private fun SongCell(
         SongColumn.Number -> when {
             // Under the pointer, the playing row pauses and carries on
             // rather than starting the song again.
-            hovered && playing -> IconAction(if (sounding) OctoIcons.Pause else OctoIcons.Play, if (sounding) "Pause" else "Play", app.player::togglePlay, size = ControlHeight.S, iconSize = IconSize.Table)
+            hovered && playing -> IconAction(if (sounding) OctoIcons.Pause else OctoIcons.Play, if (sounding) "Pause" else "Play", { if (app.controls.remote) onPlay() else app.player.togglePlay() }, size = ControlHeight.S, iconSize = IconSize.Table)
             hovered -> IconAction(OctoIcons.Play, "Play from here", onPlay, size = ControlHeight.S, iconSize = IconSize.Table)
             // The song playing: the bars move while it sounds, rest while paused.
-            playing -> NowPlayingBars(sounding, Modifier.size(IconSize.Inline))
+            playing -> NowPlayingBars(sounding, Modifier.size(IconSize.Inline).graphicsLayer())
             else -> Txt(number(index, song), numbers, muted, align = TextAlign.End)
         }
         SongColumn.Title -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.M + Space.Xxs)) {
@@ -969,7 +983,7 @@ private fun PickedBar(
     var anchor by remember { mutableStateOf(IntRect.Zero) }
     // The floating player's material, so the rows under it do not show through.
     val backdrop = LocalFrameBackdrop.current
-    val placed = modifier.onGloballyPositioned { anchor = it.windowRect() }
+    val placed = modifier.graphicsLayer().onGloballyPositioned { anchor = it.windowRect() }
     val glass: @Composable (@Composable BoxScope.() -> Unit) -> Unit = { content ->
         if (backdrop != null) FloatingGlaze(backdrop, placed, shape = MenuShape, film = MenuFilm, frost = MenuFrost, halo = true, content = content)
         else Glaze(placed, shape = MenuShape, light = GlazeLight.Lifted, film = MenuFilm, content = content)

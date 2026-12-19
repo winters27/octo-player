@@ -120,4 +120,13 @@ public enum ProvisioningProfile {
 
     /// The entitlements a TestFlight or App Store build is signed with.
     public static let distributed: Set<String> = ["com.apple.developer.siri", "com.apple.security.application-groups"]
+
+    /// The entitlement Apple grants an app before it can appear on CarPlay.
+    public static let carPlayEntitlement = "com.apple.developer.carplay-audio"
+
+    /// Whether a profile's bytes grant the CarPlay Audio entitlement.
+    public static func hasCarPlay(_ data: Data?) -> Bool { grants(data).contains(carPlayEntitlement) }
+
+    /// Whether this build's own profile grants the CarPlay Audio entitlement.
+    public static var hasCarPlay: Bool { grants().contains(carPlayEntitlement) }
 }

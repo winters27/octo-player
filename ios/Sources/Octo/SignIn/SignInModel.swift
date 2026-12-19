@@ -245,7 +245,7 @@ final class SignInModel {
         case .add: .add
         case .edit(let server): .edit(name: server.name)
         case .again(let server, _):
-            .again(name: server.name, account: accountLine(username: server.username, address: ServerAddress.written(server.address)))
+            .again(name: server.name, account: SignInWords.account(username: server.username, address: ServerAddress.written(server.address)))
         case .editConnection: .connection
         }
         return signInHead(page, join: invite != nil ? .invite : handOver != nil ? .handOver : joining ? .scan : nil)
@@ -253,10 +253,10 @@ final class SignInModel {
 
     var buttonTitle: String {
         switch form {
-        case .signIn, .again, .join: "Sign in"
-        case .add: "Add"
-        case .edit: "Save"
-        case .editConnection: "Save and reconnect"
+        case .signIn, .again, .join: OctoStrings.t("signin.button.sign_in")
+        case .add: OctoStrings.t("signin.button.add")
+        case .edit: OctoStrings.t("signin.button.save")
+        case .editConnection: OctoStrings.t("signin.button.save_reconnect")
         }
     }
 
@@ -291,7 +291,7 @@ final class SignInModel {
     var certificateShown: String? {
         if let certificate { return certificate.name }
         guard hadCertificate, !removesCertificate else { return nil }
-        return savedCertificateName ?? "Saved certificate"
+        return savedCertificateName ?? SignInWords.certSaved
     }
 
     /// The shown certificate's last valid day, when it is known.
@@ -516,7 +516,7 @@ final class SignInModel {
         let name: String? = showsName ? typedLabel : nil
         if case .edit(let server) = form, onlyRenamed(server, url: url, home: home, mode: mode, rows: rows) {
             session.rename(server.id, label: typedLabel)
-            notice = "Saved \(session.servers.first { $0.id == server.id }?.name ?? server.name)."
+            notice = OctoStrings.t("signin.notice.saved", ["server": session.servers.first { $0.id == server.id }?.name ?? server.name])
             signedIn = true
             return
         }
@@ -553,8 +553,8 @@ final class SignInModel {
                 sync?.chooseMusicFolder(nil, for: kept.server.id)
             }
             notice = switch purpose {
-            case .add: "Added \(kept.server.name). Switch to it whenever you like."
-            case .edit: "Saved \(kept.server.name)."
+            case .add: OctoStrings.t("signin.notice.added", ["server": kept.server.name])
+            case .edit: OctoStrings.t("signin.notice.saved", ["server": kept.server.name])
             case .signIn, .signInAgain: serverSwitch?.signInNotice(previous: previous)
             }
             password = ""
@@ -578,7 +578,7 @@ final class SignInModel {
                 self.error = SignInWords.legacyUnsafe
             case .none:
                 // A sign-in page in front of the server opens Advanced at its fields.
-                self.error = wordsAfterSearch(userMessage(plainError(error)), missed: missed)
+                self.error = wordsAfterSearch(SignInWords.describe(plainError(error)), missed: missed)
                 met(attempt, SubsonicError(error).gateway)
             }
         }
@@ -792,8 +792,8 @@ final class SignInModel {
 
     /// What the sign-up still needs, never shown as words: only the button's state shows it.
     var joinMissing: String? {
-        guard invite != nil else { return "Scan or open your invite first" }
-        guard url != nil else { return "Type the server's address" }
+        guard invite != nil else { return OctoStrings.t("signin.join.missing_invite") }
+        guard url != nil else { return OctoStrings.t("signin.join.missing_address") }
         return inviteProblem(displayName: joinName, password: joinPassword, again: joinAgain)
     }
 
@@ -846,7 +846,7 @@ final class SignInModel {
                 if let rejected = ServerTrust.shared.rejection(for: host) {
                     question = rejected
                 } else {
-                    error = "This server's certificate is not trusted."
+                    error = SignInWords.certificateNotTrusted
                 }
                 return
             case .failed(let words, _, let gateway, _):
@@ -877,7 +877,7 @@ final class SignInModel {
         } catch let failure as SignInFailure {
             error = failure.localizedDescription
         } catch {
-            self.error = userMessage(plainError(error))
+            self.error = SignInWords.describe(plainError(error))
             met(attempt, SubsonicError(error).gateway)
         }
     }
@@ -1038,7 +1038,7 @@ final class SignInModel {
                 error = failure.localizedDescription
             } catch {
                 handOverStep = nil
-                self.error = userMessage(plainError(error))
+                self.error = SignInWords.describe(plainError(error))
                 met(attempt, SubsonicError(error).gateway)
             }
         }

@@ -133,6 +133,15 @@ public final class LyricsAnswers {
         self.clock = clock
     }
 
+    /// The saved answer while it stands, by the same rules as `answer`, with no search.
+    public func cached(_ songId: String, picked: String?, onlineAllowed: Bool, resumed: Bool) -> LyricsAnswer? {
+        guard let known = standingEntry(songId, picked: picked, onlineAllowed: onlineAllowed, resumed: resumed) else {
+            return nil
+        }
+        remember(songId, known)
+        return known.lyrics.map(LyricsAnswer.found) ?? LyricsAnswer.none
+    }
+
     /// The song's answer: the saved one while it stands, or else what `search` finds. `resumed` is
     /// set when the lyrics have just come back on screen, so a "none" found while they were away
     /// is asked again. `away` says whether the lyrics are off screen right now, and is noted with
@@ -145,8 +154,7 @@ public final class LyricsAnswers {
         away: () -> Bool,
         search: () async throws -> LyricsSearch
     ) async throws -> LyricsAnswer {
-        if let known = saved(songId), known.standsFor(picked, now: clock(), onlineAllowed: onlineAllowed),
-           !(resumed && known.recheckOnReturn()) {
+        if let known = standingEntry(songId, picked: picked, onlineAllowed: onlineAllowed, resumed: resumed) {
             remember(songId, known)
             return known.lyrics.map(LyricsAnswer.found) ?? .none
         }
@@ -175,6 +183,14 @@ public final class LyricsAnswers {
         // memory, so that source is asked next time.
         if found.complete { cache.write(songId, entry) }
         return lyrics.map(LyricsAnswer.found) ?? .none
+    }
+
+    private func standingEntry(_ songId: String, picked: String?, onlineAllowed: Bool, resumed: Bool) -> CachedLyrics? {
+        guard let known = saved(songId), known.standsFor(picked, now: clock(), onlineAllowed: onlineAllowed),
+              !(resumed && known.recheckOnReturn()) else {
+            return nil
+        }
+        return known
     }
 
     /// The song's saved answer, from memory or the cache folder.

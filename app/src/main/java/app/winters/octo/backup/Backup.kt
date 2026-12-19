@@ -6,6 +6,7 @@ import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.matchKey
 import app.winters.octo.discovery.TitleIndex
 import app.winters.octo.discovery.sameSong
+import app.winters.octo.i18n.AppLanguage
 import app.winters.octo.listening.SendPlays
 import app.winters.octo.listening.listenServerName
 import app.winters.octo.liveradio.LiveStation
@@ -17,8 +18,11 @@ import app.winters.octo.playback.BetweenSongs
 import app.winters.octo.playback.BetweenSongsWrite
 import app.winters.octo.playback.DownloadFormat
 import app.winters.octo.playback.RestoredBetweenSongs
+import app.winters.octo.playback.ResumeWindow
 import app.winters.octo.playback.StoredBetweenSongs
 import app.winters.octo.playback.StreamQuality
+import app.winters.octo.playback.effectiveResumeWindow
+import app.winters.octo.playback.resolveResumeWindow
 import app.winters.octo.playback.restoredBetweenSongs
 import app.winters.octo.player.PlayerPrefs
 import app.winters.octo.player.StreamPrefs
@@ -27,6 +31,9 @@ import app.winters.octo.radio.clampDiscoveryPercent
 import app.winters.octo.radio.legacyRadioDiscoveryMirror
 import app.winters.octo.radio.resolveRadioDiscoveryPercent
 import app.winters.octo.sound.SoundSettings
+import app.winters.octo.theme.AppLook
+import app.winters.octo.theme.MaterialColorChoice
+import app.winters.octo.theme.MaterialColorSettings
 import app.winters.octo.theme.ThemeSettings
 import app.winters.octo.theme.themeSettings
 import kotlinx.serialization.KSerializer
@@ -193,10 +200,31 @@ data class PlayerBackup(
     val themeLight: String? = null,
     val themeDark: String? = null,
     val themeMatch: Boolean? = null,
+    val look: String? = null,
+    val materialColor: String? = null,
+    val materialCustomColor: Int? = null,
+    val language: String = AppLanguage.System.code,
 ) {
     // The theme settings this holds, a name this app does not know read as
     // that field's default.
     fun themes(): ThemeSettings = themeSettings(theme, themeLight, themeDark, themeMatch ?: false)
+
+    // The look this holds, missing or unknown names reading safely as Octo.
+    fun appLook(offered: Boolean = AppLook.materialOffered): AppLook = AppLook.named(look, offered)
+
+    // Material You's chosen color, missing or unknown names reading safely as
+    // Octo's default seed (and Wallpaper falling back when unavailable).
+    fun materialColorSettings(wallpaperOffered: Boolean = AppLook.wallpaperOffered): MaterialColorSettings {
+        val choice = MaterialColorChoice.named(materialColor, wallpaperOffered)
+        return MaterialColorSettings(
+            choice = choice,
+            customArgb = MaterialColorChoice.validCustomArgb(materialCustomColor),
+            hasCustom = materialCustomColor != null || choice == MaterialColorChoice.Custom,
+        )
+    }
+
+    // The language this holds, missing or unknown codes reading safely as System.
+    fun appLanguage(): AppLanguage = AppLanguage.fromCode(language)
 }
 
 object PlayerBackupSerializer : KSerializer<PlayerBackup> {
@@ -218,10 +246,17 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         val discoveryPct = clampDiscoveryPercent(value.prefs.radioDiscoveryPercent)
         fields["radioDiscoveryPercent"] = JsonPrimitive(discoveryPct)
         fields["radioDiscovery"] = JsonPrimitive(legacyRadioDiscoveryMirror(discoveryPct).name)
+        val resumeWindow = effectiveResumeWindow(value.prefs)
+        fields["resumeWindow"] = JsonPrimitive(resumeWindow.name)
+        fields["resumeAlways"] = JsonPrimitive(resumeWindow == ResumeWindow.Always)
         value.theme?.let { fields["theme"] = JsonPrimitive(it) }
         value.themeLight?.let { fields["themeLight"] = JsonPrimitive(it) }
         value.themeDark?.let { fields["themeDark"] = JsonPrimitive(it) }
         value.themeMatch?.let { fields["themeMatch"] = JsonPrimitive(it) }
+        value.look?.let { fields["look"] = JsonPrimitive(it) }
+        value.materialColor?.let { fields["materialColor"] = JsonPrimitive(it) }
+        value.materialCustomColor?.let { fields["materialCustomColor"] = JsonPrimitive(it) }
+        fields["language"] = JsonPrimitive(AppLanguage.fromCode(value.language).code)
         json.encodeJsonElement(JsonObject(fields))
     }
 
@@ -232,6 +267,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         fun flag(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
         fun number(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
         val resolvedDiscovery = resolveRadioDiscoveryPercent(number("radioDiscoveryPercent"), text("radioDiscovery"))
+        val resolvedResumeWindow = resolveResumeWindow(text("resumeWindow"), flag("resumeAlways"))
         val prefs = json.json.decodeFromJsonElement(PlayerPrefs.serializer(), fields)
         val saved = StoredBetweenSongs(
             betweenSongs = text(BETWEEN_SONGS),
@@ -249,6 +285,8 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
                 matchTempo = true,
                 radioDiscoveryPercent = resolvedDiscovery,
                 radioDiscovery = legacyRadioDiscoveryMirror(resolvedDiscovery),
+                resumeWindow = resolvedResumeWindow,
+                resumeAlways = resolvedResumeWindow == ResumeWindow.Always,
             )
             is RestoredBetweenSongs.Chosen -> prefs.copy(
                 betweenSongs = between.write.choice,
@@ -256,6 +294,8 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
                 matchTempo = between.write.matchTempo ?: prefs.matchTempo,
                 radioDiscoveryPercent = resolvedDiscovery,
                 radioDiscovery = legacyRadioDiscoveryMirror(resolvedDiscovery),
+                resumeWindow = resolvedResumeWindow,
+                resumeAlways = resolvedResumeWindow == ResumeWindow.Always,
             )
         }
         return PlayerBackup(
@@ -264,6 +304,10 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
             themeLight = text("themeLight"),
             themeDark = text("themeDark"),
             themeMatch = (fields["themeMatch"] as? JsonPrimitive)?.booleanOrNull,
+            look = text("look"),
+            materialColor = text("materialColor"),
+            materialCustomColor = number("materialCustomColor"),
+            language = AppLanguage.fromCode(text("language")).code,
         )
     }
 }
@@ -298,7 +342,11 @@ data class Backup(
     val sortOrders: Map<String, String> = emptyMap(),
     // The live radio stations kept on the phone, newest first.
     val keptStations: List<LiveStation> = emptyList(),
+    val remoteControl: RemoteControlBackup? = null,
 )
+
+@Serializable
+data class RemoteControlBackup(val enabled: Boolean = true, val pauseWhenElsewhere: Boolean = true)
 
 internal val BackupJson = Json {
     prettyPrint = true

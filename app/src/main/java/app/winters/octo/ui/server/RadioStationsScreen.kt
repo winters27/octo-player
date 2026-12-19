@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,6 +64,7 @@ import app.winters.octo.ui.common.HeaderButton
 import app.winters.octo.ui.common.PageHeader
 import app.winters.octo.ui.common.LoadState
 import app.winters.octo.ui.common.LocalHaze
+import app.winters.octo.ui.common.QuietIconAction
 import app.winters.octo.ui.common.rememberLast
 import app.winters.octo.ui.common.screenPadding
 import app.winters.octo.ui.liveradio.FindNearRow
@@ -296,9 +296,7 @@ private fun StationRow(station: RadioStationDetails, kept: Boolean, starting: Bo
             Text(detail, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onEdit != null) {
-            IconButton(onClick = onEdit) {
-                Icon(painterResource(OctoIcons.Rename), contentDescription = "Edit ${station.name}", tint = OctoColors.TextMuted, modifier = Modifier.size(20.dp))
-            }
+            QuietIconAction(OctoIcons.Rename, "Edit ${station.name}", onEdit, iconSize = 20.dp, tint = OctoColors.TextMuted)
         }
     }
 }

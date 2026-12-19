@@ -45,6 +45,7 @@ def files(root: Path, kind: str) -> list[str]:
         # Every folder of Swift the Xcode project or the package compiles.
         picked += [p for folder in ("Sources", "XcodeSupport") for p in (ios / folder).rglob("*.swift")
                    if b"AppIntents" in p.read_bytes()]
+        picked += [p for folder in ("Sources", "XcodeSupport") for p in (ios / folder).rglob("AppShortcuts*.xcstrings")]
     else:
         fail(f"unknown kind {kind!r}; use icon or intents")
     picked.append(root / WORKFLOW)

@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.pages
 
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.subsonic.normalizeServerUrl
 import app.winters.octo.ui.family.HandOverSignIn
 import app.winters.octo.ui.family.inviteProblem
@@ -322,8 +323,8 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
             val again = lastServer?.takeIf { it.id == keptId }
             val host = filledHost
             return when {
-                invite != null -> SignInWords.title(SignInVisit.Invite) to listOf("Sign up for your family's Octo server.")
-                handOver != null -> SignInWords.title(SignInVisit.HandOver) to listOf("Signing in with the login from your other device.")
+                invite != null -> SignInWords.title(SignInVisit.Invite) to listOf(OctoStrings.t("join.desktop.head"))
+                handOver != null -> SignInWords.title(SignInVisit.HandOver) to listOf(OctoStrings.t("signin.desktop.handover_head"))
                 again != null -> SignInWords.title(SignInVisit.Known) to listOfNotNull(SignInWords.signInTo(again.name), accountLine(again).takeIf { again.label.isNotBlank() })
                 host != null -> SignInWords.title(SignInVisit.Known) to listOf(SignInWords.musicAt(host))
                 else -> SignInWords.title(SignInVisit.New) to listOf(SIGN_IN_INTRO, SIGN_IN_KINDS)
@@ -802,7 +803,7 @@ class SignInForm(last: SavedServer? = null, val keepsSecret: Boolean = false, ce
 
     // What is missing before signing up from an invite, or null when it can go.
     val inviteProblem: String?
-        get() = if (url == null) "Type the server's address" else inviteProblem(inviteName, invitePassword, inviteAgain)
+        get() = if (url == null) OctoStrings.t("join.desktop.type_address") else inviteProblem(inviteName, invitePassword, inviteAgain)
 
     val inviteReady: Boolean get() = !busy && invite != null && inviteProblem == null
 

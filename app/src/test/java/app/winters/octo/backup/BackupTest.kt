@@ -10,6 +10,7 @@ import app.winters.octo.offline.OfflinePrefs
 import app.winters.octo.playback.BetweenSongs
 import app.winters.octo.playback.CopyPreference
 import app.winters.octo.playback.FadeCurve
+import app.winters.octo.playback.ResumeWindow
 import app.winters.octo.playback.StreamQuality
 import app.winters.octo.animated.AnimatedArtSetting
 import app.winters.octo.player.PlayerPrefs
@@ -77,7 +78,7 @@ class BackupTest {
         val text = encodeBackup(Backup(player = PlayerPrefs()))
         listOf(
             "liveBackground", "crossfade", "crossfadeSeconds", "lyricsOnline", "speed", "keepPitch", "pitchSemitones",
-            "skipSilence", "resumeWired", "resumeBluetooth", "resumeAlways", "smartTransitions", "filterSweeps", "matchTempo", "crossfadeCurve",
+            "skipSilence", "resumeWired", "resumeBluetooth", "resumeAlways", "resumeWindow", "smartTransitions", "filterSweeps", "matchTempo", "crossfadeCurve",
             "settingsVersion", "accent", "glassTint", "swipeAction",
             "animatedArt",
         ).forEach { assertTrue("$it is missing", text.contains("\"$it\"")) }
@@ -115,6 +116,31 @@ class BackupTest {
         assertEquals(AccentChoice.Octo, (decodeBackup(newer) as BackupRead.Read).backup.player?.prefs?.accent)
         // A backup from before accents leaves Octo's own.
         assertEquals(AccentChoice.Octo, (decodeBackup("{\"kind\": \"octo-settings\", \"player\": {}}") as BackupRead.Read).backup.player?.prefs?.accent)
+    }
+
+    @Test
+    fun resumeWindowRoundTripsAndMigratesLegacyResumeAlways() {
+        for (window in ResumeWindow.entries) {
+            val prefs = PlayerPrefs(resumeBluetooth = true, resumeWindow = window, resumeAlways = window == ResumeWindow.Always)
+            val text = encodeBackup(Backup(player = prefs))
+            assertTrue(text.contains("\"resumeWindow\": \"${window.name}\""))
+            assertTrue(text.contains("\"resumeAlways\": ${window == ResumeWindow.Always}"))
+            val read = (decodeBackup(text) as BackupRead.Read).backup.player!!.prefs
+            assertEquals(window, read.resumeWindow)
+            assertEquals(window == ResumeWindow.Always, read.resumeAlways)
+        }
+        // Legacy backup with only resumeAlways: true migrates to ResumeWindow.Always.
+        val legacyAlways = (decodeBackup("{\"kind\": \"octo-settings\", \"player\": {\"resumeBluetooth\": true, \"resumeAlways\": true}}") as BackupRead.Read).backup.player!!.prefs
+        assertEquals(ResumeWindow.Always, legacyAlways.resumeWindow)
+        assertTrue(legacyAlways.resumeAlways)
+        // Legacy backup with resumeAlways: false defaults to ResumeWindow.Min10.
+        val legacyTimed = (decodeBackup("{\"kind\": \"octo-settings\", \"player\": {\"resumeBluetooth\": true, \"resumeAlways\": false}}") as BackupRead.Read).backup.player!!.prefs
+        assertEquals(ResumeWindow.Min10, legacyTimed.resumeWindow)
+        assertFalse(legacyTimed.resumeAlways)
+        // Unknown future resumeWindow value falls back cleanly to Min10.
+        val unknown = (decodeBackup("{\"kind\": \"octo-settings\", \"player\": {\"resumeWindow\": \"Days2\", \"resumeAlways\": false}}") as BackupRead.Read).backup.player!!.prefs
+        assertEquals(ResumeWindow.Min10, unknown.resumeWindow)
+        assertFalse(unknown.resumeAlways)
     }
 
     @Test

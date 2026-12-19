@@ -77,7 +77,7 @@ class StationRefill(
             if (songs.isEmpty() || !stillLast) return@launch
             val ended = now.current != null && !now.playing && now.upcoming.isEmpty()
             player.addToQueue(songs, ask.station)
-            if (ended) player.state.value.upcoming.firstOrNull()?.let { player.skipTo(it.key) }
+            if (ended) player.state.value.upcoming.firstOrNull()?.let { player.personStarts.unprompted { player.skipTo(it.key) } }
         }
         job = running
         // The queue may have changed while the server answered: ask again

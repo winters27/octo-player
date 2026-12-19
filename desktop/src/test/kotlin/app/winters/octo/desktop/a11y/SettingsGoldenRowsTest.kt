@@ -122,11 +122,16 @@ class SettingsGoldenRowsTest {
             "[the server's kind]" to "This server's first row names the server's kind and what it offers",
             THEME_CHOICE to "Appearance's Theme card offers the five themes",
             MATCH_THE_SYSTEM to "the Theme card's switch for day and night themes that follow the computer",
+            "Language" to "Appearance's Language card switches the app language (System, English, Russian)",
             DOWNLOAD_FORMAT_TITLE to "the Kept on this computer card's choice of what smaller downloads are saved as",
             STREAM_FORMAT_TITLE to "the From your server card's choice of what smaller streams are sent as",
             "Check for updates on startup" to "About's Updates card: check a couple seconds after Octo opens and show the update glaze popup",
             "Send crash reports to your Octo server" to "About's Problems card: the switch for sending crash reports to an Octo server, drawn only with one",
             "Crash reports" to "About's Problems card: the list of crash reports kept on this computer",
+            "Octo license" to "About's Licenses card: PolyForm Noncommercial 1.0.0 license text and trademark notice",
+            "Remote control" to "Playback's Devices card: Octo Connect, controlling playback across the person's devices",
+            "Play separately" to "Playback's Devices card: play here without pausing other devices or being paused by them, shown while Remote control is on",
+            "Device name" to "Playback's Devices card: the name the person's other devices see for this computer, shown while Remote control is on",
         )
     }
 }

@@ -3,6 +3,7 @@ package app.winters.octo.desktop.ui
 import app.winters.octo.catalog.isExplicit
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.focused
@@ -172,11 +173,13 @@ fun ContextPanel(app: AppState, panel: SidePanel, backdrop: HazeState?, modifier
             }
             IconAction(OctoIcons.Close, "Close the panel", { app.showSidePanel(null) }, size = ControlHeight.M, iconSize = IconSize.Toolbar)
         }
-        when (panel) {
-            SidePanel.Queue -> QueueList(app, inPanel = true)
-            SidePanel.Lyrics -> LyricsView(app, Modifier.fillMaxSize())
-            SidePanel.Info -> InfoPanel(app, Modifier.fillMaxSize())
-            SidePanel.Downloads -> DownloadsPanel(app, Modifier.fillMaxSize())
+        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer()) {
+            when (panel) {
+                SidePanel.Queue -> QueueList(app, inPanel = true)
+                SidePanel.Lyrics -> LyricsView(app, Modifier.fillMaxSize())
+                SidePanel.Info -> InfoPanel(app, Modifier.fillMaxSize())
+                SidePanel.Downloads -> DownloadsPanel(app, Modifier.fillMaxSize())
+            }
         }
     }
 }
@@ -241,6 +244,10 @@ private fun itemsOf(sections: List<QueueSection>): List<QueueItem> = buildList {
 @Composable
 fun QueueList(app: AppState, modifier: Modifier = Modifier.fillMaxSize(), inPanel: Boolean = false) {
     val state by app.player.state.collectAsState()
+    val target by app.connect.target.collectAsState()
+    val remote by app.connect.remoteNow.collectAsState()
+    val controlled = remote
+    if (target != null && controlled != null) return RemoteQueueList(app, controlled, modifier)
     // A lineup of stations shows its stations, to switch between.
     if (state.live != null && isLineup(state.queue.map { it.song })) return LiveLineupList(app, state, modifier)
     var playedOpen by remember { mutableStateOf(false) }

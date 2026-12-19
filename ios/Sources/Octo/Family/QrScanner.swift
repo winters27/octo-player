@@ -10,11 +10,13 @@ struct QrScanner: View {
     let found: (FamilyLink) -> Void
     let cancel: () -> Void
     @State private var reader = QrReader()
+    @State private var language = LanguageState.shared
 
     var body: some View {
+        let _ = language.locale
         ZStack {
             Color.black.ignoresSafeArea()
-            if reader.allowed == true, reader.problem == nil {
+            if reader.allowed == true, !reader.problem {
                 CameraPreview(session: reader.session)
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
@@ -30,7 +32,7 @@ struct QrScanner: View {
                     .foregroundStyle(OctoColor.textPrimary)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.updatesFrequently)
-                GlazeButton("Cancel", size: .medium) {
+                GlazeButton(language.t("action.cancel"), size: .medium, lines: 2) {
                     reader.stop()
                     cancel()
                 }
@@ -51,11 +53,11 @@ struct QrScanner: View {
     /// In priority: the camera not starting, the camera refused, not yet allowed, a code that
     /// is not a family link, then the hold line.
     private var line: String {
-        if reader.problem != nil { return "The camera did not start. Type the code instead." }
-        if reader.allowed == false { return "Octo can't use the camera. Allow it in the phone's settings, or type the code." }
-        if reader.allowed == nil { return "Allow the camera to scan the code." }
-        if reader.wrongCode { return "That QR code is not a family link. Show the one from Devices or an invite." }
-        return "Hold the family QR code inside the square."
+        if reader.problem { return language.t("family.scan.no_camera") }
+        if reader.allowed == false { return language.t("family.scan.refused") }
+        if reader.allowed == nil { return language.t("family.scan.allow") }
+        if reader.wrongCode { return language.t("family.scan.wrong_code") }
+        return language.t("family.scan.hold")
     }
 }
 
@@ -66,7 +68,7 @@ struct QrScanner: View {
 final class QrReader {
     /// Nil until the camera permission is answered.
     private(set) var allowed: Bool?
-    private(set) var problem: String?
+    private(set) var problem = false
     /// A code was read that is not a family link; stays until a family link is read.
     private(set) var wrongCode = false
     @ObservationIgnored var found: ((FamilyLink) -> Void)?
@@ -131,7 +133,7 @@ final class QrReader {
                 continuation.resume(returning: session.isRunning)
             }
         }
-        if !started && !frames.isStopped { problem = "The camera did not start." }
+        if !started && !frames.isStopped { problem = true }
     }
 
     func stop() {
@@ -231,9 +233,68 @@ private struct CameraPreview: UIViewRepresentable {
 
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+        private var rotationObservation: NSKeyValueObservation?
+        private var startObserver: NSObjectProtocol?
+
         var preview: AVCaptureVideoPreviewLayer {
             // The layer class above makes this layer a preview layer.
             layer as? AVCaptureVideoPreviewLayer ?? AVCaptureVideoPreviewLayer()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                rotationObservation = nil
+                rotationCoordinator = nil
+                if let startObserver {
+                    NotificationCenter.default.removeObserver(startObserver)
+                    self.startObserver = nil
+                }
+            } else {
+                attachRotation()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            attachRotation()
+            applyRotation()
+        }
+
+        private func attachRotation() {
+            guard window != nil else { return }
+            if startObserver == nil, let session = preview.session {
+                startObserver = NotificationCenter.default.addObserver(
+                    forName: AVCaptureSession.didStartRunningNotification,
+                    object: session,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.attachRotation()
+                        self?.applyRotation()
+                    }
+                }
+            }
+            guard rotationCoordinator == nil,
+                  let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else { return }
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: preview)
+            rotationCoordinator = coordinator
+            rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    self?.applyRotation()
+                }
+            }
+            applyRotation()
+        }
+
+        private func applyRotation() {
+            guard let coordinator = rotationCoordinator,
+                  let connection = preview.connection else { return }
+            let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
         }
     }
 }

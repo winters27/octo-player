@@ -2,6 +2,7 @@ package app.winters.octo.ui.home
 
 import app.winters.octo.ui.nav.ChartsRoute
 import app.winters.octo.ui.nav.HomeSectionsRoute
+import app.winters.octo.ui.connect.DevicesButton
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -59,6 +60,7 @@ import app.winters.octo.device.Access
 import app.winters.octo.discovery.Station
 import app.winters.octo.home.EDIT_HOME
 import app.winters.octo.home.HomeSection
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.ui.common.AlbumCard
 import app.winters.octo.ui.common.ArtistCircle
 import app.winters.octo.ui.common.LibrarySourceActions
@@ -89,6 +91,21 @@ import app.winters.octo.ui.common.choiceAnchor
 import app.winters.octo.ui.liveradio.FindNearCard
 import app.winters.octo.ui.liveradio.KeptStationCard
 import app.winters.octo.ui.nav.LiveRadioNearRoute
+
+/** Home's title line: Devices, then Edit Home once the shelves are drawn ([onEdit] set), quietly at its end. */
+@Composable
+fun HomeTitle(onEdit: (() -> Unit)?) {
+    PageHeader(
+        OctoStrings.t("nav.home"),
+        onBack = null,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DevicesButton()
+                if (onEdit != null) QuietButton(OctoStrings.t("home.edit"), onClick = onEdit)
+            }
+        },
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,17 +154,8 @@ fun HomeScreen(onOpen: (NavKey) -> Unit, vm: HomeViewModel = hiltViewModel()) {
     ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding()) {
             val layout = homeLayout(access, accessDismissed, librarySongs)
-            // Edit Home sits quietly at the end of the title's line once
-            // the shelves are drawn.
-            item {
-                PageHeader(
-                    "Home",
-                    onBack = null,
-                    trailing = if (layout.shelves && sections != null) ({ QuietButton(EDIT_HOME) { onOpen(HomeSectionsRoute) } }) else null,
-                )
-            }
+            item { HomeTitle(onEdit = if (layout.shelves && sections != null) ({ onOpen(HomeSectionsRoute) }) else null) }
             if (layout.askAccess) item(key = "access") { AccessCard(access, vm) }
-            item(key = "resume") { ResumeCard() }
             item(key = "whats-new") { WhatsNewCard() }
             copyCard?.let { card -> item(key = "copy") { CopySlot(card, vm, noticeAsk, Modifier.animateItem()) } }
             when {
