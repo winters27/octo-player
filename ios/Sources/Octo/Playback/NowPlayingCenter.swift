@@ -221,7 +221,6 @@ final class NowPlayingCenter {
             )
         }
 
-        print("Animated lock screen artwork: \(animatedArtwork.count) variants")
     }
     /// Gives the system the still image and local video file for
     /// an animated cover, loading each only when requested.
@@ -232,7 +231,8 @@ final class NowPlayingCenter {
         fetcher: LoopFetcher
     ) -> MPMediaItemAnimatedArtwork {
 
-        MPMediaItemAnimatedArtwork(
+        let files = NowPlayingLoopFiles()
+        return MPMediaItemAnimatedArtwork(
             artworkID: UUID().uuidString,
 
             previewImageRequestHandler: { size in
@@ -273,7 +273,7 @@ final class NowPlayingCenter {
                     return nil
                 }
 
-                return file
+                return await files.retain(file)
             }
         )
     }
@@ -398,5 +398,53 @@ final class NowPlayingCenter {
             }
             return .success
         }
+    }
+}
+
+
+/// Keeps the local video URLs handed to the system valid for the
+/// lifetime of their animated artwork, independently of loop eviction.
+private actor NowPlayingLoopFiles {
+    private let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("now-playing-\(UUID().uuidString)", isDirectory: true)
+
+    private var retained: [URL: URL] = [:]
+
+    func retain(_ source: URL) -> URL? {
+        guard source.isFileURL else { return nil }
+
+        let manager = FileManager.default
+
+        if let file = retained[source],
+           manager.fileExists(atPath: file.path) {
+            return file
+        }
+
+        let target = directory.appendingPathComponent(
+            "\(UUID().uuidString)-\(source.lastPathComponent)"
+        )
+
+        do {
+            try manager.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+
+            do {
+                try manager.linkItem(at: source, to: target)
+            } catch {
+                try manager.copyItem(at: source, to: target)
+            }
+
+            retained[source] = target
+            return target
+        } catch {
+            try? manager.removeItem(at: target)
+            return nil
+        }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
     }
 }
