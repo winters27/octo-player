@@ -235,12 +235,27 @@ struct PageTopLayoutTests {
         layout.recordHeaderSlot(minY: 132.0, leading: 0, appliedTop: 124)
         #expect(abs((layout.headerGap ?? -1) - 8.0) < 0.01)
 
-        // FavoritesView switches from ScrollView (gap 8.0) to LibraryList (gap 23.8)
+        // FavoritesView switches from ScrollView (gap 8.0, contentTop 111.2) to LibraryList (gap 23.8)
         layout.resetScrollContainer()
         #expect(layout.headerGap == nil)
         #expect(layout.contentTop == 124)
+        #expect(layout.staleScrollInsetTop != nil)
+        #expect(abs((layout.staleScrollInsetTop ?? 0) - 111.2) < 0.01)
 
+        // Pre-grow LibraryList cell 0 frame (111.2 + 23.8 = 135.0) arrives while insetTop is still 111.2
+        layout.updateScroll(offset: 0, insetTop: 111.2)
+        layout.recordHeaderSlot(minY: 135.0, leading: 0, appliedTop: 124)
+        #expect(layout.headerGap == nil)
+        let epochBeforeGrow = layout.slotEpoch
+
+        // When adjustedContentInset grows to 124, staleScrollInsetTop clears and advances slotEpoch
+        // so the pre-grow 135.0 frame is invalidated instead of latching a false 11.0 gap
         layout.updateScroll(offset: 0, insetTop: 124)
+        #expect(layout.staleScrollInsetTop == nil)
+        #expect(layout.headerGap == nil)
+        #expect(layout.slotEpoch > epochBeforeGrow)
+
+        // Post-grow slot at 147.8 measures exact gap 23.8
         layout.recordHeaderSlot(minY: 147.8, leading: 0, appliedTop: 124)
         #expect(abs((layout.headerGap ?? -1) - 23.8) < 0.01)
         #expect(abs(layout.contentTop - 95.4) < 0.01)

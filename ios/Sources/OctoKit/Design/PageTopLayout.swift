@@ -153,10 +153,11 @@ public struct PageTopLayout: Equatable, Sendable {
     /// (for example `ScrollView` <-> `LibraryList` in `FavoritesView`).
     public mutating func resetScrollContainer() {
         let oldAppliedTop = contentTop
+        let oldSafeTop = max(0, oldAppliedTop)
         headerGap = nil
         invalidateHeaderSlot()
         scrollInsetTop = nil
-        staleScrollInsetTop = (showsBackRoom && oldAppliedTop > probeTop + 0.5) ? oldAppliedTop : nil
+        staleScrollInsetTop = (showsBackRoom && abs(oldSafeTop - max(0, probeTop)) > 0.5) ? oldSafeTop : nil
         scrolled = 0
     }
 
