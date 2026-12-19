@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,7 @@ fun GlassInput(
     height: Dp = 48.dp,
     well: Boolean = false,
     readOnly: Boolean = false,
+    fontFamily: FontFamily? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -70,7 +72,8 @@ fun GlassInput(
         label = "input depth",
     )
 
-    val words = if (well) OctoType.formEntry else OctoType.body
+    val baseWords = if (well) OctoType.formEntry else OctoType.body
+    val words = if (fontFamily != null) baseWords.copy(fontFamily = fontFamily) else baseWords
     BasicTextField(
         value = value,
         onValueChange = onValueChange,

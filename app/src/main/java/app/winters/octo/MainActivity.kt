@@ -14,7 +14,7 @@ import app.winters.octo.theme.ThemeStore
 import app.winters.octo.theme.activeTheme
 import app.winters.octo.theme.barStyleFor
 import app.winters.octo.theme.base
-import app.winters.octo.theme.wallpaperPageColor
+import app.winters.octo.theme.materialPageColor
 import app.winters.octo.ui.imports.ImportInbox
 import app.winters.octo.ui.imports.fromHistory
 import app.winters.octo.ui.imports.sharedImport
@@ -105,7 +105,11 @@ class MainActivity : ComponentActivity() {
         val deviceDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val theme = activeTheme(settings, deviceDark)
         val material = look == AppLook.Material && AppLook.materialOffered
-        val page = if (material) wallpaperPageColor(this, deviceDark) ?: theme.base.page else theme.base.page
+        val page = if (material) {
+            materialPageColor(this, themes.materialColor.value, themes.seen.art, deviceDark)
+        } else {
+            theme.base.page
+        }
         val light = if (material) !deviceDark else theme.light
         window.setBackgroundDrawable(ColorDrawable(page))
         // The bars match that page from the first frame too; the root keeps

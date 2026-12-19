@@ -49,11 +49,13 @@ import app.winters.octo.design.OctoType
 import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.AppLook
+import app.winters.octo.theme.LocalMaterialArtSeed
 import app.winters.octo.theme.MATERIAL_LOOK
+import app.winters.octo.theme.MaterialColorSettings
 import app.winters.octo.theme.ResolvedPalette
 import app.winters.octo.theme.ThemeChoice
 import app.winters.octo.theme.isSystemDark
-import app.winters.octo.theme.rememberWallpaperKit
+import app.winters.octo.theme.rememberMaterialKit
 import app.winters.octo.ui.settings.rows.NoteRow
 import app.winters.octo.theme.ThemeStore
 import app.winters.octo.theme.activeTheme
@@ -85,6 +87,8 @@ fun ThemePicker(
 ) {
     val settings by store.settings.collectAsState()
     val look by store.look.collectAsState()
+    val materialColor by store.materialColor.collectAsState()
+    val materialArt = LocalMaterialArtSeed.current
     val material = look == AppLook.Material
     val active = activeTheme(settings, deviceDark).takeIf { !material }
     val perRow = themeCardsPerRow(LocalDensity.current.fontScale)
@@ -118,6 +122,8 @@ fun ThemePicker(
                                 val previewDark = if (material || settings.match) deviceDark else isSystemDark(fallback = deviceDark)
                                 MaterialCard(
                                     selected = material,
+                                    color = materialColor,
+                                    artSeed = materialArt,
                                     onPick = { store.pickLook(AppLook.Material) },
                                     deviceDark = previewDark,
                                     onNameLayout = onMaterialNameLayout,
@@ -155,12 +161,14 @@ private fun CheckMark(color: Color, modifier: Modifier = Modifier) {
 @Composable
 private fun MaterialCard(
     selected: Boolean,
+    color: MaterialColorSettings,
+    artSeed: Int?,
     onPick: () -> Unit,
     deviceDark: Boolean,
     onNameLayout: (TextLayoutResult) -> Unit,
     modifier: Modifier,
 ) {
-    val kit = rememberWallpaperKit(deviceDark) ?: return
+    val kit = rememberMaterialKit(color, artSeed, deviceDark)
     PreviewCard(MATERIAL_LOOK, kit.palette, selected, tag = null, onPick, onNameLayout = onNameLayout, modifier)
 }
 
@@ -234,7 +242,8 @@ private fun PreviewCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (selected) CheckMark(OctoColors.OnAccent, Modifier.size(14.dp))
+            val checkSize = if (LocalDensity.current.fontScale > ROOMY_TEXT_SCALE) 18.dp else 14.dp
+            if (selected) CheckMark(OctoColors.OnAccent, Modifier.size(checkSize))
             val labelStyle = OctoType.caption.copy(fontWeight = FontWeight.SemiBold)
             Text(
                 name,

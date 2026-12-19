@@ -20,19 +20,30 @@ data class AccentSeen(
     val glass: Boolean = false,
 )
 
-// The theme, its two Match slots and Match itself, kept in a file of their
-// own that is read synchronously, so the very first frame is drawn in the
-// right theme. The four values are written in one edit.
+// The theme, its two Match slots, Match itself, the look, and Material You's
+// color choice, kept in a file of their own that is read synchronously, so the
+// very first frame is drawn in the right theme.
 @Singleton
 class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private var writing = false
     private val state = MutableStateFlow(readSettings())
     private val lookState = MutableStateFlow(AppLook.named(prefs.getString(LOOK, null)))
+    private val materialColorState = MutableStateFlow(readMaterialColor())
 
     // Held in a field: the preferences keep only a weak reference to it.
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        state.value = readSettings()
-        lookState.value = AppLook.named(prefs.getString(LOOK, null))
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (writing) return@OnSharedPreferenceChangeListener
+        when (key) {
+            null -> {
+                state.value = readSettings()
+                lookState.value = AppLook.named(prefs.getString(LOOK, null))
+                materialColorState.value = readMaterialColor()
+            }
+            THEME, THEME_LIGHT, THEME_DARK, THEME_MATCH -> state.value = readSettings()
+            LOOK -> lookState.value = AppLook.named(prefs.getString(LOOK, null))
+            MATERIAL_COLOR, MATERIAL_CUSTOM_ARGB -> materialColorState.value = readMaterialColor()
+        }
     }
 
     init {
@@ -41,21 +52,67 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
 
     val settings: StateFlow<ThemeSettings> = state.asStateFlow()
     val look: StateFlow<AppLook> = lookState.asStateFlow()
+    val materialColor: StateFlow<MaterialColorSettings> = materialColorState.asStateFlow()
 
     fun pickLook(look: AppLook, offered: Boolean = AppLook.materialOffered) {
         val clean = if (look == AppLook.Material && !offered) AppLook.Octo else look
-        prefs.edit().putString(LOOK, clean.name).apply()
+        edit { putString(LOOK, clean.name) }
         lookState.value = clean
+    }
+
+    fun pickMaterialColor(
+        choice: MaterialColorChoice,
+        wallpaperOffered: Boolean = AppLook.wallpaperOffered,
+    ) {
+        val cleanChoice = if (choice == MaterialColorChoice.Wallpaper && !wallpaperOffered) {
+            MaterialColorChoice.Default
+        } else {
+            choice
+        }
+        val next = materialColorState.value.copy(choice = cleanChoice)
+        writeMaterialColor(next, wallpaperOffered)
+    }
+
+    fun pickMaterialCustom(argb: Int) {
+        val next = MaterialColorSettings(
+            choice = MaterialColorChoice.Custom,
+            customArgb = MaterialColorChoice.validCustomArgb(argb),
+            hasCustom = true,
+        )
+        writeMaterialColor(next)
+    }
+
+    fun writeMaterialColor(
+        next: MaterialColorSettings,
+        wallpaperOffered: Boolean = AppLook.wallpaperOffered,
+    ) {
+        val cleanChoice = if (next.choice == MaterialColorChoice.Wallpaper && !wallpaperOffered) {
+            MaterialColorChoice.Default
+        } else {
+            next.choice
+        }
+        val keepCustom = next.hasCustom || cleanChoice == MaterialColorChoice.Custom
+        val cleanArgb = MaterialColorChoice.validCustomArgb(next.customArgb)
+        val clean = MaterialColorSettings(
+            choice = cleanChoice,
+            customArgb = cleanArgb,
+            hasCustom = keepCustom,
+        )
+        edit {
+            putString(MATERIAL_COLOR, clean.choice.name)
+            if (keepCustom) putInt(MATERIAL_CUSTOM_ARGB, clean.customArgb) else remove(MATERIAL_CUSTOM_ARGB)
+        }
+        materialColorState.value = clean
     }
 
     // The four values at once, so nothing ever sees them disagree.
     fun write(next: ThemeSettings) {
-        prefs.edit()
-            .putString(THEME, next.theme.name)
-            .putString(THEME_LIGHT, next.light.name)
-            .putString(THEME_DARK, next.dark.name)
-            .putBoolean(THEME_MATCH, next.match)
-            .apply()
+        edit {
+            putString(THEME, next.theme.name)
+            putString(THEME_LIGHT, next.light.name)
+            putString(THEME_DARK, next.dark.name)
+            putBoolean(THEME_MATCH, next.match)
+        }
         state.value = next
     }
 
@@ -78,11 +135,20 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
         )
 
     fun see(seen: AccentSeen) {
-        prefs.edit().apply {
+        edit {
             putString(ACCENT_SEEN, seen.choice.name)
             if (seen.art != null) putInt(ART_SEEN, seen.art) else remove(ART_SEEN)
             putBoolean(GLASS_SEEN, seen.glass)
-        }.apply()
+        }
+    }
+
+    private inline fun edit(block: SharedPreferences.Editor.() -> Unit) {
+        writing = true
+        try {
+            prefs.edit().apply(block).apply()
+        } finally {
+            writing = false
+        }
     }
 
     private fun readSettings() = themeSettings(
@@ -92,9 +158,22 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
         prefs.getBoolean(THEME_MATCH, false),
     )
 
+    private fun readMaterialColor(): MaterialColorSettings {
+        val choice = MaterialColorChoice.named(prefs.getString(MATERIAL_COLOR, null))
+        val hasCustom = prefs.contains(MATERIAL_CUSTOM_ARGB) || choice == MaterialColorChoice.Custom
+        val customArgb = if (prefs.contains(MATERIAL_CUSTOM_ARGB)) {
+            MaterialColorChoice.validCustomArgb(prefs.getInt(MATERIAL_CUSTOM_ARGB, MaterialColorChoice.DefaultCustomArgb))
+        } else {
+            MaterialColorChoice.DefaultCustomArgb
+        }
+        return MaterialColorSettings(choice, customArgb, hasCustom = hasCustom)
+    }
+
     private companion object {
         const val FILE = "octo_theme"
         const val LOOK = "look"
+        const val MATERIAL_COLOR = "material_color"
+        const val MATERIAL_CUSTOM_ARGB = "material_custom_argb"
         const val THEME = "theme"
         const val THEME_LIGHT = "theme_light"
         const val THEME_DARK = "theme_dark"

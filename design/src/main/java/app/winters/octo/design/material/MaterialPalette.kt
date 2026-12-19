@@ -10,7 +10,6 @@ import app.winters.octo.theme.OctoAccentArgb
 import app.winters.octo.theme.ResolvedPalette
 import app.winters.octo.theme.ThemeChoice
 import app.winters.octo.theme.alphaArgb
-import app.winters.octo.theme.onDarkForm
 import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.resolvePalette
 
@@ -19,7 +18,7 @@ fun materialPalette(scheme: ColorScheme, light: Boolean): ResolvedPalette {
     val ink = scheme.onSurface.toArgb()
     val quiet = scheme.onSurfaceVariant.toArgb()
     val primary = scheme.primary.toArgb()
-    val overArtAccent = if (light) onDarkForm(primary) else primary
+    val overArtAccent = if (light) materialSwatchPrimary(primary, dark = true).toArgb() else primary
     return ResolvedPalette(
         theme = if (light) ThemeChoice.Daylight else ThemeChoice.Octo,
         light = light,
