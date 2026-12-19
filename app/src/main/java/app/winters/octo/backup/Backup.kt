@@ -32,6 +32,8 @@ import app.winters.octo.radio.legacyRadioDiscoveryMirror
 import app.winters.octo.radio.resolveRadioDiscoveryPercent
 import app.winters.octo.sound.SoundSettings
 import app.winters.octo.theme.AppLook
+import app.winters.octo.theme.MaterialColorChoice
+import app.winters.octo.theme.MaterialColorSettings
 import app.winters.octo.theme.ThemeSettings
 import app.winters.octo.theme.themeSettings
 import kotlinx.serialization.KSerializer
@@ -199,6 +201,8 @@ data class PlayerBackup(
     val themeDark: String? = null,
     val themeMatch: Boolean? = null,
     val look: String? = null,
+    val materialColor: String? = null,
+    val materialCustomColor: Int? = null,
     val language: String = AppLanguage.System.code,
 ) {
     // The theme settings this holds, a name this app does not know read as
@@ -207,6 +211,17 @@ data class PlayerBackup(
 
     // The look this holds, missing or unknown names reading safely as Octo.
     fun appLook(offered: Boolean = AppLook.materialOffered): AppLook = AppLook.named(look, offered)
+
+    // Material You's chosen color, missing or unknown names reading safely as
+    // Octo's default seed (and Wallpaper falling back when unavailable).
+    fun materialColorSettings(wallpaperOffered: Boolean = AppLook.wallpaperOffered): MaterialColorSettings {
+        val choice = MaterialColorChoice.named(materialColor, wallpaperOffered)
+        return MaterialColorSettings(
+            choice = choice,
+            customArgb = MaterialColorChoice.validCustomArgb(materialCustomColor),
+            hasCustom = materialCustomColor != null || choice == MaterialColorChoice.Custom,
+        )
+    }
 
     // The language this holds, missing or unknown codes reading safely as System.
     fun appLanguage(): AppLanguage = AppLanguage.fromCode(language)
@@ -239,6 +254,8 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         value.themeDark?.let { fields["themeDark"] = JsonPrimitive(it) }
         value.themeMatch?.let { fields["themeMatch"] = JsonPrimitive(it) }
         value.look?.let { fields["look"] = JsonPrimitive(it) }
+        value.materialColor?.let { fields["materialColor"] = JsonPrimitive(it) }
+        value.materialCustomColor?.let { fields["materialCustomColor"] = JsonPrimitive(it) }
         fields["language"] = JsonPrimitive(AppLanguage.fromCode(value.language).code)
         json.encodeJsonElement(JsonObject(fields))
     }
@@ -288,6 +305,8 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
             themeDark = text("themeDark"),
             themeMatch = (fields["themeMatch"] as? JsonPrimitive)?.booleanOrNull,
             look = text("look"),
+            materialColor = text("materialColor"),
+            materialCustomColor = number("materialCustomColor"),
             language = AppLanguage.fromCode(text("language")).code,
         )
     }

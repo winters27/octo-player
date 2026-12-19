@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -67,6 +68,7 @@ import app.winters.octo.server.ServerSync
 import app.winters.octo.sound.SoundEngine
 import app.winters.octo.sound.SoundSettings
 import app.winters.octo.theme.LocalActiveTheme
+import app.winters.octo.theme.LocalThemeStore
 import app.winters.octo.ui.common.ScreenTitle
 import app.winters.octo.ui.common.screenPadding
 import app.winters.octo.diagnostics.crashSwitchShown
@@ -341,7 +343,13 @@ private fun Categories(onOpen: (NavKey) -> Unit, vm: SettingsViewModel) {
         CategoryRow(
             OctoIcons.Appearance,
             SettingsPage.Appearance.title,
-            appearanceSummary(LocalActiveTheme.current, player.ambient, player.liveBackground && LiveBackgroundSupported, material = LocalLookKit.current != null),
+            appearanceSummary(
+                LocalActiveTheme.current,
+                player.ambient,
+                player.liveBackground && LiveBackgroundSupported,
+                material = LocalLookKit.current != null,
+                materialColor = LocalThemeStore.current?.materialColor?.collectAsState()?.value,
+            ),
         ) { open(SettingsPage.Appearance) }
     }
     SettingsGroup(title = OctoStrings.t("library.your_music"), separatorInset = IconRowInset) {

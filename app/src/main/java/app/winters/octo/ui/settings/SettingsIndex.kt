@@ -11,6 +11,7 @@ import app.winters.octo.animated.AnimatedArtSetting
 import app.winters.octo.diagnostics.BugDetailsWords
 import app.winters.octo.i18n.LANGUAGE_CHOICE_OFFERED
 import app.winters.octo.i18n.OctoStrings
+import app.winters.octo.theme.AppLook
 import app.winters.octo.ui.search.rankSettings
 import kotlinx.serialization.Serializable
 
@@ -344,6 +345,28 @@ object SettingsIndex {
         "accent_glass", SettingsPage.Appearance, "Color the glass", "The bar, glass buttons and sheets take the accent too",
         listOf("glass", "glaze", "frosted", "bar", "tint", "accent", "color", "colour", "theme", "стекло"),
         section = "Accent color", titleKey = "settings.glass_tint", sectionKey = "settings.accent_color",
+    )
+    val MaterialColor = add(
+        "material_color", SettingsPage.Appearance, "Color", "Choose a color for Material You, or follow album art or wallpaper",
+        buildList {
+            addAll(
+                listOf(
+                    "material", "material you", "color", "colour", "swatch", "album art", "monochrome", "slate",
+                    "indigo", "teal", "emerald", "amber", "coral", "rose", "violet",
+                    "цвет", "обложка", "палитра",
+                ),
+            )
+            if (AppLook.wallpaperOffered) addAll(listOf("wallpaper", "обои"))
+        },
+        section = "Material You",
+        titleKey = "material.color_title",
+        summaryKey = if (AppLook.wallpaperOffered) "material.color_summary" else "material.color_summary_no_wallpaper",
+        sectionKey = "theme.material",
+    )
+    val MaterialCustomColor = add(
+        "material_custom_color", SettingsPage.Appearance, "Custom color", "Pick any color by hue, vibrance or hex code",
+        listOf("custom", "color", "colour", "hex", "hue", "vibrance", "picker", "material you", "свой цвет", "оттенок", "насыщенность"),
+        section = "Material You", titleKey = "material.custom_title", summaryKey = "material.custom_summary", sectionKey = "theme.material",
     )
     val ReduceMotion = add(
         "reduce_motion", SettingsPage.Appearance, "Reduce motion", "What moves only for show holds still",
@@ -739,12 +762,24 @@ object SettingsIndex {
         )
     }
 
+    // Settings that belong only to Material You and are hidden while an Octo
+    // theme is active.
+    internal val materialOnlyAppearance: Set<SettingEntry> by lazy {
+        setOf(
+            MaterialColor,
+            MaterialCustomColor,
+        )
+    }
+
     // What search may find: everything, minus the crash switch when the server
     // does not take reports, minus Octo-only appearance rows while Material
-    // You is active, and minus Language while the apps offer no choice.
+    // You is active (and vice versa), and minus Language while the apps offer no choice.
     fun searchable(octoServer: Boolean, material: Boolean = false): List<SettingEntry> =
         registered.filter {
-            (octoServer || it !== SendCrashReports) && (!material || it !in octoOnlyAppearance) && (LANGUAGE_CHOICE_OFFERED || it !== Language)
+            (octoServer || it !== SendCrashReports) &&
+                (!material || it !in octoOnlyAppearance) &&
+                (material || it !in materialOnlyAppearance) &&
+                (LANGUAGE_CHOICE_OFFERED || it !== Language)
         }
 
     fun byId(id: String): SettingEntry? = registered.firstOrNull { it.id == id }

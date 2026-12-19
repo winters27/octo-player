@@ -6,6 +6,7 @@ import app.winters.octo.covers.lchToArgb
 import app.winters.octo.covers.toLch
 import app.winters.octo.player.immersive.relativeLuminance
 import app.winters.octo.theme.AppLook
+import app.winters.octo.theme.MaterialColorChoice
 import app.winters.octo.theme.ThemeChoice
 import org.junit.After
 import org.junit.Assume.assumeTrue
@@ -70,11 +71,12 @@ class MaterialLookShotsTest {
         stage.shoot("look/material-swatch", "appearance-before-light")
         stage.back()
 
-        // Switch into Material You and walk every screen in blue (coast) & red (rosewood), dark & light.
+        // Switch into Material You (Wallpaper opt-in) and walk every screen in blue (coast) & red (rosewood), dark & light.
         for ((name, hue) in listOf("coast" to COAST, "rosewood" to ROSEWOOD)) {
             for (night in listOf(true, false)) {
                 stage.turn(night) {
                     Wallpaper.hue = hue
+                    it.themes.pickMaterialColor(MaterialColorChoice.Wallpaper)
                     it.themes.pickLook(AppLook.Material)
                 }
                 stage.setPlayingDefault()
@@ -96,6 +98,7 @@ class MaterialLookShotsTest {
         for (night in listOf(true, false)) {
             stage.turn(night) {
                 Wallpaper.hue = COAST
+                it.themes.pickMaterialColor(MaterialColorChoice.Wallpaper)
                 it.themes.pickLook(AppLook.Material)
                 RuntimeEnvironment.setFontScale(2.0f)
             }
@@ -113,6 +116,74 @@ class MaterialLookShotsTest {
             stage.tap("Appearance")
             stage.shoot(folder, "appearance")
         }
+    }
+
+    @Test
+    fun materialColorPickerShots() {
+        stage.open {
+            it.themes.pickLook(AppLook.Material)
+            it.themes.pickMaterialColor(MaterialColorChoice.Octo)
+        }
+        stage.steadyHome(false)
+
+        // Default Octo Material You in dark mode: Appearance showing swatches + Custom color row.
+        stage.turn(night = true) {
+            Wallpaper.hue = ROSEWOOD
+            it.themes.pickLook(AppLook.Material)
+            it.themes.pickMaterialColor(MaterialColorChoice.Octo)
+        }
+        stage.tab("Settings")
+        stage.tab("Settings")
+        stage.tap("Appearance")
+        stage.shoot("look/material-colors", "appearance-dark-octo")
+
+        // Open Custom color sheet in dark mode.
+        stage.tap("Custom color")
+        stage.shoot("look/material-colors", "custom-sheet-dark")
+        stage.tap("Cancel")
+
+        // Coral preset in light mode + Home tinted in Coral.
+        stage.turn(night = false) {
+            Wallpaper.hue = COAST
+            it.themes.pickLook(AppLook.Material)
+            it.themes.pickMaterialColor(MaterialColorChoice.Coral)
+        }
+        stage.tab("Settings")
+        stage.tab("Settings")
+        stage.tap("Appearance")
+        stage.shoot("look/material-colors", "appearance-light-coral")
+
+        // Open Custom color sheet in light mode.
+        stage.tap("Custom color")
+        stage.shoot("look/material-colors", "custom-sheet-light")
+        stage.tap("Use color")
+        stage.shoot("look/material-colors", "appearance-light-custom-applied")
+
+        // Monochrome preset in dark mode.
+        stage.turn(night = true) {
+            it.themes.pickLook(AppLook.Material)
+            it.themes.pickMaterialColor(MaterialColorChoice.Slate)
+        }
+        stage.tab("Settings")
+        stage.tab("Settings")
+        stage.tap("Appearance")
+        stage.shoot("look/material-colors", "appearance-dark-monochrome")
+
+        // 200% font scale on Appearance scrolled to show Material color swatches + Custom color row + sheet.
+        stage.turn(night = true) {
+            it.themes.pickLook(AppLook.Material)
+            it.themes.pickMaterialCustom(0xFF4E62D8.toInt())
+            RuntimeEnvironment.setFontScale(2.0f)
+        }
+        stage.tab("Settings")
+        stage.tab("Settings")
+        stage.scrollBy(500f)
+        stage.tap("Appearance")
+        stage.scrollBy(700f)
+        stage.shoot("look/material-colors", "appearance-200-dark")
+        stage.tap("Custom color")
+        stage.shoot("look/material-colors", "custom-sheet-200-dark")
+        stage.tap("Cancel")
     }
 }
 

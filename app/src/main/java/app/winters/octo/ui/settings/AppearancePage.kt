@@ -2,7 +2,13 @@ package app.winters.octo.ui.settings
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -98,11 +104,23 @@ fun AppearancePage(
     val languages = LocalLanguageStore.current
     val strings = LocalOctoStrings.current
     val own = LocalLookKit.current == null
+    val deviceDark = LocalDeviceDark.current
     val strengths = strengthChoices()
+    var showCustomColor by rememberSaveable { mutableStateOf(false) }
+    var customSheetSession by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(own) { if (own) showCustomColor = false }
 
     SettingsPageFrame(SettingsPage.Appearance.title, onBack, highlight) {
         if (themes != null) {
-            SettingsGroup { ThemePicker(themes, LocalDeviceDark.current) }
+            SettingsGroup { ThemePicker(themes, deviceDark) }
+        }
+        if (!own && themes != null) {
+            SettingsGroup {
+                MaterialColorRows(themes, deviceDark) {
+                    customSheetSession++
+                    showCustomColor = true
+                }
+            }
         }
         if (languages != null && LANGUAGE_CHOICE_OFFERED) {
             val selectedLanguage by languages.language.collectAsStateWithLifecycle()
@@ -190,5 +208,16 @@ fun AppearancePage(
                 helper = strings["settings.reduce_motion_helper"],
             )
         }
+    }
+    if (themes != null) {
+        val materialColor by themes.materialColor.collectAsState()
+        MaterialCustomColorSheet(
+            visible = showCustomColor && !own,
+            session = customSheetSession,
+            current = materialColor,
+            deviceDark = deviceDark,
+            onPick = themes::pickMaterialCustom,
+            onDismiss = { showCustomColor = false },
+        )
     }
 }

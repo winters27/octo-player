@@ -20,7 +20,9 @@ import app.winters.octo.radio.radioDiscoverySummary
 import app.winters.octo.server.CopyRunState
 import app.winters.octo.server.copyStatus
 import app.winters.octo.theme.MATERIAL_LOOK
+import app.winters.octo.theme.MaterialColorSettings
 import app.winters.octo.theme.ThemeChoice
+import app.winters.octo.theme.materialColorSummaryName
 
 // The one line under each category on the front page, saying how it is set
 // now. Parts are joined with a middle dot, and the most telling come first.
@@ -65,9 +67,15 @@ fun radioSummary(prefs: PlayerPrefs, mode: OutsideMusic): String = line(
     OctoStrings.t("radio.live_radio"),
 )
 
-fun appearanceSummary(theme: ThemeChoice, ambient: AmbientPrefs, liveBackground: Boolean, material: Boolean = false): String = line(
+fun appearanceSummary(
+    theme: ThemeChoice,
+    ambient: AmbientPrefs,
+    liveBackground: Boolean,
+    material: Boolean = false,
+    materialColor: MaterialColorSettings? = null,
+): String = line(
     if (material) MATERIAL_LOOK else theme.label,
-    if (material) null else when (ambient.strength) {
+    if (material) materialColor?.let(::materialColorSummaryName) else when (ambient.strength) {
         AmbientStrength.Off -> OctoStrings.t("settings.ambient_no_glow")
         AmbientStrength.Subtle -> OctoStrings.t("settings.ambient_subtle_glow")
         AmbientStrength.Rich -> OctoStrings.t("settings.ambient_rich_glow")

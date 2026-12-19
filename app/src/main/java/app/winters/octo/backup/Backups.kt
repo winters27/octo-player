@@ -132,6 +132,7 @@ class Backups @Inject constructor(
         val playlistNames = userDao.playlists().first().associate { it.id to it.name }
         val theme = themes.settings.value
         val appLook = themes.look.value
+        val materialColor = themes.materialColor.value
         val appLanguage = languages.language.value
         val likedAlbums = favouritesDao.likedAlbumRows().sortedBy { it.likedAt }
         val likedArtists = favouritesDao.likedArtistRows().sortedBy { it.likedAt }
@@ -142,7 +143,17 @@ class Backups @Inject constructor(
         val keyed = songKeysOf(offsets.keys.toList())
         Backup(
             createdAt = now,
-            player = PlayerBackup(playerPrefs, theme.theme.name, theme.light.name, theme.dark.name, theme.match, appLook.name, appLanguage.code),
+            player = PlayerBackup(
+                prefs = playerPrefs,
+                theme = theme.theme.name,
+                themeLight = theme.light.name,
+                themeDark = theme.dark.name,
+                themeMatch = theme.match,
+                look = appLook.name,
+                materialColor = materialColor.choice.name,
+                materialCustomColor = materialColor.customArgb.takeIf { materialColor.hasCustom || materialColor.choice == app.winters.octo.theme.MaterialColorChoice.Custom },
+                language = appLanguage.code,
+            ),
             streaming = streamPrefs,
             sound = SoundBackup(perOutput, profiles),
             presets = presets.saved().map { PresetBackup(it.name, it.gains) },
@@ -237,6 +248,7 @@ class Backups @Inject constructor(
         backup.player?.let {
             themes.write(it.themes())
             themes.pickLook(it.appLook())
+            themes.writeMaterialColor(it.materialColorSettings())
             languages.restoreFromBackup(it.language)
         }
         backup.sound?.let { sound.restore(it.perOutput, it.profiles) }

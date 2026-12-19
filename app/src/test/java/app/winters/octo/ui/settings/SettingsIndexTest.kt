@@ -319,6 +319,11 @@ class SettingsIndexTest {
             assertTrue("${entry.id} searchable in Octo", entry in inOcto)
             assertFalse("${entry.id} hidden in Material", entry in inMaterial)
         }
+        val materialOnly = listOf(SettingsIndex.MaterialColor, SettingsIndex.MaterialCustomColor)
+        materialOnly.forEach { entry ->
+            assertFalse("${entry.id} hidden in Octo", entry in inOcto)
+            assertTrue("${entry.id} searchable in Material", entry in inMaterial)
+        }
         assertTrue("Theme stays searchable in Material", SettingsIndex.Theme in inMaterial)
     }
 }
