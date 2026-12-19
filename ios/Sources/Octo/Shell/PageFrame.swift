@@ -193,9 +193,10 @@ private final class BarProbeCache {
         if reading.barHeight > 1 || reading.barInSideColumn {
             nextMetrics = reading.metrics
         } else if let prev = nextMetrics,
-                  abs(Double(reading.windowTop) - prev.windowTop) > 0.5
+                  prev.barInSideColumn
+                      || abs(Double(reading.windowTop) - prev.windowTop) > 0.5
                       || abs(Double(reading.cornerTop) - prev.cornerTop) > 0.5 {
-            // Window insets changed (e.g. rotated while on bar-hidden Search): drop stale metrics.
+            // Window insets or Duo side-column state changed while on a bar-hidden tab: drop stale metrics.
             nextMetrics = nil
         }
         entries[key] = Entry(window: window, metrics: nextMetrics, measuredBacks: backs)
@@ -600,6 +601,7 @@ private struct BarFrameProbe: UIViewRepresentable {
         private var last: BarProbeReading?
         private var lastScrollOffset: CGFloat?
         private var lastScrollInset: CGFloat?
+        private var pendingContainerSwap = false
         private weak var scroll: UIScrollView?
         private var watch: NSKeyValueObservation?
         private var insetWatch: NSKeyValueObservation?
@@ -638,6 +640,7 @@ private struct BarFrameProbe: UIViewRepresentable {
                 watch = nil
                 insetWatch = nil
                 scroll = nil
+                pendingContainerSwap = false
                 backRetries = 0
                 backRetryPending = false
                 return
@@ -788,10 +791,15 @@ private struct BarFrameProbe: UIViewRepresentable {
         /// let go.
         private func follow(_ found: UIScrollView?) {
             guard let found else {
+                if let existing = scroll, existing.window != nil {
+                    syncScroll(existing)
+                    return
+                }
                 if scroll != nil || watch != nil || insetWatch != nil {
                     scroll = nil
                     watch = nil
                     insetWatch = nil
+                    pendingContainerSwap = true
                     emitScroll(0, insetTop: nil)
                 }
                 return
@@ -802,7 +810,10 @@ private struct BarFrameProbe: UIViewRepresentable {
                 syncScroll(found)
                 return
             }
-            let swapped = scroll != nil && scroll !== found
+            let swapped = pendingContainerSwap
+                || (scroll != nil && scroll !== found)
+                || (scroll == nil && (watch != nil || insetWatch != nil))
+            pendingContainerSwap = false
             scroll = found
             if swapped {
                 lastScrollOffset = nil

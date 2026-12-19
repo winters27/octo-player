@@ -270,6 +270,77 @@ struct PageTopLayoutTests {
         #expect(!layout.settled)
     }
 
+    @Test func warmSeededSearchPushBarHiddenToVisibleNeverDeadlocksStaleScrollInset() {
+        var layout = PageTopLayout(hasBack: true, titleBesideBack: true)
+        layout.seed(from: Self.iphonePortraitBar)
+        layout.lineHeight = 62.3
+        layout.lineInHeader = 27.1
+        layout.titleSize = 32
+
+        // Frame 1 applies seeded probeTop = 124; scroll view reports adjustedContentInset = 124
+        layout.updateScroll(offset: 0, insetTop: 124)
+        layout.recordHeaderSlot(minY: 147.8, leading: 0, appliedTop: 124)
+
+        // Probe sees Search's still-hidden bar (barHeight = 0) before toolbar unhides
+        layout.apply(BarProbeMetrics(
+            windowTop: 62,
+            cornerTop: 0,
+            barHeight: 0,
+            barInSideColumn: false,
+            backInBarX: 38,
+            backInBarY: 21.7
+        ))
+        #expect(layout.staleScrollInsetTop == 124)
+
+        // Next runloop turn: bar unhides (barHeight = 54 -> probeTop = 124) while scrollInsetTop
+        // is ALREADY 124. staleScrollInsetTop MUST clear so measurement does not deadlock.
+        layout.apply(Self.iphonePortraitBar)
+        #expect(layout.staleScrollInsetTop == nil)
+        layout.recordHeaderSlot(minY: 147.8, leading: 0, appliedTop: 124)
+        #expect(abs((layout.headerGap ?? -1) - 23.8) < 0.01)
+        #expect(abs(layout.contentTop - 95.4) < 0.01)
+        #expect(layout.settled)
+    }
+
+    @Test func portraitSeededPageIntoLandscapeBeforeFirstSettleRejectsStaleShrinkSlot() {
+        var layout = PageTopLayout(hasBack: true, titleBesideBack: true)
+        layout.seed(from: Self.iphonePortraitBar)
+        layout.lineHeight = 62.3
+        layout.lineInHeader = 27.1
+        layout.titleSize = 32
+
+        // Frame 1 applies seeded portrait probeTop = 124 before live probe confirms
+        layout.updateScroll(offset: 0, insetTop: 124)
+        layout.recordHeaderSlot(minY: 147.8, leading: 0, appliedTop: 124)
+        #expect(layout.headerGap == nil)
+
+        // Live probe arrives with compact landscape bar (probeTop = 40) while headerGap is still nil
+        let landscape = BarProbeMetrics(
+            windowTop: 0,
+            cornerTop: 0,
+            barHeight: 32,
+            barInSideColumn: false,
+            backInBarX: 38,
+            backInBarY: 16,
+            backMeasured: true
+        )
+        layout.apply(landscape)
+        #expect(layout.headerSlotY == nil)
+        #expect(layout.staleScrollInsetTop == 124)
+
+        // Stale frame with old Y=147.8 and new appliedTop=40 must be rejected
+        layout.recordHeaderSlot(minY: 147.8, leading: 0, appliedTop: 40)
+        #expect(layout.headerGap == nil)
+
+        // Once UIScrollView shrinks inset to 40 and moves cell 0 to 63.8, gap measures 23.8
+        layout.updateScroll(offset: 0, insetTop: 40)
+        #expect(layout.staleScrollInsetTop == nil)
+        layout.recordHeaderSlot(minY: 63.8, leading: 0, appliedTop: 40)
+        #expect(abs((layout.headerGap ?? -1) - 23.8) < 0.01)
+        #expect(abs(layout.contentTop - (16.0 - 27.1 + 62.3 - 23.8)) < 0.01)
+        #expect(layout.settled)
+    }
+
     @Test func pageFrameAndHeaderUsePageLocalCoordinateSpaceAndAppliedTopEnvironment() throws {
         let pageFrame = try MemorySourceTests.code("Octo/Shell/PageFrame.swift")
         let pageHeader = try MemorySourceTests.code("Octo/Shell/PageHeader.swift")

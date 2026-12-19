@@ -121,7 +121,8 @@ public struct PageTopLayout: Equatable, Sendable {
     /// Applies a fresh window/bar probe reading. Keeps a measured `headerGap` across pure
     /// portrait/landscape bar-height or status-bar resizes on the same scroll container (so
     /// `contentTop` updates in one step without a shrink-race), and resets `headerGap` whenever
-    /// horizontal back-room mode is entered or exited.
+    /// horizontal back-room mode is entered or exited. When `headerGap` is still unmeasured and
+    /// `contentTop` changes, clears stale slots and marks any mismatched `scrollInsetTop` stale.
     public mutating func apply(_ reading: BarProbeMetrics) {
         let oldAppliedTop = contentTop
         let wasShowingBack = showsBackRoom
@@ -135,12 +136,14 @@ public struct PageTopLayout: Equatable, Sendable {
         windowMeasured = true
         if !showsBackRoom || !wasShowingBack || barInSideColumn != wasInSideColumn {
             headerGap = nil
-            if abs(oldAppliedTop - contentTop) > 0.5 {
-                headerSlotY = nil
-                headerSlotAppliedTop = nil
-                if let insetTop = scrollInsetTop {
-                    staleScrollInsetTop = insetTop
-                }
+        }
+        if headerGap == nil && abs(oldAppliedTop - contentTop) > 0.5 {
+            headerSlotY = nil
+            headerSlotAppliedTop = nil
+            if let insetTop = scrollInsetTop, abs(insetTop - max(0, contentTop)) > 0.5 {
+                staleScrollInsetTop = insetTop
+            } else {
+                staleScrollInsetTop = nil
             }
         }
         measureGap()
@@ -149,11 +152,12 @@ public struct PageTopLayout: Equatable, Sendable {
     /// Resets scroll-container-dependent measurements when a page swaps its scroll container
     /// (for example `ScrollView` <-> `LibraryList` in `FavoritesView`).
     public mutating func resetScrollContainer() {
+        let oldAppliedTop = contentTop
         headerGap = nil
         headerSlotY = nil
         headerSlotAppliedTop = nil
         scrollInsetTop = nil
-        staleScrollInsetTop = nil
+        staleScrollInsetTop = (showsBackRoom && oldAppliedTop > probeTop + 0.5) ? oldAppliedTop : nil
         scrolled = 0
     }
 
@@ -167,8 +171,12 @@ public struct PageTopLayout: Equatable, Sendable {
         }
         if !wasShowingBack && showsBackRoom {
             headerGap = nil
-            if abs(oldAppliedTop - contentTop) > 0.5, let insetTop = scrollInsetTop {
-                staleScrollInsetTop = insetTop
+            if abs(oldAppliedTop - contentTop) > 0.5 {
+                if let insetTop = scrollInsetTop, abs(insetTop - max(0, contentTop)) > 0.5 {
+                    staleScrollInsetTop = insetTop
+                } else {
+                    staleScrollInsetTop = nil
+                }
             }
         }
         headerSlotY = minY
