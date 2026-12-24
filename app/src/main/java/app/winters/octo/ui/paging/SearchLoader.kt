@@ -3,11 +3,12 @@ package app.winters.octo.ui.paging
 import app.winters.octo.catalog.ListsDao
 import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.rawQuery
+import app.winters.octo.catalog.searchMatch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 // The songs a search found, as its screen ran it: songs whose title holds
-// the words first, then those whose artist does, each by title, then id;
+// the whole search first, then the others that match, each by title, then id;
 // the list ends at its `cap`-th row, a key read once and then kept, so a
 // walk from any row stops where the screen's list did. Each page is a scan
 // with a page-sized sort, as today's search is.
@@ -28,7 +29,9 @@ class SearchLoader(private val dao: ListsDao, private val q: String, private val
     override val songsOnce = true
 
     private val words = listOf(SqlValue.Text(q))
-    private val matches = "(t.searchKey LIKE '%' || ? || '%' OR lower(t.artist) LIKE '%' || ? || '%')"
+    private val match = searchMatch(q)
+    private val matches = match.sql
+    private val found = match.args.map { SqlValue.Text(it) }
     private val m = "(t.searchKey LIKE '%' || ? || '%')"
 
     private fun key(row: app.winters.octo.catalog.KeyedTrack) = RowKey(0, listOf(SqlValue.Int64(row.k0 ?: 0), SqlValue.Text(row.track.sortKey)), row.track.id)
@@ -56,7 +59,7 @@ class SearchLoader(private val dao: ListsDao, private val q: String, private val
             "ORDER BY $m ${if (forward) "DESC" else ""}, t.sortKey ${if (forward) "" else "DESC"}, t.id ${if (forward) "" else "DESC"} $limit"
         // The select's mark comes first, then the filter's, then the rest,
         // then the order's.
-        val all = words + words + words + args + words
+        val all = words + found + args + words
         return reads.rows(sql, all).map { Keyed(key(it), it.track) }
     }
 
@@ -69,14 +72,14 @@ class SearchLoader(private val dao: ListsDao, private val q: String, private val
 
     override suspend fun count(): Int {
         val (c, a) = bounded()
-        return dao.count(rawQuery("SELECT COUNT(*) FROM track t WHERE ${(listOf(matches) + c).joinToString(" AND ")}", words + words + a))
+        return dao.count(rawQuery("SELECT COUNT(*) FROM track t WHERE ${(listOf(matches) + c).joinToString(" AND ")}", found + a))
     }
 
     override suspend fun survey(anchor: RowKey?): Survey {
         end()
         val before = anchor?.let {
             val (c, a) = bounded()
-            dao.count(rawQuery("SELECT COUNT(*) FROM track t WHERE ${(listOf(matches, past(false)) + c).joinToString(" AND ")}", words + words + pastArgs(it) + a))
+            dao.count(rawQuery("SELECT COUNT(*) FROM track t WHERE ${(listOf(matches, past(false)) + c).joinToString(" AND ")}", found + pastArgs(it) + a))
         }
         return Survey(count(), null, before)
     }
