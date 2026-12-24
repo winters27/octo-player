@@ -139,13 +139,26 @@ interface CatalogDao {
     @Query("SELECT * FROM artist WHERE searchKey IN (:keys)")
     suspend fun artistsWithKeys(keys: List<String>): List<ArtistEntity>
 
-    // Songs whose title holds the words, then those whose artist does (an
-    // artist's name matched as typed, accents and all), each by title.
-    @Query(
-        "SELECT * FROM track WHERE searchKey LIKE '%' || :q || '%' OR lower(artist) LIKE '%' || :q || '%' " +
-            "ORDER BY searchKey LIKE '%' || :q || '%' DESC, sortKey LIMIT :limit",
-    )
-    suspend fun searchTracks(q: String, limit: Int): List<TrackEntity>
+    // Songs whose title holds the whole search first, then the others that
+    // match (see searchMatch), each by title. Artist and album names are
+    // matched as typed, accents and all.
+    suspend fun searchTracks(q: String, limit: Int): List<TrackEntity> {
+        val match = searchMatch(q)
+        return foundTracks(
+            RoomRawQuery(
+                "SELECT t.* FROM track t WHERE ${match.sql} " +
+                    "ORDER BY t.searchKey LIKE '%' || ? || '%' DESC, t.sortKey LIMIT ?",
+            ) { statement ->
+                var i = 1
+                match.args.forEach { statement.bindText(i++, it) }
+                statement.bindText(i++, q)
+                statement.bindLong(i, limit.toLong())
+            },
+        )
+    }
+
+    @RawQuery
+    suspend fun foundTracks(query: RoomRawQuery): List<TrackEntity>
 
     @Query("SELECT COUNT(*) FROM track WHERE sourceId = :sourceId")
     fun trackCount(sourceId: String): Flow<Int>
