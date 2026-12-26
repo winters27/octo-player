@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import app.winters.octo.catalog.searchKey
 import app.winters.octo.discovery.AlbumShare
 import app.winters.octo.discovery.albumShare
+import app.winters.octo.discovery.isExternalPlaylist
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.library.isOutsideSong
 import app.winters.octo.desktop.server.Connection
@@ -75,11 +76,12 @@ data class OutsideResults(
     val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(),
     val partAlbums: List<Album> = emptyList(),
+    val playlists: List<Album> = emptyList(),
 ) {
     val isEmpty get() = notInLibraryEmpty && partAlbums.isEmpty()
 
     // Nothing to list under "Not in your library".
-    val notInLibraryEmpty get() = songs.isEmpty() && albums.isEmpty() && artists.isEmpty()
+    val notInLibraryEmpty get() = songs.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()
 }
 
 data class SearchFound(val library: LibraryResults, val outside: OutsideResults)
@@ -170,7 +172,7 @@ fun splitResults(
     hideOutside: Boolean = false,
     // Whether the answer marks anything as outside; for the answer as it
     // came, before what was found online is taken out of it.
-    marked: Boolean = sent.song.any { it.isExternal } || sent.album.any { it.isExternal },
+    marked: Boolean = sent.song.any { it.isExternal } || sent.album.any { it.isExternal || it.isExternalPlaylist() },
 ): SearchFound {
     if (hideOutside) {
         // Songs are told apart even where they would otherwise count as the
@@ -178,7 +180,7 @@ fun splitResults(
         // say. What is left over as outside is dropped, not listed.
         val telling = outsideOn && index != null
         val kept = sent.copy(
-            album = if (telling) sent.album else sent.album.filterNot { it.isExternal },
+            album = if (telling) sent.album else sent.album.filterNot { it.isExternal || it.isExternalPlaylist() },
             song = sent.song.filterNot { if (marked) it.isExternal else isOutsideSong(it, index, canFetch = true) },
         )
         return splitResults(kept, query, filter, playlists, index, outsideOn, marked = marked).copy(outside = OutsideResults())
@@ -191,7 +193,8 @@ fun splitResults(
     // copy here, once: the library's songs are only library songs, so none
     // of them reads as "not in your library" with a "+" beside it.
     val songs = if (telling) held.map { if (it.isExternal) index.copyOf(it) ?: it else it }.distinctBy { it.id } else held
-    val (libraryAlbums, foundAlbums) = if (telling) sent.album.partition { index.hasAlbum(it.id) || marked && !it.isExternal } else sent.album to emptyList()
+    val (externalPlaylists, regularSentAlbums) = if (telling) sent.album.partition { it.isExternalPlaylist() } else emptyList<Album>() to sent.album
+    val (libraryAlbums, foundAlbums) = if (telling) regularSentAlbums.partition { index.hasAlbum(it.id) || marked && !it.isExternal } else regularSentAlbums to emptyList()
     // An album found online that is a library album by its very name and
     // artist is that album. One the library holds every song of (Octo
     // counts them) is the library's too: it opens with the library's copies.
@@ -220,6 +223,7 @@ fun splitResults(
             albums = if (caps.albums > 0) outsideAlbums else emptyList(),
             artists = if (caps.artists > 0) outsideArtists else emptyList(),
             partAlbums = if (caps.albums > 0) partAlbums else emptyList(),
+            playlists = if (caps.playlists > 0) externalPlaylists else emptyList(),
         ),
     )
 }
@@ -329,13 +333,19 @@ class SearchModel(
 
     private suspend fun ask(query: String, filter: SearchFilter): SearchResult {
         val caps = searchCaps(filter)
-        return if (caps.artists + caps.albums + caps.songs == 0) {
+        // Subsonic `search3` delivers external streaming playlists inside `album`.
+        val askAlbums = when {
+            caps.albums > 0 -> caps.albums + 1
+            caps.playlists > 0 && connection.acquires && !libraryOnly() -> 20
+            else -> 0
+        }
+        return if (caps.artists + askAlbums + caps.songs == 0) {
             SearchResult()
         } else {
             connection.client.search(
                 query,
                 artists = if (caps.artists > 0) caps.artists + 1 else 0,
-                albums = if (caps.albums > 0) caps.albums + 1 else 0,
+                albums = askAlbums,
                 songs = if (caps.songs > 0) maxOf(caps.songs + 1, MIN_SONGS) else 0,
             )
         }

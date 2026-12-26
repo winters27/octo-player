@@ -92,4 +92,32 @@ class SearchSectionsTest {
         val plain = Resolved.Found(find("find:e2"))
         assertSame(plain, asAdopted(plain, setOf("t-9")))
     }
+
+    @Test
+    fun externalPlaylistsStayInPlaylistsFilterAndSurviveSongFiltering() {
+        val playlist = OnlineAlbum("pl-deezer-42", "Playlist de Noel", "🎵 Deezer Marie", "curator-deezer-marie", 2025, 25, null)
+        val album = OnlineAlbum("ext-a", "Merry Christmas", "Mariah Carey", "ar-1", 1994, 10, null)
+        val found = Discovered(
+            songs = listOf(track("find:e1", "Snowman")),
+            albums = listOf(album),
+            artists = emptyList(),
+            playlists = listOf(playlist),
+        )
+        assertFalse(found.isEmpty)
+        assertFalse(found.notInLibraryEmpty)
+
+        // Filtering out adopted songs keeps external playlists intact.
+        val trimmed = found.without(setOf("find:e1"))
+        assertEquals(listOf(playlist), trimmed.playlists)
+
+        // Playlists filter keeps only playlists; Albums filter keeps only albums.
+        val onlyPlaylists = (DiscoverState.Done(found).only(SearchFilter.Playlists) as DiscoverState.Done).found
+        assertEquals(listOf(playlist), onlyPlaylists.playlists)
+        assertTrue(onlyPlaylists.albums.isEmpty())
+        assertTrue(onlyPlaylists.songs.isEmpty())
+
+        val onlyAlbums = (DiscoverState.Done(found).only(SearchFilter.Albums) as DiscoverState.Done).found
+        assertEquals(listOf(album), onlyAlbums.albums)
+        assertTrue(onlyAlbums.playlists.isEmpty())
+    }
 }

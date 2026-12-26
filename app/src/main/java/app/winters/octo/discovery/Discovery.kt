@@ -127,11 +127,12 @@ class Discovered(
     val artists: List<OnlineArtist>,
     val partAlbums: List<OnlineAlbum> = emptyList(),
     val arriving: Arriving = Arriving.Nothing,
+    val playlists: List<OnlineAlbum> = emptyList(),
 ) {
     val isEmpty get() = notInLibraryEmpty && partAlbums.isEmpty()
 
     // Nothing to list under "Not in your library".
-    val notInLibraryEmpty get() = songs.isEmpty() && albums.isEmpty() && artists.isEmpty()
+    val notInLibraryEmpty get() = songs.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty()
 }
 
 // Made for you, and every list Octo made for the listener by group, as one
@@ -231,8 +232,11 @@ class Discovery @Inject constructor(
         val songs = resolve(client, sourceId, found.song.filterNot { it.id in newSongs }).filter { isFind(it.id) }
         // Octo counts how many songs of each album the library holds. One it
         // holds every song of is not a find (its songs are in the library);
-        // one it holds some of goes apart, saying how many.
-        val albums = notInLibrary(sourceId, found.album.filterNot { it.id in newAlbums }).filter { albumShare(it) != AlbumShare.Whole }
+        // one it holds some of goes apart, saying how many. External
+        // streaming playlists arrive in `album` (Subsonic `search3` has no
+        // playlist array) and go into their own list instead of Albums.
+        val (externalPlaylists, regularAlbums) = found.album.filterNot { it.id in newAlbums }.partition { it.isExternalPlaylist() }
+        val albums = notInLibrary(sourceId, regularAlbums).filter { albumShare(it) != AlbumShare.Whole }
         val (part, none) = albums.partition { albumShare(it) == AlbumShare.Part }
         return Discovered(
             songs,
@@ -240,6 +244,7 @@ class Discovery @Inject constructor(
             artistsNotInLibrary(sourceId, found),
             partAlbums = part.map { it.toOnline(sourceId) },
             arriving = arriving,
+            playlists = externalPlaylists.map { it.toOnline(sourceId) },
         )
     }
 
