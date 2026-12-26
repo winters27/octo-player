@@ -29,6 +29,7 @@ import app.winters.octo.discovery.ServerListKind
 import app.winters.octo.discovery.ServerReads
 import app.winters.octo.discovery.TopSongsSource
 import app.winters.octo.discovery.highlightWalk
+import app.winters.octo.discovery.isExternalPlaylistId
 import app.winters.octo.playback.ListSpec
 import app.winters.octo.playback.ListStart
 import app.winters.octo.playback.OnlineKind
@@ -201,6 +202,7 @@ class OnlineAlbumViewModel @AssistedInject constructor(
         .map { (it as? LoadState.Ready)?.data }
         .distinctUntilChanged()
         .map { shown ->
+            if (isExternalPlaylistId(id)) return@map null
             val artist = shown?.head?.artist ?: return@map null
             val ranked = topSongs.forArtist(artist)
             highlightWalk(ranked) { after -> page.loader.after(after, WALK_PAGE) }
@@ -279,17 +281,18 @@ fun OnlineAlbumScreen(
                     // the album to the library; for an album partly there,
                     // the facts say how much of it is, and why it cannot be
                     // added when the server or the account says no.
+                    val isPlaylist = isExternalPlaylistId(id)
                     val outside = facts.finds > 0
-                    val note = if (outside) albumLibraryNote(facts.count, facts.finds) else null
-                    val addable = outside && albumAddShown(outsideActions.add)
-                    val refusal = if (outside && !addable) refusalNote(outsideMusic, outsideActions.add) else null
+                    val note = if (outside && !isPlaylist) albumLibraryNote(facts.count, facts.finds) else null
+                    val addable = outside && !isPlaylist && albumAddShown(outsideActions.add)
+                    val refusal = if (outside && !isPlaylist && !addable) refusalNote(outsideMusic, outsideActions.add) else null
                     AlbumHeader(
                         artwork = album?.cover,
                         loop = loop,
                         title = album?.title.orEmpty(),
                         artist = album?.artist.orEmpty(),
                         facts = listOfNotNull(album?.year?.toString(), songs(album?.songCount ?: facts.count), length, note, refusal),
-                        onArtist = album?.artistId?.takeIf { it.isNotEmpty() }?.let { artistId -> { onOpen(OnlineArtistRoute(artistId)) } },
+                        onArtist = if (isPlaylist) null else album?.artistId?.takeIf { it.isNotEmpty() }?.let { artistId -> { onOpen(OnlineArtistRoute(artistId)) } },
                         onPlay = { vm.play(null) },
                         onShuffle = vm::shuffle,
                         keep = if (addable) {

@@ -63,6 +63,7 @@ import app.winters.octo.discovery.albumQueueTopUp
 import app.winters.octo.discovery.albumSlots
 import app.winters.octo.discovery.asksAlbumFillIn
 import app.winters.octo.discovery.followAlbumFillIn
+import app.winters.octo.discovery.isExternalPlaylistId
 import app.winters.octo.discovery.slotPlaces
 import app.winters.octo.discovery.stillPlayingFromAlbum
 import app.winters.octo.playback.QueueSource
@@ -101,10 +102,12 @@ class AlbumView(val album: AlbumWithSongs, val others: List<Album>)
 @Composable
 fun AlbumPage(app: AppState, visit: Visit, id: String) {
     val connection = app.connection ?: return
+    val isPlaylist = isExternalPlaylistId(id)
     val loaded = rememberLoad(connection, id) {
         coroutineScope {
             val album = connection.client.album(id)
             val others = async {
+                if (isPlaylist) return@async emptyList()
                 val artistId = album.artistId?.takeIf(String::isNotEmpty) ?: return@async emptyList()
                 try {
                     sortAlbums(connection.client.artist(artistId).album.filter { it.id != id }, SortList.ArtistAlbums.default)
@@ -178,7 +181,9 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
         val headings = remember(album, songs) { discHeadings(songs, album.discTitles) }
         val fetches = app.fetches
         val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
-        val share = remember(whole, outside, phases, fetches) { libraryShareOf(whole, outside, phases, canFetch = fetches != null) }
+        val share = remember(whole, outside, phases, fetches, isPlaylist) {
+            if (isPlaylist) null else libraryShareOf(whole, outside, phases, canFetch = fetches != null)
+        }
         // The format of the files in the library, not of the streams.
         val format = remember(album, outside) { formatSummary(songs.filterNot { it.id in outside }) }
         // An album found online is not in the library: no heart, since on
@@ -193,10 +198,14 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
             SongTable(
                 app,
                 songs,
-                listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length),
+                if (isPlaylist) {
+                    listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length)
+                } else {
+                    listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length)
+                },
                 list,
                 id = "album",
-                covers = false,
+                covers = isPlaylist,
                 number = { index, song -> song.track?.toString() ?: "${index + 1}" },
                 groupTitle = { index -> headings.getOrNull(index) },
                 held = held,
@@ -227,7 +236,9 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
                         album.name,
                         picture = { modifier -> AlbumArt(app, album, modifier, online = !inLibrary) },
                         // No line at all for an album with no artist, rather than an empty one.
-                        subtitle = artistName?.takeIf(String::isNotBlank)?.let { name -> { LinkText(name, album.artistId) { app.navigator.go(Page.Artist(it, album.artist)) } } },
+                        subtitle = artistName?.takeIf(String::isNotBlank)?.let { name ->
+                            { LinkText(name, if (isPlaylist) null else album.artistId) { app.navigator.go(Page.Artist(it, album.artist)) } }
+                        },
                         facts = albumFacts(app, album, songs.size, songs.sumOf { it.duration }, format),
                         control = if (share == null && fillInLine == null) {
                             null

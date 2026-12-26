@@ -21,6 +21,7 @@ import app.winters.octo.desktop.search.OnlinePhase
 import app.winters.octo.desktop.ui.rowHeightFor
 import app.winters.octo.ui.family.TRY_AGAIN
 import app.winters.octo.ui.search.LIBRARY_SONGS_SHOWN
+import app.winters.octo.ui.search.ONLINE_PLAYLISTS_SHOWN
 import app.winters.octo.ui.search.ONLINE_SONGS_SHOWN
 import app.winters.octo.ui.search.OutsideLook
 import app.winters.octo.ui.search.WAITING_ROWS
@@ -66,10 +67,12 @@ import app.winters.octo.design.IconSize
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.i18n.OctoStrings
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
 import app.winters.octo.design.hoverLift
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.SongColumn
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
@@ -251,7 +254,10 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
         SearchFilter.Artists -> if (library.artists.isEmpty() && outside.artists.isEmpty()) {
             outsideLine(app, look(online, wanted, 0), "artists", online, "artists-line")
         }
-        SearchFilter.All, SearchFilter.Songs, SearchFilter.Playlists -> Unit
+        SearchFilter.Playlists -> if (library.playlists.isEmpty() && outside.playlists.isEmpty()) {
+            outsideLine(app, look(online, wanted, 0), "playlists", online, "playlists-line")
+        }
+        SearchFilter.All, SearchFilter.Songs -> Unit
     }
     artistTopSongs(app, model.tops)
     val all = model.filter == SearchFilter.All
@@ -267,8 +273,10 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
             splitGrid(app, "album-cards", library.albums, outsideAlbums, fits.albums, albumsLook, "albums", online) { album, out -> AlbumCard(app, album, outside = out, pictureSide = fits.gridSide) }
         }
     }
-    if (library.playlists.isNotEmpty()) {
-        item(key = "playlists-title") { SectionTitle("Playlists", action = seeAll(app, library.morePlaylists)) { model.pick(SearchFilter.Playlists) } }
+    val shownOutsidePlaylists = if (all) outside.playlists.take(ONLINE_PLAYLISTS_SHOWN) else outside.playlists
+    if (library.playlists.isNotEmpty() || shownOutsidePlaylists.isNotEmpty()) {
+        val morePlaylists = library.morePlaylists || (all && outside.playlists.size > ONLINE_PLAYLISTS_SHOWN)
+        item(key = "playlists-title") { SectionTitle("Playlists", action = seeAll(app, morePlaylists)) { model.pick(SearchFilter.Playlists) } }
         items(library.playlists, key = { "pl:${it.id}" }) { playlist ->
             Row(
                 Modifier.fillMaxWidth().height(44.dp).hoverLift(RoundedCornerShape(8.dp)).onRightClick(playlistMenu(app, playlist)).clickable(role = Role.Button) { app.navigator.go(Page.Playlist(playlist.id)) }.padding(horizontal = 10.dp),
@@ -278,6 +286,26 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
                 PlaylistPicture(app, playlist, Modifier.size(FrameSize.PlaylistCover), Corner.ArtSShape)
                 Txt(playlist.name, OctoType.bodySmall, modifier = Modifier.weight(1f))
                 Txt("${playlist.songCount} songs", OctoType.caption, OctoColors.TextMuted)
+            }
+        }
+        if (shownOutsidePlaylists.isNotEmpty()) {
+            if (!all || library.playlists.isNotEmpty()) {
+                item(key = "playlists-outside-divider") { OutsideDivider(Modifier.padding(horizontal = 10.dp)) }
+            }
+            items(shownOutsidePlaylists, key = { "out-pl:${it.id}" }) { playlist ->
+                val detail = listOfNotNull(
+                    playlist.artist.takeIf(String::isNotBlank),
+                    OctoStrings.pGrouped("count.songs", playlist.songCount).takeIf { playlist.songCount > 0 },
+                ).joinToString(" · ")
+                Row(
+                    Modifier.fillMaxWidth().height(44.dp).hoverLift(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { app.navigator.go(Page.Album(playlist.id)) }.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Cover(playlist.coverArt ?: playlist.id, Modifier.size(FrameSize.PlaylistCover), shape = Corner.ArtSShape, placeholder = OctoIcons.Playlists)
+                    Txt(playlist.name, OctoType.bodySmall, modifier = Modifier.weight(1f))
+                    if (detail.isNotEmpty()) Txt(detail, OctoType.caption, OctoColors.TextMuted)
+                }
             }
         }
     }

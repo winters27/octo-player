@@ -333,6 +333,49 @@ class SearchTest {
         assertEquals("Checking it's the right song", phaseText(FetchPhase.Checking))
         assertEquals("Waiting its turn", phaseText(FetchPhase.Waiting))
     }
+
+    @Test
+    fun externalPlaylistsAreSeparatedFromAlbumsIntoPlaylists() {
+        val localPlaylist = Playlist(id = "local-pl-1", name = "Noel Maison", songCount = 5)
+        val extPlaylist = Album("pl-deezer-14443550623", "Playlist de Noel", artist = "🎵 Deezer Marie", genre = "Playlist", songCount = 42, isExternal = true)
+        val extAlbum = Album("ext-alb-1", "Merry Christmas", artist = "Mariah Carey", genre = "Holiday", songCount = 10, isExternal = true)
+        val sent = SearchResult(album = listOf(extAlbum, extPlaylist))
+
+        val all = splitResults(sent, "noel", SearchFilter.All, listOf(localPlaylist), library, outsideOn = true)
+        assertEquals(listOf("local-pl-1"), all.library.playlists.map { it.id })
+        assertEquals(listOf("pl-deezer-14443550623"), all.outside.playlists.map { it.id })
+        assertEquals(listOf("ext-alb-1"), all.outside.albums.map { it.id })
+        assertTrue(all.library.albums.isEmpty())
+
+        val onlyPlaylists = splitResults(sent, "noel", SearchFilter.Playlists, listOf(localPlaylist), library, outsideOn = true)
+        assertEquals(listOf("local-pl-1"), onlyPlaylists.library.playlists.map { it.id })
+        assertEquals(listOf("pl-deezer-14443550623"), onlyPlaylists.outside.playlists.map { it.id })
+        assertTrue(onlyPlaylists.outside.albums.isEmpty())
+
+        val onlyAlbums = splitResults(sent, "noel", SearchFilter.Albums, listOf(localPlaylist), library, outsideOn = true)
+        assertEquals(listOf("ext-alb-1"), onlyAlbums.outside.albums.map { it.id })
+        assertTrue(onlyAlbums.outside.playlists.isEmpty())
+
+        val hidden = splitResults(sent, "noel", SearchFilter.All, listOf(localPlaylist), library, outsideOn = true, hideOutside = true)
+        assertEquals(listOf("local-pl-1"), hidden.library.playlists.map { it.id })
+        assertTrue(hidden.outside.playlists.isEmpty())
+        assertTrue(hidden.library.albums.isEmpty())
+    }
+
+    @Test
+    fun playlistsFilterAsksServerForExternalPlaylists() = runBlocking {
+        server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[{"name":"$OCTO_ACQUISITIONS","versions":[1]}]""")
+        server.answer(
+            "search3",
+            """"searchResult3":{"album":[{"id":"pl-deezer-99","name":"Noel Hits","artist":"🎵 Deezer Team","genre":"Playlist","songCount":30,"isExternal":true}]}""",
+        )
+        val scope = CoroutineScope(Dispatchers.Default + Job())
+        val model = SearchModel(server.connection(listOf("$OCTO_ACQUISITIONS:1")), { library }, { emptyList() }, scope)
+        val found = model.search("noel", SearchFilter.Playlists)
+        assertEquals(listOf("pl-deezer-99"), found.outside.playlists.map { it.id })
+        assertTrue(found.outside.albums.isEmpty())
+        scope.cancel()
+    }
 }
 
 class FetchesTest {

@@ -87,6 +87,7 @@ import app.winters.octo.i18n.LocalOctoStrings
 import app.winters.octo.ui.common.SelectableSongs
 import app.winters.octo.ui.common.Pickable
 import app.winters.octo.ui.common.AlbumCard
+import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.ArtistCircle
 import app.winters.octo.ui.common.ArtistRow
 import app.winters.octo.discovery.LIBRARY_ONLY_SETTING
@@ -329,9 +330,11 @@ private fun LazyListScope.everything(
             }
         }
     }
-    if (found.playlists.isNotEmpty()) {
-        title("Playlists", found.morePlaylists, SearchFilter.Playlists)
+    val onlinePlaylists = finds?.playlists.orEmpty()
+    if (found.playlists.isNotEmpty() || onlinePlaylists.isNotEmpty()) {
+        title("Playlists", found.morePlaylists || onlinePlaylists.size > ONLINE_PLAYLISTS_SHOWN, SearchFilter.Playlists)
         playlistRows(found, shown.onOpen)
+        onlinePlaylistRows(onlinePlaylists.take(ONLINE_PLAYLISTS_SHOWN), shown.onOpen)
     }
     if (found.artists.isEmpty() && onlineArtists.isNotEmpty()) {
         title("Artists", more = false, SearchFilter.Artists, key = "online-artists")
@@ -387,7 +390,18 @@ private fun LazyListScope.oneKind(shown: Shown, filter: SearchFilter) {
             }
             outsideRows(shown, shown.look(online.size), "albums", emptyList())
         }
-        SearchFilter.Playlists -> playlistRows(found, shown.onOpen)
+        SearchFilter.Playlists -> {
+            playlistRows(found, shown.onOpen)
+            val online = finds?.playlists.orEmpty()
+            if (online.isNotEmpty()) {
+                if (found.playlists.isNotEmpty()) {
+                    item(key = "outside:playlists:divider") { OutsideLine(OutsideLook.Found, shown.query, "playlists") }
+                }
+                onlinePlaylistRows(online, shown.onOpen)
+            } else {
+                outsideRows(shown, shown.look(0), "playlists", emptyList())
+            }
+        }
         else -> {
             items(found.songs, key = { it.id }) { track -> SongRow(track, offerAdd = shown.wanted) { shown.onPlay(track) } }
             val online = finds?.songs.orEmpty()
@@ -415,6 +429,18 @@ private fun LazyListScope.playlistRows(found: SearchResults, onOpen: (NavKey) ->
             PlaylistArtwork(playlist.id, playlist.name, playlist.covers, 56.dp, footer = phonePlaylistFooter(playlist.songCount), glyph = playlistGlyph(playlist.octoNotice, null)) {
                 PlaylistCover(playlist.covers, 56.dp)
             }
+        }
+    }
+}
+
+private fun LazyListScope.onlinePlaylistRows(playlists: List<OnlineAlbum>, onOpen: (NavKey) -> Unit) {
+    items(playlists, key = { "online-playlist:${it.id}" }) { playlist ->
+        val subtitle = listOfNotNull(
+            playlist.artist.takeIf(String::isNotBlank),
+            songs(playlist.songCount).takeIf { playlist.songCount > 0 },
+        ).joinToString(" · ").ifEmpty { null }
+        PlaylistLine(playlist.title, subtitle, onClick = { onOpen(OnlineAlbumRoute(playlist.id)) }) {
+            Artwork(playlist.artwork, 56.dp, outside = true)
         }
     }
 }
@@ -507,10 +533,8 @@ private fun rememberKeyboardHider(keyboard: SoftwareKeyboardController?): Nested
     }
 }
 
-// The server's finds of the kinds a filter shows. Playlists are only ever
-// the listener's own, so that filter shows none.
-private fun DiscoverState.only(filter: SearchFilter): DiscoverState {
-    if (filter == SearchFilter.Playlists) return DiscoverState.Idle
+// The server's finds of the kinds a filter shows.
+internal fun DiscoverState.only(filter: SearchFilter): DiscoverState {
     if (this !is DiscoverState.Done || filter == SearchFilter.All) return this
     val found = found
     return DiscoverState.Done(
@@ -519,6 +543,7 @@ private fun DiscoverState.only(filter: SearchFilter): DiscoverState {
             albums = if (filter == SearchFilter.Albums) found.albums else emptyList(),
             artists = if (filter == SearchFilter.Artists) found.artists else emptyList(),
             partAlbums = if (filter == SearchFilter.Albums) found.partAlbums else emptyList(),
+            playlists = if (filter == SearchFilter.Playlists) found.playlists else emptyList(),
         ),
     )
 }

@@ -10,6 +10,7 @@ package app.winters.octo.ui.search
 // line about looking online above a phone's tab bar under a row of artists.
 const val LIBRARY_SONGS_SHOWN = 3
 const val ONLINE_SONGS_SHOWN = 4
+const val ONLINE_PLAYLISTS_SHOWN = 4
 
 // How many waiting rows stand in for the songs found online while the
 // server looks: as many as "All" shows, so the finds take their places and

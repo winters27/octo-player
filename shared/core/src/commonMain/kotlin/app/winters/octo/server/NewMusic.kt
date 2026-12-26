@@ -1,7 +1,10 @@
 package app.winters.octo.server
 
+import app.winters.octo.discovery.isExternalPlaylist
 import app.winters.octo.subsonic.Album
+import app.winters.octo.discovery.isExternalPlaylist
 import app.winters.octo.subsonic.AlbumListType
+import app.winters.octo.discovery.isExternalPlaylist
 import app.winters.octo.subsonic.AlbumWithSongs
 import app.winters.octo.subsonic.ScanStatus
 import app.winters.octo.subsonic.SearchResult
@@ -152,9 +155,9 @@ fun arriving(
     hasAlbum: (Album) -> Boolean,
     findsOnline: Boolean = false,
 ): Arriving {
-    if (findsOnline && sent.song.none { it.isExternal } && sent.album.none { it.isExternal }) return Arriving.Nothing
+    if (findsOnline && sent.song.none { it.isExternal } && sent.album.none { it.isExternal || it.isExternalPlaylist() }) return Arriving.Nothing
     return Arriving(
         sent.song.filter { !it.isExternal && !hasSong(it) }.distinctBy { it.id },
-        sent.album.filter { !it.isExternal && !hasAlbum(it) }.distinctBy { it.id },
+        sent.album.filter { !it.isExternal && !it.isExternalPlaylist() && !hasAlbum(it) }.distinctBy { it.id },
     )
 }
