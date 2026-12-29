@@ -1,10 +1,12 @@
 package app.winters.octo.output
 
+import app.winters.octo.offline.sniffAudio
 import app.winters.octo.playback.StreamRef
 import app.winters.octo.playback.StreamRequest
 import app.winters.octo.playback.isOpenedFile
 import app.winters.octo.playback.parseStreamUri
 import app.winters.octo.playback.radioOf
+import java.io.InputStream
 
 // Where a song in the queue plays from, as another device sees it.
 sealed interface CastSource {
@@ -93,6 +95,28 @@ fun extensionFor(mimeType: String): String = when (mimeType.lowercase()) {
     else -> ""
 }
 
+// Enough of a file's start to tell Opus in an Ogg file from Vorbis.
+const val OPUS_HEAD_BYTES = 64
+
+// Whether an Ogg file holds Opus, by its first bytes. Its type does not say:
+// servers and phones name both Opus and Vorbis files audio/ogg.
+fun holdsOpus(input: InputStream): Boolean {
+    val head = ByteArray(OPUS_HEAD_BYTES)
+    var count = 0
+    while (count < head.size) {
+        val read = input.read(head, count, head.size - count)
+        if (read < 0) break
+        count += read
+    }
+    return sniffAudio(head, count) == "audio/opus"
+}
+
+// Whether a device plays a file sent as `type`. One that holds Opus needs a
+// device that takes Opus too: one that names only Ogg may mean Vorbis, as
+// Sonos speakers do.
+fun playsFile(type: String, opus: Boolean, accepts: (String) -> Boolean): Boolean =
+    accepts(type) && (!opus || accepts("audio/opus"))
+
 // A server song as the device should get it: the file as it is when the
 // device plays that type, otherwise an MP3 the server makes on the way,
 // which every device plays.
@@ -104,11 +128,18 @@ fun requestForDevice(preferred: StreamRequest, originalType: String?, accepts: (
 // A server song once the server has said what it sends (`answered`, asked
 // only for a file as it is): that type, or the listed one when it named
 // none, and an MP3 made on the way when the device does not play it. A
-// song asked for as it is can come as another file than listed.
-fun deviceMediaFor(request: StreamRequest, listed: String?, answered: String?, accepts: (String) -> Boolean): Pair<StreamRequest, String?> {
+// song asked for as it is can come as another file than listed. `opus` is
+// whether the file holds Opus (see playsFile).
+fun deviceMediaFor(
+    request: StreamRequest,
+    listed: String?,
+    answered: String?,
+    accepts: (String) -> Boolean,
+    opus: Boolean = false,
+): Pair<StreamRequest, String?> {
     if (request.maxKbps != null) return request to request.mimeType(listed)
     val type = answered ?: listed
-    return if (type == null || accepts(type)) request to type else StreamRequest(DEVICE_MP3_KBPS) to "audio/mpeg"
+    return if (type == null || playsFile(type, opus, accepts)) request to type else StreamRequest(DEVICE_MP3_KBPS) to "audio/mpeg"
 }
 
 const val DEVICE_MP3_KBPS = 320

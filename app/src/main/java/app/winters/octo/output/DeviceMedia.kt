@@ -12,6 +12,7 @@ import app.winters.octo.connection.ConnectionSecurity
 import app.winters.octo.offline.OfflineDownloads
 import app.winters.octo.playback.EXTRA_MIME
 import app.winters.octo.playback.StreamRef
+import app.winters.octo.playback.StreamRequest
 import app.winters.octo.playback.Streams
 import app.winters.octo.playback.artworkBitmap
 import app.winters.octo.playback.artworkRef
@@ -90,12 +91,14 @@ class DeviceMedia @Inject constructor(
             live = live,
         )
         // A server song as the device gets it: by an address of its own, or
-        // relayed by the phone, labeled as what the relay really sends.
-        suspend fun serverSong(ref: StreamRef): RemoteMedia? {
+        // relayed by the phone, labeled as what the relay really sends. With
+        // `mustAnswer`, none when the server does not answer for its file.
+        suspend fun serverSong(ref: StreamRef, mustAnswer: Boolean = false): RemoteMedia? {
             val preferred = requestForDevice(streams.deviceRequest(ref), ref.mimeType, output::accepts)
             // A file as it is may come as another file than listed: the server says which.
-            val answered = if (preferred.maxKbps == null) streams.answeredType(ref, preferred) else null
-            val (request, named) = deviceMediaFor(preferred, ref.mimeType, answered, output::accepts)
+            val answered = if (mustAnswer || preferred.maxKbps == null) streams.answeredFile(ref, StreamRequest(null)) else null
+            if (mustAnswer && answered == null) return null
+            val (request, named) = deviceMediaFor(preferred, ref.mimeType, answered?.type, output::accepts, answered?.opus == true)
             val type = named ?: meta.extra(EXTRA_MIME) ?: "audio/mpeg"
             // A file as it is can be sought in; one made on the way cannot.
             val seekable = request.maxKbps == null
@@ -113,11 +116,18 @@ class DeviceMedia @Inject constructor(
                 is CastSource.Server -> serverSong(source.ref)
                 is CastSource.PhoneFile -> {
                     val type = phoneType(item, source.uri)
-                    when (phoneFileCast(output.accepts(type), downloads.get().isDownloadFile(source.uri))) {
-                        PhoneFileCast.Serve ->
-                            server?.offer(key, PhoneFileContent(context, source.uri.toUri(), type), extensionFor(type))?.let { song(it, type, seekable = true) }
+                    val isDownload = downloads.get().isDownloadFile(source.uri)
+                    // Only a download has an MP3 to fall back to, so any other file is sent by its type alone.
+                    val opus = isDownload && fileHoldsOpus(source.uri)
+                    val typeTaken = output.accepts(type)
+                    suspend fun served() =
+                        server?.offer(key, PhoneFileContent(context, source.uri.toUri(), type), extensionFor(type))?.let { song(it, type, seekable = true) }
+                    when (phoneFileCast(playsFile(type, opus, output::accepts), isDownload)) {
+                        PhoneFileCast.Serve -> served()
+                        // An Opus file whose type the device takes may still play there, so it goes when the server has none to send.
                         PhoneFileCast.FromServer ->
-                            downloads.get().serverCopyOfFile(item.mediaId, source.uri)?.let { serverSong(streams.refFor(it)) }
+                            downloads.get().serverCopyOfFile(item.mediaId, source.uri)?.let { serverSong(streams.refFor(it), mustAnswer = typeTaken) }
+                                ?: if (typeTaken) served() else null
                         PhoneFileCast.Refuse -> null
                     }
                 }
@@ -140,6 +150,9 @@ class DeviceMedia @Inject constructor(
             ?: runCatching { context.contentResolver.getType(uri.toUri()) }.getOrNull()?.takeIf { it.startsWith("audio/") }
             ?: mimeFromName(uri)
             ?: "audio/mpeg"
+
+    private fun fileHoldsOpus(uri: String): Boolean =
+        runCatching { context.contentResolver.openInputStream(uri.toUri())?.use(::holdsOpus) }.getOrNull() == true
 
     // A cover for the device's screen: the server's own address for a
     // server cover it can reach, otherwise a small copy the phone serves.
