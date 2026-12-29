@@ -36,6 +36,8 @@ import app.winters.octo.data.KeptServers
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
 import app.winters.octo.offline.StreamCache
+import app.winters.octo.output.OPUS_HEAD_BYTES
+import app.winters.octo.output.holdsOpus
 import app.winters.octo.server.cachesFoundSongs
 import app.winters.octo.player.PlayerSettings
 import app.winters.octo.player.StreamPrefs
@@ -72,6 +74,20 @@ private const val SESSION_WAIT_MS = 3_000L
 
 // Why a server song cannot load: no connection, or no server signed in.
 class StreamUnavailable(message: String) : IOException(message)
+
+// What the server answered a song with: the type it named, if any, and
+// whether the file's bytes are Opus.
+class AnsweredFile(val type: String?, val opus: Boolean)
+
+// Asks an address for its first bytes: what it sends, or null when it
+// refuses. The bytes are read only when the type leaves room for Opus.
+internal fun askFile(client: OkHttpClient, probe: Request.Builder): AnsweredFile? =
+    client.newCall(probe.header("Range", "bytes=0-${OPUS_HEAD_BYTES - 1}").build()).execute().use { answer ->
+        if (!answer.isSuccessful) return null
+        val type = plainType(answer.header("Content-Type"))
+        val mayHoldOpus = type == null || type == "audio/ogg" || type == "application/ogg"
+        AnsweredFile(type, opus = mayHoldOpus && runCatching { holdsOpus(answer.body.byteStream()) }.getOrDefault(false))
+    }
 
 // Streams songs from the signed-in server. It knows the connection and the
 // streaming settings, and signs each request as a deck opens it, so a new
@@ -294,17 +310,14 @@ class Streams internal constructor(
         return client.url("stream", streamParams(ref.serverId, request, token, beats)).toString()
     }
 
-    // The type the server sends a song as for `request`, asked with its
-    // first byte, or null when it does not say or cannot be reached. A song
-    // asked for as it is can come as another file than listed. Marked like
-    // an offline copy, so an Octo server does not count it as playing.
-    suspend fun answeredType(ref: StreamRef, request: StreamRequest): String? {
+    // What the server sends a song as for `request`, asked with its first
+    // bytes, or null when it refuses or cannot be reached. A song asked for
+    // as it is can come as another file than listed. Marked like an offline
+    // copy, so an Octo server does not count it as playing.
+    suspend fun answeredFile(ref: StreamRef, request: StreamRequest): AnsweredFile? {
         val address = deviceAddress(ref, request, played = false) ?: return null
         return withContext(Dispatchers.IO) {
-            runCatching {
-                val probe = Request.Builder().url(address).header("Range", "bytes=0-0").purpose(OctoPurpose.Offline).build()
-                bytes.newCall(probe).execute().use { answer -> if (answer.isSuccessful) plainType(answer.header("Content-Type")) else null }
-            }.getOrNull()
+            runCatching { askFile(bytes, Request.Builder().url(address).purpose(OctoPurpose.Offline)) }.getOrNull()
         }
     }
 

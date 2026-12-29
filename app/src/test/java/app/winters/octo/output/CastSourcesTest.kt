@@ -1,12 +1,17 @@
 package app.winters.octo.output
 
+import app.winters.octo.output.dlna.sinkAccepts
+import app.winters.octo.output.dlna.splitProtocols
 import app.winters.octo.playback.StreamRef
 import app.winters.octo.playback.StreamRequest
 import app.winters.octo.playback.openedFileId
 import app.winters.octo.playback.radioId
 import app.winters.octo.playback.streamUri
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 
 class CastSourcesTest {
     @Test
@@ -79,6 +84,50 @@ class CastSourcesTest {
         val mp3Only = { type: String -> type == "audio/mpeg" }
         val ref = StreamRef("server:home", "abc", "audio/flac", 900_000)
         assertEquals(StreamRequest(DEVICE_MP3_KBPS), requestForDevice(StreamRequest(null), ref.mimeType, mp3Only))
+    }
+
+    private val asItIs = StreamRequest(null)
+    private val asMp3 = StreamRequest(DEVICE_MP3_KBPS)
+    private val oggOnly = { type: String -> sinkAccepts(splitProtocols("http-get:*:audio/mpeg:*,http-get:*:audio/ogg:*,http-get:*:application/ogg:*"), type) }
+    private val oggAndOpus = { type: String -> sinkAccepts(splitProtocols("http-get:*:audio/ogg:*,http-get:*:audio/opus:*"), type) }
+
+    // The first page of an Ogg file whose first packet starts with `packet`.
+    private fun ogg(packet: String): ByteArray = "OggS".toByteArray() + ByteArray(22) + byteArrayOf(1, 30) + packet.toByteArray() + ByteArray(100)
+
+    @Test
+    fun anOggFilesFirstBytesSayWhetherItHoldsOpus() {
+        assertTrue(holdsOpus(ByteArrayInputStream(ogg("OpusHead"))))
+        assertFalse(holdsOpus(ByteArrayInputStream(ogg("\u0001vorbis"))))
+        assertFalse(holdsOpus(ByteArrayInputStream("fLaC".toByteArray())))
+        assertFalse(holdsOpus(ByteArrayInputStream(ByteArray(0))))
+    }
+
+    // Servers name Opus files audio/ogg, and so do speakers that play only
+    // Vorbis in one.
+    @Test
+    fun anOpusSongIsMadeAnMp3UnlessTheDeviceTakesOpus() {
+        assertEquals(asMp3 to "audio/mpeg", deviceMediaFor(asItIs, "audio/ogg", "audio/ogg", oggOnly, opus = true))
+        assertEquals(asMp3 to "audio/mpeg", deviceMediaFor(asItIs, "audio/ogg", null, oggOnly, opus = true))
+        assertEquals(asItIs to "audio/ogg", deviceMediaFor(asItIs, "audio/ogg", "audio/ogg", oggAndOpus, opus = true))
+        // Chromecast plays Opus, and still gets it under the type it had.
+        assertEquals(asItIs to "audio/ogg", deviceMediaFor(asItIs, "audio/ogg", "audio/ogg", { it in CastAudioTypes }, opus = true))
+        // So does a device that takes any audio, or gave no list.
+        for (sink in listOf("http-get:*:audio/*:*", "")) {
+            assertEquals(asItIs to "audio/ogg", deviceMediaFor(asItIs, "audio/ogg", "audio/ogg", { sinkAccepts(splitProtocols(sink), it) }, opus = true))
+        }
+    }
+
+    @Test
+    fun aVorbisSongStillPlaysAsItIs() {
+        assertEquals(asItIs to "audio/ogg", deviceMediaFor(asItIs, "audio/ogg", "audio/ogg", oggOnly, opus = false))
+    }
+
+    // A download is named audio/ogg too when the server's file was Opus.
+    @Test
+    fun anOpusDownloadComesFromTheServerUnlessTheDeviceTakesOpus() {
+        assertEquals(PhoneFileCast.FromServer, phoneFileCast(playsFile("audio/ogg", opus = true, oggOnly), isDownload = true))
+        assertEquals(PhoneFileCast.Serve, phoneFileCast(playsFile("audio/ogg", opus = true, oggAndOpus), isDownload = true))
+        assertEquals(PhoneFileCast.Serve, phoneFileCast(playsFile("audio/ogg", opus = false, oggOnly), isDownload = true))
     }
 
     // A saved copy relayed to a speaker is labeled as what it was saved as.
