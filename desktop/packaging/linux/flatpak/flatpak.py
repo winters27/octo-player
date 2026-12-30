@@ -144,7 +144,8 @@ def code_names() -> dict:
     links = (ROOT / "desktop/src/main/kotlin/app/winters/octo/desktop/system/LinkRegistration.kt").read_text(encoding="utf-8")
     bus = re.search(r'BUS_NAME = "([^"]+)"', payloads).group(1)
     types = re.findall(r'"(audio/[a-z0-9.+-]+)"', re.search(r"AUDIO_TYPES = listOf\(([^)]*)\)", links).group(1))
-    return {"bus": bus, "types": types}
+    window_class = re.search(r'LINUX_WINDOW_CLASS = "([^"]+)"', links).group(1)
+    return {"bus": bus, "types": types, "window_class": window_class}
 
 
 def problems() -> list[str]:
@@ -186,8 +187,8 @@ def problems() -> list[str]:
     mimes = [m for m in entry.get("MimeType", "").split(";") if m]
     if mimes != names["types"] + ["x-scheme-handler/octo"]:
         found.append("the desktop entry's types differ from the app's own (LinkRegistration.kt)")
-    if entry.get("StartupWMClass") != "app-winters-octo-desktop-MainKt":
-        found.append("the desktop entry's window class is not the app's main class")
+    if entry.get("StartupWMClass") != names["window_class"]:
+        found.append("the desktop entry's window class differs from the app's own (LinkRegistration.kt)")
     info = ET.parse(METAINFO).getroot()
     if info.findtext("id") != APP_ID or info.findtext("launchable") != f"{APP_ID}.desktop":
         found.append("the metainfo's id or launchable is wrong")

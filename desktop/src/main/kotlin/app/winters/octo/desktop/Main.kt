@@ -14,7 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.configureSwingGlobalsForCompose
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -146,6 +148,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.awt.Dimension
+import java.awt.GraphicsEnvironment
+import java.awt.Toolkit
 import java.awt.event.HierarchyEvent
 import java.awt.event.HierarchyListener
 import java.awt.event.WindowAdapter
@@ -186,7 +190,7 @@ private const val OPENING_WAIT_MS = 700L
 fun appCoverLoader(context: PlatformContext, http: OkHttpClient, cacheDir: File, accounts: Accounts): ImageLoader =
     coverLoader(context, http, cacheDir, accounts.security.refuseHtml())
 
-@OptIn(FlowPreview::class)
+@OptIn(FlowPreview::class, ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
     // Before anything touches JNA.
     useAppNatives()
@@ -233,6 +237,16 @@ fun main(args: Array<String>) {
     // first frame is already in the right theme. Linux asks the desktop
     // portal, and the launch waits for its answer only with Match on.
     val portal = if (os == DesktopOs.Linux) PortalWatcher().also { it.start() } else null
+    // A failure that ends the window ends Octo, so the next launch starts
+    // afresh instead of handing over to an Octo with no window.
+    endProcessOnFailure(Thread.currentThread())
+    // X11 names every window after the thread that first opens AWT. Startup
+    // and the portal watcher must leave it alone until main opens it here,
+    // before the icon worker can. Compose sets the scale AWT reads only once.
+    if (os == DesktopOs.Linux && !GraphicsEnvironment.isHeadless()) {
+        configureSwingGlobalsForCompose()
+        Toolkit.getDefaultToolkit()
+    }
     val deviceDark = MutableStateFlow(DeviceMode.seed(os, portal, waitForPortal = settings.current.appearance.themeMatch))
     // The system's own "Animation effects" (or Reduce motion), read again
     // whenever the window comes forward, so a change applies without a restart.
@@ -244,9 +258,6 @@ fun main(args: Array<String>) {
     val inTray = startsInTray(args.toList())
     // The opening comes in quietly when the listener asked for calm motion.
     val calmStart = settings.current.appearance.calmMotion
-    // A failure that ends the window ends Octo, so the next launch starts
-    // afresh instead of handing over to an Octo with no window.
-    endProcessOnFailure(Thread.currentThread())
 
     application {
       CrashWindowRoot {

@@ -54,6 +54,7 @@ class LinkRegistrationTest {
             val entry = file.readText()
             assertTrue("Exec=\"/opt/octo/bin/Octo\" %U" in entry)
             assertTrue("Icon=/opt/octo/lib/Octo.png" in entry)
+            assertTrue("StartupWMClass=app-winters-octo-desktop-MainKt" in entry.lineSequence())
             assertTrue("audio/flac;" in entry)
             assertTrue("x-scheme-handler/octo;" in entry)
             // The same program again changes nothing.
@@ -65,6 +66,22 @@ class LinkRegistrationTest {
         }
         assertEquals(java.io.File("/x/data", "applications"), linuxApplicationsFolder(mapOf("XDG_DATA_HOME" to "/x/data")::get, "/home/b"))
         assertEquals(java.io.File("/home/b/.local/share", "applications"), linuxApplicationsFolder({ null }, "/home/b"))
+    }
+
+    @Test
+    fun anOlderLinuxEntryLearnsTheWindowClass() {
+        val folder = kotlin.io.path.createTempDirectory("octo-apps").toFile()
+        try {
+            val program = "/opt/octo/bin/Octo"
+            val file = java.io.File(folder, "octo-Octo.desktop")
+            val entry = linuxDesktopEntry(program)
+            // An older Octo wrote the same entry but did not name its windows.
+            file.writeText(entry.lineSequence().filterNot { it.startsWith("StartupWMClass=") }.joinToString("\n"))
+            assertTrue(registerWithLinuxDesktop(program, folder, makeDefault = false))
+            assertEquals(entry, file.readText())
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     // Inside a Flatpak nothing is written: the Flatpak's own entry starts

@@ -1,16 +1,16 @@
 #!/bin/sh
-# Registers octo:// links in a finished Octo .deb or .rpm, so a family
-# link's "Open in Octo" opens the app from the first moment it is
-# installed:
+# Registers octo:// links in a finished Octo .deb or .rpm and matches
+# its menu entry to Octo's X11 windows:
 #
 #   - the package's menu entry (the .desktop file under /opt/octo/lib)
-#     gains x-scheme-handler/octo in its MimeType and %U in its Exec line,
-#     so the link reaches the app;
+#     gains x-scheme-handler/octo in its MimeType and %U in its Exec line
+#     so the link reaches the app, and StartupWMClass so the dock uses
+#     Octo's name and icon;
 #   - the post-install script, after its own lines, refreshes the system's
 #     list of handlers (update-desktop-database) and names Octo the handler
 #     (xdg-mime), each only when the system has it.
 #
-# The installed app still writes its own entry at its first start
+# The installed app also keeps a per-user entry up to date
 # (system/LinkRegistration.kt), for a system without either tool.
 #
 #   add-url-scheme.sh <package.deb|package.rpm>
@@ -42,7 +42,7 @@ fi
 EOF
 }
 
-# Adds the scheme to every Octo menu entry in a folder tree.
+# Adds the scheme and window class to every Octo menu entry in a folder tree.
 fix_entries() {
     find "$1" -type f -name '*.desktop' -path '*/opt/*' | while read -r entry; do
         if ! grep -q 'x-scheme-handler/octo' "$entry"; then
@@ -56,6 +56,9 @@ fix_entries() {
         if ! grep -q '^Exec=.*%[uUfF]' "$entry"; then
             sed -i 's|^Exec=\(.*\)$|Exec=\1 %U|' "$entry"
         fi
+        window_class='app-winters-octo-desktop-MainKt'
+        sed -i '/^StartupWMClass=/d' "$entry"
+        sed -i "s|^\[Desktop Entry\]\$|&\nStartupWMClass=$window_class|" "$entry"
         echo "menu entry: ${entry#$1}"
     done
 }

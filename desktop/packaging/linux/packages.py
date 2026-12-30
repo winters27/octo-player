@@ -17,7 +17,7 @@ folder, with its own Java runtime and the audio engine).
       installs the package and checks its files.
 
   packages.py self-test
-      Checks the layouts, names and versions, with no tools.
+      Checks the layouts, names and versions, and a tiny DEB if dpkg-deb is available.
 
 The AppImage replaces itself when Octo updates (update/AppImageUpdate.kt):
 the app's updater takes Octo-<version>-linux-x64.AppImage from the release.
@@ -222,6 +222,43 @@ def refuses(step) -> bool:
     return False
 
 
+# Check the shared DEB and RPM entry edit through a DEB, without installing it.
+def check_deb_entry(root: Path, window_class: str) -> None:
+    if not shutil.which("dpkg-deb"):
+        print("skipping DEB entry check: no dpkg-deb")
+        return
+    package_root = root / "deb-root"
+    control = package_root / "DEBIAN"
+    control.mkdir(parents=True)
+    (control / "control").write_text(
+        "Package: octo-test\nVersion: 1.0\nArchitecture: all\n"
+        "Maintainer: Octo\nDescription: Entry test\n", encoding="utf-8",
+    )
+    path = Path("opt/octo/lib") / ENTRY
+    entry = package_root / path
+    entry.parent.mkdir(parents=True)
+    package = root / "octo-test.deb"
+    original = "[Desktop Entry]\nExec=/opt/octo/bin/Octo\nMimeType=audio/flac;\nName=Octo"
+    for extra in ["", "\nStartupWMClass=wrong-class\n[Desktop Action Test]\nName=Test\n"]:
+        entry.write_text(original + extra, encoding="utf-8")
+        (control / "md5sums").write_text(f"{hashlib.md5(entry.read_bytes()).hexdigest()}  {path}\n", encoding="utf-8")
+        run("dpkg-deb", "--root-owner-group", "-b", package_root, package)
+        outputs = []
+        for _ in range(2):
+            run("sh", HERE / "add-url-scheme.sh", package)
+            unpacked = Path(tempfile.mkdtemp(dir=root))
+            run("dpkg-deb", "-R", package, unpacked)
+            text = (unpacked / path).read_text(encoding="utf-8")
+            sums = (unpacked / "DEBIAN/md5sums").read_text(encoding="utf-8")
+            post = (unpacked / "DEBIAN/postinst").read_text(encoding="utf-8")
+            outputs.append((text, sums, post))
+        assert outputs[0] == outputs[1], "running the package edit twice should change nothing more"
+        assert text.startswith(f"[Desktop Entry]\n{window_class}\n"), text
+        assert [line for line in text.splitlines() if line.startswith("StartupWMClass=")] == [window_class], text
+        assert "Exec=/opt/octo/bin/Octo %U\n" in text and "MimeType=audio/flac;x-scheme-handler/octo;\n" in text, text
+        assert sums == f"{hashlib.md5(text.encode('utf-8')).hexdigest()}  {path}\n", sums
+
+
 def self_test() -> None:
     assert pkgver("1.13.0") == "1.13.0"
     assert pkgver("1.13.0-beta.1") == "1.13.0pre.beta.1"
@@ -231,6 +268,7 @@ def self_test() -> None:
     # The entries start each package's own program and name its own icon,
     # with every other line (types, window class) as the Flatpak's.
     flatpak = FLATPAK_ENTRY.read_text(encoding="utf-8").splitlines()
+    window_class, = [line for line in flatpak if line.startswith("StartupWMClass=")]
     for program, icon in [("Octo", "octo"), ("octo", APP_ID)]:
         lines = entry_for(program, icon).splitlines()
         assert f"Exec={program} %U" in lines and f"Icon={icon}" in lines, lines
@@ -245,6 +283,7 @@ def self_test() -> None:
     assert 'exec "$here/usr/bin/Octo" "$@"' in APPRUN.read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
+        check_deb_entry(root, window_class)
         image = fake_image(root, "1.13.0")
         check_image(image, "1.13.0")
         assert refuses(lambda: check_image(image, "1.13.1")), "an image of another version"
