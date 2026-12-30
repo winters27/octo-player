@@ -2,10 +2,13 @@ package app.winters.octo.playback
 
 import app.winters.octo.catalog.CatalogDatabase
 import app.winters.octo.catalog.LikedTrackEntity
+import app.winters.octo.catalog.SourceTrackEntity
 import app.winters.octo.catalog.mosaicCovers
 import app.winters.octo.discovery.OwnedFinds
 import app.winters.octo.discovery.Resolved
 import app.winters.octo.discovery.heartOwned
+import app.winters.octo.discovery.id
+import app.winters.octo.discovery.resolveEachRead
 import app.winters.octo.discovery.resolveSongs
 import app.winters.octo.subsonic.Song
 import app.winters.octo.listening.ListeningStore
@@ -49,6 +52,58 @@ class LikeStoreTest {
     }
 
     private suspend fun like(n: Int, at: Long = n.toLong()) = db.userDao().like(LikedTrackEntity("device:s$n", "key:$n", at))
+
+    @Test
+    fun connectResolvesTheLinkedSongForItsHeartAndKeepsAnOnlineSongForItsMenu() = timed(30) {
+        coroutineScope {
+            val source = "server:test"
+            val linked = "device:remote"
+            db.dao().insertTracks(listOf(songRow(linked, "al1", null), songRow("device:phone", "al1", null)))
+            db.sourceDao().putTracks(listOf(SourceTrackEntity(
+                id = "copy-of-remote", sourceId = source, nativeId = "remote", title = "Remote Song",
+                searchKey = "remote song", sortKey = "remote song", artist = "Band", artistId = "ar",
+                album = "Album", albumId = "al1", trackNo = null, discNo = null, year = null, durationMs = 1_000,
+                addedAt = 0, mimeType = null, sizeBytes = null, artwork = null, uri = null, albumOrder = 0,
+                relinkKey = "", genre = "", mergedId = linked,
+            )))
+            val online = db.onlineDao()
+            val finds = FindMap(online, RealLengths(), this)
+            val resolved = connectLocalSongs(
+                source, listOf(Song("remote", "Remote Song"), Song("web", "Online Song"), Song("unknown")),
+                db.sourceDao(), resolve = { s, songs -> resolveEachRead(db.sourceDao(), db.dao(), online, finds, s, songs, keep = false) },
+                allowUntitled = false,
+            )!!
+            assertEquals(listOf(linked, "find:web", null), resolved.map { it?.id })
+            keepConnectFinds(online, resolved.filterIsInstance<Resolved.Found>())
+            val find = online.byIds(listOf("find:web")).first()
+            assertEquals("Online Song", find.title)
+
+            val likes = db.likes()
+            val shown = ConnectSongTarget(true, resolved.first()?.id).orLocal("device:phone")!!
+            likes.toggle(shown)
+            assertTrue(likes.likedFlow(linked).first { it })
+            assertFalse(likes.isLiked("device:phone"))
+        }
+    }
+
+    @Test
+    fun connectDisplayOnlyFillsMissingOnlineRows() = timed(30) {
+        val rich = findRow("find:web", "album", "cover").copy(
+            artistId = "artist", mimeType = "audio/flac", bitrate = 900, explicit = true,
+        )
+        val sparse = rich.copy(albumId = null, artistId = null, mimeType = null, bitrate = null, explicit = null)
+        val missing = sparse.copy(id = "find:new", nativeId = "new")
+        val online = db.onlineDao()
+        online.insert(listOf(rich))
+        keepConnectFinds(online, listOf(Resolved.Found(sparse), Resolved.Found(missing)))
+        assertEquals(rich, online.song(rich.id))
+        assertEquals(missing, online.song(missing.id))
+        coroutineScope {
+            // A real read (including Connect transfer) still updates a stored answer.
+            FindMap(online, RealLengths(), this).post(listOf(rich.copy(title = "New title")))
+        }
+        assertEquals("New title", online.song(rich.id)?.title)
+    }
 
     @Test
     fun oneSongAndSomeSongsAreAskedAboutAlone() = timed(30) {

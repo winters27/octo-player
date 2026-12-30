@@ -16,18 +16,48 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import app.winters.octo.connect.AndroidConnect
 import app.winters.octo.connect.RemotePlayback
+import app.winters.octo.discovery.Resolved
+import app.winters.octo.discovery.id
+import app.winters.octo.subsonic.ConnectNowPlaying
 import app.winters.octo.subsonic.ConnectQueueRow
 import app.winters.octo.subsonic.ConnectRepeat
 import app.winters.octo.subsonic.ConnectTrackKind
+import app.winters.octo.subsonic.Song
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 // Marks a media item that stands for a song on another device, with that device's name.
 internal const val EXTRA_CONNECT_DEVICE = "app.winters.octo.connectDevice"
+internal const val EXTRA_CONNECT_ENTRY = "app.winters.octo.connectEntry"
+
+internal fun isConnectPlaceholder(id: String): Boolean = id.startsWith("connect:")
+
+internal data class ConnectSongSource(val account: String, val source: String)
+
+internal class ConnectSongLookup(
+    val source: () -> ConnectSongSource?,
+    val changes: Flow<Unit>,
+    val read: suspend (String, List<Song>) -> List<Resolved?>?,
+    val keep: suspend (List<Resolved.Found>) -> Unit,
+    val noteOwned: (List<String>) -> Unit = {},
+)
+
+// A remote song with no usable id must never fall back to the song on the phone.
+internal data class ConnectSongTarget(val controlling: Boolean, val trackId: String? = null) {
+    fun orLocal(localId: String?): String? = if (controlling) trackId else localId
+}
 
 /** Where a seek sends the controlled device: nowhere while its song's length is unknown, so it never starts over. */
 internal fun remoteSeekTarget(positionMs: Long, durationMs: Long): Long? =
@@ -38,22 +68,111 @@ internal class ConnectFace(
     inner: Player,
     private val connect: AndroidConnect,
     scope: CoroutineScope,
+    private val songs: ConnectSongLookup? = null,
     private val beforeLocalPlay: () -> Boolean = { true },
 ) : ForwardingSimpleBasePlayer(inner) {
     private var shown: RemotePlayback? = null
     private var shownKey: List<Any?>? = null
+    private data class Target(val source: ConnectSongSource, val device: String)
+    private data class Read(val target: Target, val version: Long, val rows: List<ConnectQueueRow>)
+    private var target: Target? = null
+    private var read: Read? = null
+    private var lookup: Job? = null
+    private var versionRead = -1L
+    private val ids = HashMap<String, String>()
+    private val _songTarget = MutableStateFlow(ConnectSongTarget(false))
+    val songTarget = _songTarget.asStateFlow()
+
     private val watch: Job = scope.launch {
-        connect.remoteNow.collect { now ->
-            val key = now?.let(::keyOf)
-            if (key == shownKey) return@collect
+        val versions = songs?.changes?.runningFold(0L) { version, _ -> version + 1 } ?: flowOf(0L)
+        combine(connect.remoteNow, versions) { now, version -> now to version }.collect { (now, version) ->
+            val next = targetOf(now)
+            val changedTarget = next != target
+            if (changedTarget) {
+                ids.clear()
+                versionRead = -1
+                target = next
+            }
             shown = now
-            shownKey = key
-            invalidateState()
+            val key = now?.let(::keyOf)
+            if (changedTarget || key != shownKey) {
+                shownKey = key
+                publish()
+            }
+            val bySong = LinkedHashMap<String, ConnectQueueRow>()
+            for (row in now?.rowsToShow().orEmpty()) {
+                val id = row.serverSongId() ?: continue
+                val before = bySong[id]
+                if (before == null || (before.title.isBlank() && row.title.isNotBlank())) bySong[id] = row
+            }
+            val waiting = bySong.values.filter { versionRead != version || it.trackId !in ids }
+            val request = next?.takeIf { waiting.isNotEmpty() }?.let { Read(it, version, waiting) }
+            if (request == read) return@collect
+            lookup?.cancel()
+            read = request
+            if (request == null || songs == null) return@collect
+            lookup = launch {
+                try {
+                    val answer = songs.read(request.target.source.source, request.rows.map { row ->
+                        connectSong(row.trackId!!, row.title, row.album, row.artist, row.coverArtId, row.durationMs)
+                    }) ?: return@launch
+                    ensureActive()
+                    val latest = connect.remoteNow.value
+                    if (targetOf(latest) != request.target || target != request.target) return@launch
+                    val these = latest?.rowsToShow().orEmpty().toSet()
+                    val accepted = request.rows.zip(answer).filter { (row, _) -> row in these }
+                    songs.keep(accepted.mapNotNull { (_, resolved) -> resolved as? Resolved.Found })
+                    ensureActive()
+                    if (targetOf(connect.remoteNow.value) != request.target || target != request.target) return@launch
+                    val owned = accepted.mapNotNull { (row, resolved) ->
+                        (resolved as? Resolved.Found)?.id?.takeIf { row.kind == ConnectTrackKind.LIBRARY }
+                    }
+                    songs.noteOwned(owned)
+                    ids.keys.retainAll(these.mapNotNull { it.serverSongId() }.toSet())
+                    var changed = false
+                    for ((row, resolved) in accepted) {
+                        val id = row.trackId!!
+                        val localId = resolved?.id
+                        val before = if (localId == null) ids.remove(id) else ids.put(id, localId)
+                        changed = changed || before != localId
+                    }
+                    versionRead = request.version
+                    if (changed) publish()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("Octo", "Connect songs: could not read: ${e.javaClass.simpleName}")
+                } finally {
+                    if (read === request) read = null
+                }
+            }
         }
     }
 
     /** Whether the session shows another device now. */
     val remote: Boolean get() = shown != null
+
+    private fun targetOf(now: RemotePlayback?): Target? {
+        val source = songs?.source() ?: return null
+        if (source.account != connect.accountKey) return null
+        return now?.let { Target(source, it.device.deviceId) }
+    }
+
+    private fun publish() {
+        _songTarget.value = if (shown == null) ConnectSongTarget(false) else shownSong()
+        invalidateState()
+    }
+
+    // Also check the live target on a press: a press received as devices change must
+    // not affect the old target, or the phone's loaded song while control starts.
+    fun shownSong(): ConnectSongTarget {
+        val now = shown
+        val latest = connect.remoteNow.value
+        if (now == null) return ConnectSongTarget(connect.routesControls || latest != null)
+        val valid = target != null && targetOf(latest) == target && latest?.device?.current == now.device.current
+        val row = now.rowsToShow().getOrNull(if (now.hasQueue()) now.rowIndex else 0)
+        return ConnectSongTarget(true, if (valid) row?.serverSongId()?.let(ids::get) else null)
+    }
 
     private fun keyOf(now: RemotePlayback): List<Any?> {
         val d = now.device
@@ -65,13 +184,15 @@ internal class ConnectFace(
         val d = now.device
         val current = d.current
         val radio = current?.kind == ConnectTrackKind.RADIO
-        val rows = now.rows.takeIf { it.isNotEmpty() && now.rowIndex >= 0 && !radio }
-        val items = when {
-            rows != null -> rows.mapIndexed { i, row -> itemData(i, itemOf(row, d.name, if (i == now.rowIndex) current else null), row.durationMs, radio = false) }
-            current != null -> listOf(itemData(0, itemOf(ConnectQueueRow(0, current.trackId, current.title, current.artist, current.album, current.coverArtId, current.durationMs, current.kind), d.name, current), current.durationMs, radio))
-            else -> emptyList()
+        val at = if (now.hasQueue()) now.rowIndex else 0
+        val rows = now.rowsToShow()
+        val keys = connectEntryKeys(d.deviceId, rows)
+        val items = rows.mapIndexed { i, row ->
+            val shownCurrent = current?.takeIf { i == at }
+            val uid = keys[i]
+            val id = row.serverSongId()?.let(ids::get) ?: uid
+            itemData(uid, itemOf(row, d.name, shownCurrent, id, uid), row.durationMs, radio)
         }
-        val at = if (rows != null) now.rowIndex else 0
         val builder = State.Builder()
             .setAvailableCommands(if (radio) RADIO_COMMANDS else SONG_COMMANDS)
             .setPlayWhenReady(d.playing, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
@@ -101,19 +222,19 @@ internal class ConnectFace(
         return builder.build()
     }
 
-    private fun itemData(index: Int, item: MediaItem, durationMs: Long, radio: Boolean): MediaItemData =
-        MediaItemData.Builder("connect:$index:${item.mediaId}")
+    private fun itemData(uid: String, item: MediaItem, durationMs: Long, radio: Boolean): MediaItemData =
+        MediaItemData.Builder(uid)
             .setMediaItem(item)
             .setDurationUs(if (durationMs > 0 && !radio) durationMs * 1_000 else androidx.media3.common.C.TIME_UNSET)
             .setIsSeekable(!radio && durationMs > 0)
             .build()
 
-    private fun itemOf(row: ConnectQueueRow, deviceName: String, current: app.winters.octo.subsonic.ConnectNowPlaying?): MediaItem {
+    private fun itemOf(row: ConnectQueueRow, deviceName: String, current: ConnectNowPlaying?, id: String, uid: String): MediaItem {
         val radio = current?.kind == ConnectTrackKind.RADIO
         val title = if (radio) current?.stationName?.takeIf { it.isNotBlank() } ?: current?.title.orEmpty() else row.title
         val art = connect.art(current?.coverArtId ?: row.coverArtId)
         return MediaItem.Builder()
-            .setMediaId("connect:${row.trackId ?: row.index}")
+            .setMediaId(id)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
@@ -128,6 +249,7 @@ internal class ConnectFace(
                         Bundle().apply {
                             putString(EXTRA_ARTWORK, art)
                             putString(EXTRA_CONNECT_DEVICE, deviceName)
+                            putString(EXTRA_CONNECT_ENTRY, uid)
                         },
                     )
                     .build(),
@@ -160,7 +282,7 @@ internal class ConnectFace(
             Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> connect.next()
             Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> connect.previous()
             else -> {
-                val at = if (now.rows.isNotEmpty()) now.rowIndex else 0
+                val at = if (now.hasQueue()) now.rowIndex else 0
                 if (mediaItemIndex == at || mediaItemIndex < 0) {
                     remoteSeekTarget(positionMs, now.device.current?.durationMs ?: 0)?.let(connect::seekTo)
                 } else {
@@ -272,3 +394,36 @@ internal class ConnectFace(
             .build()
     }
 }
+
+// The wire has no entry id. Distinct songs keep their keys across reorders
+// and window moves; identical copies can only be counted within the window.
+internal fun connectEntryKeys(device: String, rows: List<ConnectQueueRow>): List<String> {
+    val counts = HashMap<String, Int>()
+    fun part(value: String) = "${value.length}:$value"
+    return rows.map { row ->
+        val song = row.trackId?.takeIf { it.isNotBlank() }?.let { "id:${part(it)}" }
+            ?: if (row.kind == ConnectTrackKind.RADIO) "station" else "words:${part(row.title)}${part(row.artist)}${part(row.album)}"
+        val key = "connect:${part(device)}:${part(row.kind)}:$song"
+        val n = counts.getOrDefault(key, 0)
+        counts[key] = n + 1
+        "$key#$n"
+    }
+}
+
+private fun RemotePlayback.hasQueue(): Boolean =
+    rowIndex in rows.indices && device.current?.kind != ConnectTrackKind.RADIO
+
+private fun RemotePlayback.rowsToShow(): List<ConnectQueueRow> {
+    val current = device.current
+    fun currentRow(index: Int) = current?.let {
+        ConnectQueueRow(index, it.trackId, it.title, it.artist, it.album, it.coverArtId, it.durationMs, it.kind)
+    }
+    return if (hasQueue()) rows.mapIndexed { i, row ->
+        if (i != rowIndex || current == null) row
+        else if (row.trackId != current.trackId || row.kind != current.kind || row.title.isBlank()) currentRow(row.index)!!
+        else row
+    } else listOfNotNull(currentRow(0))
+}
+
+private fun ConnectQueueRow.serverSongId(): String? =
+    trackId?.takeIf { it.isNotBlank() && (kind == ConnectTrackKind.LIBRARY || kind == ConnectTrackKind.OUTSIDE) }

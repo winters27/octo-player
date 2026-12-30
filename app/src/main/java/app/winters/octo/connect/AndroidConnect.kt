@@ -10,6 +10,7 @@ import android.os.SystemClock
 import app.winters.octo.BuildConfig
 import app.winters.octo.connection.DeviceIds
 import app.winters.octo.data.SessionRepository
+import app.winters.octo.data.Session
 import app.winters.octo.data.SessionState
 import app.winters.octo.data.outsideMusic
 import app.winters.octo.i18n.OctoCatalog
@@ -83,6 +84,8 @@ class ConnectAccount(
     val hasPlaces: Boolean = false,
     val files: ConnectOfferStore? = null,
 )
+
+internal val Session.connectAccountKey: String get() = "$id|${client.username}|${client.primaryUrl}"
 
 /** The remote volume as the volume keys just left it, for the in-app pill. */
 data class VolumeHud(val name: String, val percent: Int, val muted: Boolean, val serial: Long)
@@ -175,7 +178,7 @@ class AndroidConnect internal constructor(
                         val s = state.session
                         follow(
                             ConnectAccount(
-                                key = "${s.id}|${s.client.username}|${s.client.primaryUrl}",
+                                key = s.connectAccountKey,
                                 supported = s.extensions.any { it.startsWith("$CONNECT_EXTENSION:") },
                                 transport = ConnectApi(s.client),
                                 art = { id -> serverArt(s.sourceId, id) },
@@ -205,6 +208,7 @@ class AndroidConnect internal constructor(
     var strings: () -> OctoCatalog = { OctoStrings.current }
 
     @Volatile private var account: ConnectAccount? = null
+    internal val accountKey: String? get() = account?.key
     private val following = Mutex()
     @Volatile private var renewals = 0L
     @Volatile private var openedUnder = 0L
