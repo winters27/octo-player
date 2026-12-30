@@ -350,12 +350,14 @@ private fun ProgressLine(app: AppState, state: PlayerState) {
         ProgressElapsedText(position, duration, scrubbing, seeked)
         Scrubber(
             fraction = { if (duration > 0) position.value.toFloat() / duration else 0f },
-            onSeek = ::performSeek,
+            // Not `::performSeek`: references to a local function are equal whatever
+            // it captures, so the line would keep the first song length it was given.
+            onSeek = { performSeek(it) },
             // The arrow keys move it five seconds; a screen reader hears where it is.
             modifier = Modifier.weight(1f).graphicsLayer().onSizeChanged { lineLength = it.width.toFloat() }.adjustable(
                 "Song position",
                 { if (duration > 0) position.value.toFloat() / duration else 0f },
-                ::performSeek,
+                { performSeek(it) },
                 step = if (duration > 0) (SEEK_STEP_MS.toFloat() / duration).coerceAtMost(1f) else 0.05f,
                 reading = { "${lengthText((it * duration / 1000).toInt()).ifEmpty { "0:00" }} of ${lengthText((duration / 1000).toInt()).ifEmpty { "0:00" }}" },
                 shape = CircleShape,
