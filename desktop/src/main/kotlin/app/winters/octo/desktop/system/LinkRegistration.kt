@@ -48,11 +48,13 @@ internal fun forgetLinksOnWindows(key: String) = WindowsRegistry.remove(key)
 // points it at the new program (update/InstallLauncher.kt).
 internal const val LINK_KEY = "Software\\Classes\\octo"
 
-// On Linux the package's own desktop entry starts Octo with no file, so
-// "Open with Octo" would open nothing, and it does not claim octo:// links.
-// The installed app writes an entry of the same name into the user's own
-// applications folder, which the desktop reads in place of the package's:
-// the same app, handed the files and links it is opened with.
+// The X11 toolkit gets this class when MainKt opens it on the main thread.
+private const val LINUX_WINDOW_CLASS = "app-winters-octo-desktop-MainKt"
+
+// The installed app writes an entry of the same name as the package's into
+// the user's own applications folder, which the desktop reads in its place:
+// the same app, handed the files and links it is opened with. This also
+// brings an older Octo's entry up to date, and gives an AppImage one.
 
 // The desktop entry for the installed program. The package keeps its icon
 // beside the program: /opt/octo/bin/Octo has /opt/octo/lib/Octo.png.
@@ -66,6 +68,7 @@ fun linuxDesktopEntry(program: String, icon: String = packageIcon(program)): Str
         Exec="$program" %U
         Icon=$icon
         Terminal=false
+        StartupWMClass=$LINUX_WINDOW_CLASS
         Categories=AudioVideo;Audio;Player;
         MimeType=$types
     """.trimIndent() + "\n"
