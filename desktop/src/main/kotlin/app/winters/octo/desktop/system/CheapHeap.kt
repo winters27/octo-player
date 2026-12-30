@@ -81,9 +81,35 @@ class MallInfo2ByValue : MallInfo2(), Structure.ByValue
 
 private interface LibC : Library {
     fun mallinfo2(): MallInfo2ByValue
+    fun gnu_get_libc_version(): String
+    fun mallopt(option: Int, value: Int): Int
 }
 
 private val libc: LibC by lazy { Native.load("c", LibC::class.java) }
+
+private const val M_MMAP_THRESHOLD = -3
+
+// glibc raises its mmap threshold when a big mapped block is freed, and its
+// trim threshold with it. After startup, cover-sized buffers were going into
+// arenas that held onto their freed space. With the mmap threshold fixed at
+// 256 KiB, neither rises, and the app held 205 to 216 MiB less (about 705 to
+// 495) in two pairs of 4-minute runs with the window open. Capping the
+// arenas from here came too late on the PC measured: the JVM had 23 by now,
+// past the 8 where glibc settles its limit. Leaves a threshold the listener
+// set alone.
+internal fun useFixedMmapThreshold(
+    osName: () -> String? = { System.getProperty("os.name") },
+    env: (String) -> String? = System::getenv,
+    setThreshold: () -> Boolean = {
+        libc.gnu_get_libc_version()
+        libc.mallopt(M_MMAP_THRESHOLD, 256 * 1024) == 1
+    },
+): Boolean = runCatching {
+    osName() == "Linux" &&
+        env("MALLOC_MMAP_THRESHOLD_") == null &&
+        env("GLIBC_TUNABLES")?.split(':')?.none { it.substringBefore('=') == "glibc.malloc.mmap_threshold" } != false &&
+        setThreshold()
+}.getOrDefault(false)
 
 // A read that is tried until it fails once and not again: mallinfo2 needs
 // glibc 2.33, and on an older glibc or musl the missing function would
