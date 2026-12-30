@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
 import app.winters.octo.design.GlassBackdrop
 
 // Thin backdrop seam implemented by WashRenderer so WashGlass ownership and
@@ -96,6 +97,9 @@ class WashGlass : GlassBackdrop {
         pictures.intValue
         val renderer = shownRenderer ?: return
         val area = washArea?.takeIf { it.isAttached } ?: return
+        // A glass in a pop-up is in another window, where it has no place over
+        // the wash, and asking for one throws.
+        if (area.findRootCoordinates() !== glass.findRootCoordinates()) return
         val at = area.localPositionOf(glass, Offset.Zero)
         if (deepenedBy != saturation) {
             deepened.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(saturation) })
