@@ -162,6 +162,7 @@ import app.winters.octo.design.elevation3
 import app.winters.octo.playback.AudioQuality
 import app.winters.octo.playback.NowPlaying
 import app.winters.octo.playback.SleepState
+import app.winters.octo.playback.isConnectPlaceholder
 import app.winters.octo.playback.sleepSummary
 import app.winters.octo.playback.speedLabel
 import app.winters.octo.radio.effectiveDiscoveryPercent
@@ -1265,7 +1266,7 @@ private const val ArtistLineAlpha = 0.72f
 private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, onOpen: (NavKey) -> Unit, onClose: () -> Unit) {
     AnimatedContent(
         targetState = now,
-        contentKey = { it.trackId },
+        contentKey = { it.connectEntry ?: it.trackId },
         transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) },
         label = "song title",
     ) { song ->
@@ -1282,7 +1283,7 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, 
                 style = TitleStyle,
                 color = LocalContentColor.current,
                 markColor = accentInk,
-                titleModifier = Modifier.fadingMarquee(song.trackId, scroll = !calm).closesPlayer(onClose),
+                titleModifier = Modifier.fadingMarquee(song.connectEntry ?: song.trackId, scroll = !calm).closesPlayer(onClose),
                 overflow = TextOverflow.Clip,
             )
             Text(
@@ -1295,7 +1296,7 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, 
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
-                modifier = Modifier.raised(ArtistRaise).fadingMarquee(song.trackId, scroll = false).clickable(
+                modifier = Modifier.raised(ArtistRaise).fadingMarquee(song.connectEntry ?: song.trackId, scroll = false).clickable(
                     enabled = artist != null,
                     interactionSource = null,
                     indication = null,
@@ -1314,6 +1315,10 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, links: OnlineSongLinks?, 
 // heart; one already in the library shows the heart at once.
 @Composable
 private fun SongButtons(now: NowPlaying, model: PlayerViewModel) {
+    if (now.trackId?.let(::isConnectPlaceholder) == true) {
+        repeat(2) { Spacer(Modifier.size(TitleButtonSize)) }
+        return
+    }
     val menu = LocalSongMenu.current
     if (now.trackId != null && isFind(now.trackId) && now.trackId !in LocalOwnedFinds.current) {
         FindSlotButton(now.trackId, model)
@@ -1381,7 +1386,7 @@ private fun LikeButton(liked: Boolean, onToggle: () -> Unit) {
 @Composable
 private fun Progress(now: NowPlaying, model: PlayerViewModel, onOpenSpeed: () -> Unit) {
     val prefs by model.prefs.collectAsStateWithLifecycle()
-    val songKey = now.entryId ?: now.trackId
+    val songKey = now.playbackKey
     // The line is never wider than the window.
     val position = rememberPositionMs(
         now,

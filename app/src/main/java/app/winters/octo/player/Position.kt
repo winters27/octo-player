@@ -96,7 +96,7 @@ fun rememberPositionMs(
     toPlayerMs: (Long) -> Long = { it },
     fromPlayerMs: (Long) -> Long = { it },
 ): MutableLongState {
-    val songKey = now.entryId ?: now.trackId
+    val songKey = now.playbackKey
     val currentSongKey by rememberUpdatedState(songKey)
     val currentPositionMs by rememberUpdatedState(positionMs)
     val currentToPlayer by rememberUpdatedState(toPlayerMs)

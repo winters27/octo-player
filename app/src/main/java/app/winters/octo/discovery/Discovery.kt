@@ -545,6 +545,7 @@ internal suspend fun resolveEachRead(
     finds: FindMap,
     sourceId: String,
     songs: List<Song>,
+    keep: Boolean = true,
 ): List<Resolved> {
     if (songs.isEmpty()) return emptyList()
     val links = songs.map { it.id }.distinct().chunked(900)
@@ -554,9 +555,10 @@ internal suspend fun resolveEachRead(
     val candidates = unlinked.flatMap { titleKeys(it.title) }.distinct().sorted().chunked(900).flatMap { catalog.tracksWithKeys(it) }
     val resolved = resolveSongs(songs, sourceId, links, candidates, System.currentTimeMillis())
     val found = resolved.filterIsInstance<Resolved.Found>().map { it.song }.distinctBy { it.id }
-    val before = found.map { it.id }.chunked(900).flatMap { online.byIds(it) }.associateBy { it.id }
+    val before = found.map { it.id }.chunked(900).flatMap { online.byIds(it) }
+        .filter { keep || it.sourceId == sourceId }.associateBy { it.id }
     val kept = found.map { f -> before[f.id]?.let { keptFind(f, it) } ?: f }.associateBy { it.id }
-    finds.post(kept.values)
+    if (keep) finds.post(kept.values)
     return resolved.map { r -> if (r is Resolved.Found) kept[r.song.id]?.let { r.copy(song = it) } ?: r else r }
 }
 

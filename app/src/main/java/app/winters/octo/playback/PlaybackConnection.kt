@@ -65,7 +65,11 @@ data class NowPlaying(
     // artist ("Starting"); the title and cover are the tapped song's.
     val starting: String? = null,
     val controlling: String? = null,
-)
+    // The wire queue row, unchanged when the phone finds its library id.
+    val connectEntry: String? = null,
+) {
+    internal val playbackKey: String? get() = entryId ?: connectEntry ?: trackId
+}
 
 // The app's line to the playback service. Screens ask it to play things and
 // read what is playing from it; the service does the rest. Open so a test
@@ -652,6 +656,7 @@ open class PlaybackConnection @Inject constructor(
             playWhenReady = player.playWhenReady,
             live = live,
             controlling = controlling,
+            connectEntry = meta?.extra(EXTRA_CONNECT_ENTRY),
         )
     }
 
@@ -667,7 +672,7 @@ open class PlaybackConnection @Inject constructor(
         val shuffle = player.shuffleModeEnabled
         val items = List(player.mediaItemCount, player::getMediaItemAt)
         val trackIds = items.map { it.mediaId }
-        val entryIds = items.map { it.entryId }
+        val entryIds = items.map { it.entryId ?: it.mediaMetadata.extra(EXTRA_CONNECT_ENTRY) }
         val current = player.currentMediaItemIndex
         fun entry(slot: QueueSlot): QueueEntry {
             val item = items[slot.index]
@@ -694,8 +699,10 @@ open class PlaybackConnection @Inject constructor(
     }
 
     // A song's listed length, corrected where playing it found it wrong.
-    private fun listedLengthMs(item: MediaItem?): Long =
-        item?.let { lengths.lengthMs(it.mediaId, it.mediaMetadata.durationMs ?: 0) } ?: 0
+    private fun listedLengthMs(item: MediaItem?): Long {
+        val listed = item?.mediaMetadata?.durationMs ?: 0
+        return if (item == null || item.mediaMetadata.extra(EXTRA_CONNECT_DEVICE) != null) listed else lengths.lengthMs(item.mediaId, listed)
+    }
 
     // The rate the phone's audio output mixes at, which Android resamples
     // songs to unless it plays them bit for bit.

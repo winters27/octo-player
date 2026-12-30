@@ -39,5 +39,6 @@ class NotificationHeartTest {
     fun aStationOrNothingPlayingShowsNeither() {
         assertEquals(NotificationHeart.None, notificationHeart("radio:x", false, emptyMap(), add = download))
         assertEquals(NotificationHeart.None, notificationHeart(null, false, emptyMap(), add = download))
+        assertEquals(NotificationHeart.None, notificationHeart("connect:other-device:0", false, emptyMap(), add = download))
     }
 }

@@ -23,7 +23,7 @@ fun notificationHeart(
     owned: Set<String> = emptySet(),
     add: OutsideAdd,
 ): NotificationHeart = when {
-    trackId == null || isRadio(trackId) -> NotificationHeart.None
+    trackId == null || isRadio(trackId) || isConnectPlaceholder(trackId) -> NotificationHeart.None
     !isFind(trackId) || trackId in owned -> NotificationHeart.Like(liked)
     !mayDownloadOutside(add) -> NotificationHeart.None
     (downloads[trackId] ?: DownloadState.None) == DownloadState.None -> NotificationHeart.Download

@@ -95,7 +95,7 @@ fun LyricsBar(
     modifier: Modifier = Modifier,
 ) {
     val ink = LocalContentColor.current
-    val songKey = now.entryId ?: now.trackId
+    val songKey = now.playbackKey
     val currentSongKey by rememberUpdatedState(songKey)
     // The ring round the artwork is short, so it steps once a second.
     val position = rememberPositionMs(now, model::positionMs, everyMs = RingStepMs, timeEvents = model.timeEvents)

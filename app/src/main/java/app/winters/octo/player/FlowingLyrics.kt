@@ -201,7 +201,7 @@ fun FlowingLyrics(
     LaunchedEffect(remoteSeek?.seq) {
         val announcement = remoteSeek ?: return@LaunchedEffect
         if (announcement.source === seekSource) return@LaunchedEffect
-        if (announcement.songKey == (now.entryId ?: now.trackId) &&
+        if (announcement.songKey == now.playbackKey &&
             android.os.SystemClock.uptimeMillis() < announcement.expiresAtMs
         ) {
             engine.clock.holdSeek(announcement.targetMs / 1000.0, System.nanoTime())

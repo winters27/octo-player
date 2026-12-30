@@ -134,7 +134,7 @@ class ConnectLookShotsTest {
         connect.control("pc")
         stage.setNowPlaying(
             NowPlaying(
-                trackId = "connect:p1", title = "Night Bus Home", artist = "Juno Okafor", artwork = "device:cover2|file:///cover2",
+                trackId = "t-2-3", title = "Night Bus Home", artist = "Juno Okafor", artwork = "device:cover2|file:///cover2",
                 isPlaying = true, playWhenReady = true, durationMs = 214_000, controlling = pc.name,
             ),
         )
@@ -165,7 +165,7 @@ class ConnectLookShotsTest {
             stage.activity { connect = it.connect }
             stage.setNowPlaying(
                 NowPlaying(
-                    trackId = "connect:p1", title = "Night Bus Home", artist = "Juno Okafor", artwork = "device:cover2|file:///cover2",
+                    trackId = "t-2-3", title = "Night Bus Home", artist = "Juno Okafor", artwork = "device:cover2|file:///cover2",
                     isPlaying = true, playWhenReady = true, durationMs = 214_000, controlling = pc.name,
                 ),
             )

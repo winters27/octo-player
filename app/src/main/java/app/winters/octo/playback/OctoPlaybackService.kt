@@ -60,6 +60,8 @@ import app.winters.octo.radio.partitionUpcomingForRetune
 import app.winters.octo.radio.retuneKeepsQueue
 import app.winters.octo.connect.MoveHereCues
 import app.winters.octo.connect.MoveHereNotice
+import app.winters.octo.connect.connectAccountKey
+import app.winters.octo.discovery.resolveEachRead
 import app.winters.octo.server.FLOOR_SAVE_PHONE_MS
 import app.winters.octo.server.OutsideMusic
 import app.winters.octo.server.PHONE_LIBRARY
@@ -103,6 +105,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
@@ -186,7 +189,7 @@ internal suspend fun widgetTakesElsewhere(resume: Boolean, loaded: Boolean, hold
 // What the notification and the app's queue ask of the phone's own queue:
 // while another device is controlled these act on it, or do nothing here.
 private val LOCAL_ONLY_WHILE_CONTROLLING by lazy {
-    setOf(LIKE, DOWNLOAD, STOP, SHUFFLE, REPEAT, CLOSE, PLAY_ENTRY, MOVE_ENTRY, REMOVE_ENTRIES, RESTART_FRESH)
+    setOf(STOP, SHUFFLE, REPEAT, CLOSE, PLAY_ENTRY, MOVE_ENTRY, REMOVE_ENTRIES, RESTART_FRESH)
 }
 
 private const val IMMEDIATE_ART_GRANTS = 3
@@ -339,6 +342,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private var failedArtworkUri: Uri? = null
     private var artworkRetryNonce = 0
     private val currentId = MutableStateFlow<String?>(null)
+    private lateinit var connectFace: ConnectFace
 
     // Whether a station is on air, so the phone's media controls show Stop
     // where a song shows Pause.
@@ -507,7 +511,25 @@ class OctoPlaybackService : MediaLibraryService() {
                 scope.launch { onArtworkLoadOutcome(uri, ok) }
             },
         )
-        session = MediaLibrarySession.Builder(this, ConnectFace(SessionQueuePlayer(player), connect, scope) { carAutoplay.beforeLocalPlay(session?.controllerForCurrentRequest) }, Callback())
+        val connectSongs = ConnectSongLookup(
+            source = { signedIn()?.let { ConnectSongSource(it.connectAccountKey, it.sourceId) } },
+            changes = merge(
+                queue.db.invalidationTracker.createFlow("source_track", "track", emitInitialState = false).map { },
+                downloads.adoptions.map { },
+                sessions.state.map { (it as? SessionState.SignedIn)?.session?.connectAccountKey }.distinctUntilChanged().map { },
+            ),
+            read = { source, songs ->
+                connectLocalSongs(source, songs, sources, resolve = { s, unlinked ->
+                    resolveEachRead(sources, catalog, online, finds, s, unlinked, keep = false).useAdoptedSongs(catalog)
+                }, allowUntitled = false)
+            },
+            keep = { keepConnectFinds(online, it) },
+            noteOwned = { owned.note(it) },
+        )
+        connectFace = ConnectFace(SessionQueuePlayer(player), connect, scope, connectSongs) {
+            carAutoplay.beforeLocalPlay(session?.controllerForCurrentRequest)
+        }
+        session = MediaLibrarySession.Builder(this, connectFace, Callback())
             .setBitmapLoader(artLoader)
             // Periodic 10s position broadcasts push PlaybackStateCompat repeatedly,
             // which causes Android Auto's queue screen to snap scroll back to the top.
@@ -537,7 +559,8 @@ class OctoPlaybackService : MediaLibraryService() {
         // The heart, shuffle and repeat buttons follow the song, likes, downloads,
         // live station state and player modes.
         scope.launch {
-            val heartFlow = currentId
+            val heartFlow = combine(currentId, connectFace.songTarget) { local, shown -> shown.orLocal(local) }
+                .distinctUntilChanged()
                 .flatMapLatest { id -> (if (id == null) flowOf(false) else likes.likedFlow(id)).map { id to it } }
                 .combine(downloads.states) { pair, states -> pair to states }
                 .combine(owned.ids) { (pair, states), mine -> Triple(pair, states, mine) }
@@ -1202,7 +1225,7 @@ class OctoPlaybackService : MediaLibraryService() {
 
     // Asks the server to download the song found online that is on now.
     private fun downloadCurrent() {
-        val id = currentId.value?.takeIf(::isFind) ?: return
+        val id = connectFace.shownSong().orLocal(currentId.value)?.takeIf(::isFind) ?: return
         scope.launch {
             val track = (online.byIds(listOf(id)).firstOrNull() ?: finds[id])?.asTrack() ?: return@launch
             if (!outsideMode.addOutside(track).asked) Log.w("Octo", "notification download: not asked")
@@ -1822,7 +1845,7 @@ class OctoPlaybackService : MediaLibraryService() {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             when (customCommand) {
-                LIKE -> currentId.value?.let(likes::toggle)
+                LIKE -> connectFace.shownSong().orLocal(currentId.value)?.let(likes::toggle)
                 DOWNLOAD -> downloadCurrent()
                 CLOSE -> close()
                 // A station stops, and lets its stream go.

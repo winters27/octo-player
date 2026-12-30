@@ -291,7 +291,7 @@ fun LyricsPane(
                             chosen,
                             calm,
                             onSeek = { playerMs ->
-                                seekSync?.announce(now.entryId ?: now.trackId, playerMs, source = flowingKey)
+                                seekSync?.announce(now.playbackKey, playerMs, source = flowingKey)
                                 onSeek(playerMs)
                             },
                             // Dark on a pale background, white otherwise.

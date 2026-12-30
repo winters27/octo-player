@@ -314,22 +314,15 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
         current: ConnectNowPlaying?,
         start: Int,
         stillWanted: () -> Boolean = { true },
-    ): List<String?>? =
-        withContext(Dispatchers.IO) {
-            val source = parts.sourceId() ?: return@withContext ids.map { null }
-            val links = ids.distinct().chunked(LINK_CHUNK).flatMap { parts.sources.libraryLinks(source, it) }.associate { it.serverId to it.trackId }
-            if (!stillWanted()) return@withContext null
-            val unlinked = ids.withIndex().filter { links[it.value] == null }
-            val songs = unlinked.map { (i, id) -> songOf(id, rows[i], current?.takeIf { i == start && it.trackId == id }) }
-            val resolved = if (songs.isEmpty()) emptyList() else runCatching { parts.resolve(source, songs) }.getOrNull().orEmpty()
-            if (!stillWanted()) return@withContext null
-            val byIndex = unlinked.map { it.index }.zip(resolved.map(Resolved::id)).toMap()
-            ids.mapIndexed { i, id -> links[id] ?: byIndex[i] }
-        }
+    ): List<String?>? {
+        val source = parts.sourceId() ?: return ids.map { null }
+        val songs = ids.mapIndexed { i, id -> songOf(id, rows[i], current?.takeIf { i == start && it.trackId == id }) }
+        return connectLocalSongs(source, songs, parts.sources, parts.resolve, stillWanted)?.map { it?.id }
+    }
 
     private fun songOf(id: String, row: app.winters.octo.subsonic.ConnectQueueRow?, current: ConnectNowPlaying?): Song = when {
-        row != null && row.title.isNotEmpty() -> Song(id, row.title, album = row.album.ifEmpty { null }, artist = row.artist.ifEmpty { null }, coverArt = row.coverArtId, duration = seconds(row.durationMs))
-        current != null -> Song(id, current.title, album = current.album.ifEmpty { null }, artist = current.artist.ifEmpty { null }, coverArt = current.coverArtId, duration = seconds(current.durationMs))
+        row != null && row.title.isNotEmpty() -> connectSong(id, row.title, row.album, row.artist, row.coverArtId, row.durationMs)
+        current != null -> connectSong(id, current.title, current.album, current.artist, current.coverArtId, current.durationMs)
         else -> Song(id)
     }
 
@@ -345,8 +338,6 @@ internal class ServicePhone(private val parts: ServiceParts) : PhonePlayer, Play
             if (songs.isNotEmpty()) runCatching { parts.resolve(source, songs) }
         }
     }
-
-    private fun seconds(ms: Long): Int = ((ms + 500) / 1_000).toInt()
 
     companion object {
         private const val NOT_ON_SERVER = "\u0000"

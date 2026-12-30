@@ -92,6 +92,9 @@ interface OnlineDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(rows: List<OnlineSongEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissing(rows: List<OnlineSongEntity>)
+
     @Query("UPDATE online_song SET requestedAt = :at WHERE id = :id")
     suspend fun setRequested(id: String, at: Long)
 
