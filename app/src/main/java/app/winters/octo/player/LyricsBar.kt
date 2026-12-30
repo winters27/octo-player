@@ -110,27 +110,7 @@ fun LyricsBar(
     Box(modifier.fillMaxWidth()) {
         val previewFraction = scrub
         if (previewFraction != null && duration > 0L) {
-            val density = LocalDensity.current
-            val scrubSeconds = ((previewFraction * duration).toLong() / 1000L).toInt().coerceAtLeast(0)
-            val totalSeconds = (duration / 1000L).toInt().coerceAtLeast(0)
-            Popup(
-                alignment = Alignment.TopCenter,
-                offset = IntOffset(0, -with(density) { 40.dp.roundToPx() }),
-                properties = PopupProperties(focusable = false, clippingEnabled = false),
-            ) {
-                Glaze(
-                    backdrop = LocalHaze.current,
-                    film = GlazeClearFilm,
-                    picture = LocalGlassBackdrop.current,
-                ) {
-                    Text(
-                        "${scrubSeconds.asClock()} / ${totalSeconds.asClock()}",
-                        style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                        color = ink,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    )
-                }
-            }
+            ScrubTime(previewFraction, duration)
         }
         FloatingGlaze(
             LocalHaze.current,
@@ -254,6 +234,33 @@ fun LyricsBar(
         onDismiss = { menuOpen = false },
         onChooseOther = onChooseLyrics,
     )
+}
+
+// The time a drag along the edge has got to, in a bubble over the bar. It is
+// a window of its own, so it frosts the player as the menus do: the player's
+// picture can only be drawn by a glass in the player's window.
+@Composable
+internal fun ScrubTime(fraction: Float, durationMs: Long) {
+    val density = LocalDensity.current
+    val scrubSeconds = ((fraction * durationMs).toLong() / 1000L).toInt().coerceAtLeast(0)
+    val totalSeconds = (durationMs / 1000L).toInt().coerceAtLeast(0)
+    Popup(
+        alignment = Alignment.TopCenter,
+        offset = IntOffset(0, -with(density) { 40.dp.roundToPx() }),
+        properties = PopupProperties(focusable = false, clippingEnabled = false),
+    ) {
+        Glaze(
+            backdrop = LocalHaze.current,
+            film = GlazeClearFilm,
+        ) {
+            Text(
+                "${scrubSeconds.asClock()} / ${totalSeconds.asClock()}",
+                style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                color = LocalContentColor.current,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+    }
 }
 
 // Back, play or next: a plain icon that answers a tap.
