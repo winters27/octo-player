@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.platform.LocalWindowInfo
 import app.winters.octo.player.immersive.CoverSwap
+import app.winters.octo.player.immersive.CoverFadeMs
 import app.winters.octo.player.immersive.RestMarginNanos
 import app.winters.octo.player.immersive.WashClock
 import app.winters.octo.player.immersive.WashVisibility
@@ -29,6 +30,7 @@ import app.winters.octo.player.immersive.dollyScale
 import app.winters.octo.player.immersive.targetFps
 import app.winters.octo.desktop.ui.LateClose
 import app.winters.octo.desktop.ui.LocalSoftwareDrawing
+import app.winters.octo.desktop.ui.LocalWindowShown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.jetbrains.skia.Image
@@ -63,7 +65,8 @@ private class FirstFrame {
 // The full player's moving background: the cover torn into eight drifting
 // copies, warped and blurred into a slow wash of its colours, as on the
 // phone, on the same clock (WashClock in the shared core). `moving` off
-// holds it still while covers still fade into each other. `speed` is the
+// holds it still while covers still fade into each other, unless it is out
+// of sight, when it goes straight to the newest cover. `speed` is the
 // share of the full pace, `bpm` the song's tempo (or the base), `fpsLimit`
 // the frame rate it is held to; behind another window it drops to 10
 // frames a second. `dolly` (the way in) and `opacity` (how much of it
@@ -94,6 +97,7 @@ fun ImmersiveWash(
     val frames = remember { mutableIntStateOf(0) }
     val shown = remember { Animatable(0f) }
     val fadeIn = motionScale().ms(FadeInMs.toInt())
+    val visible = LocalWindowShown.current
     var arrivals by remember { mutableIntStateOf(0) }
 
     // Whether this window draws without its graphics card.
@@ -126,7 +130,12 @@ fun ImmersiveWash(
     }
 
     // Fades in on the first frame drawn, or after 1.5 s if that is slow.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(visible) {
+        if (!visible) {
+            shown.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (shown.value == 1f) return@LaunchedEffect
         val start = withFrameNanos { it }
         var now = start
         while (!first.drawn && now - start < FirstFrameWaitNanos) now = withFrameNanos { it }
@@ -136,7 +145,13 @@ fun ImmersiveWash(
     // The one clock, while there is something to move: the motion, or a
     // cover fading in. Between frames it rests rather than asking for each
     // of the screen's, since every frame asked for redraws the window.
-    LaunchedEffect(moving, playing, arrivals) {
+    LaunchedEffect(visible, moving, playing, arrivals) {
+        if (!visible) {
+            clock.fade.advance(CoverFadeMs.toFloat())
+            frames.intValue++
+            return@LaunchedEffect
+        }
+        // A wash opened paused starts at rest so Play can ease it up to pace.
         clock.start(withFrameNanos { it }, playing)
         frames.intValue++
         while (clock.busy(moving, playing)) {

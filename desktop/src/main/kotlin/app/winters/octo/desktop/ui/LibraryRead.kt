@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -43,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.Glyph
 import app.winters.octo.design.IconSize
-import app.winters.octo.design.LocalReduceMotion
+import app.winters.octo.design.MotionScale
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoDuration
 import app.winters.octo.design.OctoIcons
@@ -51,6 +52,7 @@ import app.winters.octo.design.OctoMotion
 import app.winters.octo.design.OctoType
 import app.winters.octo.design.Spinner
 import app.winters.octo.design.Txt
+import app.winters.octo.design.motionScale
 import androidx.compose.runtime.collectAsState
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.library.Cover
@@ -129,11 +131,13 @@ fun ReadAgainLine(run: CopyRunState, modifier: Modifier = Modifier) {
 // A ring around the cover, filling as the read goes, turning while how far
 // cannot be told; held while the library is built. Still with motion reduced.
 @Composable
-private fun ReadRing(run: CopyRunState?, size: Dp) {
-    val still = LocalReduceMotion.current
+internal fun ReadRing(run: CopyRunState?, size: Dp) {
+    val motion = motionScale()
+    val still = motion.still
+    val stopped = motion == MotionScale.Stopped
     val fraction = run?.fraction
     val turning = run != null && run.step < CopyStep.Build && fraction == null
-    val shown by animateFloatAsState(fraction ?: 0f, OctoMotion.calm(), label = "read ring")
+    val shown by animateFloatAsState(fraction ?: 0f, if (stopped) snap() else OctoMotion.calm(), label = "read ring")
     val accent = OctoColors.Accent
     val semantics = when {
         run == null -> Modifier
@@ -142,7 +146,7 @@ private fun ReadRing(run: CopyRunState?, size: Dp) {
     }
     Box(Modifier.size(size).then(semantics), contentAlignment = Alignment.Center) {
         val inner = size - 18.dp
-        Crossfade(run?.artwork, animationSpec = tween(OctoDuration.Neutral), label = "read cover") { cover ->
+        Crossfade(run?.artwork, animationSpec = if (stopped) snap() else tween(OctoDuration.Neutral), label = "read cover") { cover ->
             if (cover != null) {
                 Cover(cover, Modifier.size(inner), shape = CircleShape, side = inner)
             } else {

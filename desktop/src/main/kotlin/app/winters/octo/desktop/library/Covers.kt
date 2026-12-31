@@ -8,7 +8,7 @@ import app.winters.octo.covers.CoverLanes
 import app.winters.octo.covers.coverBucket
 import app.winters.octo.covers.keptCoverOrder
 import app.winters.octo.catalog.isDrawnCoverId
-import app.winters.octo.design.LocalReduceMotion
+import app.winters.octo.design.motionScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -441,14 +441,15 @@ private fun BoxScope.CoverPicture(
         val revision = CoverRevisions.versionOf(coverId)
         val bucket = coverBucket(coverFetchPx(px))
         val key = coverKey(client.primaryUrl.host, coverId, bucket, online)
-        // With motion reduced a cover is simply there, without fading in.
-        val still = LocalReduceMotion.current
+        // Choose the fade at request creation; a visibility change must not
+        // sign a different URL for the same cover.
+        val still = motionScale().still
         var attempt by remember(key, revision) { mutableIntStateOf(0) }
         var failed by remember(key, revision, attempt) { mutableStateOf(false) }
         // Asking again goes to the server, past a copy on disk that
         // would not draw.
         val again = attempt > 0
-        val request = remember(key, revision, still, again) {
+        val request = remember(key, revision, again) {
             coverRequest(context, client, coverId, bucket, online)
                 .placeholderMemoryCacheKey(if (revision > 0) null else coverInMemory(SingletonImageLoader.get(context), client.primaryUrl.host, coverId, bucket, online))
                 .apply { if (again) diskCachePolicy(CachePolicy.WRITE_ONLY) }

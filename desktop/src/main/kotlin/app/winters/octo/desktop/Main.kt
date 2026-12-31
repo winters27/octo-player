@@ -556,14 +556,15 @@ fun main(args: Array<String>) {
                 // Every word grows with the text size; nothing else does.
                 val density = LocalDensity.current
                 val words = textScale(look.first, systemText)
-                ProvideWindowLook(reduceMotion = look.second || systemCalm, focus = keyboard, arrows = arrows) {
+                val shown = system.windowVisible && !windowState.isMinimized
+                ProvideWindowLook(reduceMotion = look.second || systemCalm, focus = keyboard, arrows = arrows, shown = shown) {
                     CompositionLocalProvider(
                         LocalOctoStrings provides OctoStrings.current,
                         LocalDensity provides Density(density.density, density.fontScale * words),
                         LocalTyping provides typing,
                         LocalSystem provides system,
                         LocalListFocus provides lists,
-                        LocalWindowShown provides (system.windowVisible && !windowState.isMinimized),
+                        LocalWindowShown provides shown,
                         LocalSoftwareDrawing provides software,
                         LocalAwtWindow provides window,
                     ) {
