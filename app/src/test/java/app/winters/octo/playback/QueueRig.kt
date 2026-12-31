@@ -8,6 +8,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.test.core.app.ApplicationProvider
 import app.winters.octo.catalog.CatalogDatabase
 import app.winters.octo.catalog.CatalogMerge
@@ -84,9 +85,8 @@ internal class GatedQueue(private val to: EditableQueue) : EditableQueue by to {
 }
 
 // The queue as the service holds it, over a test library: the session's
-// player (the phone's, swapped for a quiet device's so nothing loads), the
-// window over Room, its builders and its first reads, with small window
-// sizes and build pages.
+// player (a quiet device's by default, or the phone's with test sources),
+// the window over Room, its builders and its first reads.
 @OptIn(UnstableApi::class)
 internal class QueueRig(
     val db: CatalogDatabase = openTestCatalog(),
@@ -107,6 +107,7 @@ internal class QueueRig(
     // The most a run block takes before it fails, in ms; null for a rig in
     // a timed body, whose one limit covers the whole test instead.
     private val runLimitMs: Long? = 20_000,
+    localSources: MediaSource.Factory? = null,
 ) {
     val context: Context = ApplicationProvider.getApplicationContext()
     val scope = MainScope()
@@ -124,7 +125,10 @@ internal class QueueRig(
     val builds = QueueBuilds(store, { loaders }, { live }, { health }, merge, totals, { space() }, owners, { error("no radio") })
         .also { it.pageSize = page }
     val starts = QueueStarts(db, { loaders }, { live }, { health }, owners)
-    val local = OctoPlayer(context, ExoPlayer.Builder(context).build(), ExoPlayer.Builder(context).build())
+    private fun deck(sources: MediaSource.Factory?): ExoPlayer =
+        ExoPlayer.Builder(context).apply { sources?.let(::setMediaSourceFactory) }.build()
+
+    val local = OctoPlayer(context, deck(localSources), deck(localSources))
     val remote = RemotePlayer(QuietDevice(), AnyMedia(), scope) {}
     lateinit var window: QueueWindow
     val player = OutputSwitch(local) { if (::window.isInitialized) window else null }
@@ -137,7 +141,7 @@ internal class QueueRig(
 
     init {
         remote.start(QueueState(emptyList(), 0, 0, playing = false))
-        player.useRemote(remote)
+        if (localSources == null) player.useRemote(remote)
         val guard = PlayGuard({ player.replacements }, { "home" })
         window = if (random == null) {
             QueueWindow(player, inner, store, builds, starts, ::items, { "home" }, guard, scope, sizes, { words += it })
