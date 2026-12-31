@@ -495,6 +495,9 @@ class OctoPlayer(
     override fun removeRuns(runs: List<IntRange>) {
         val current = deck.currentMediaItemIndex
         edit(releasing = runs.any { current in it }) { runs.forEach { deck.removeMediaItems(it.first, it.last + 1) } }
+        // A window rebuild reads the new indices and inserts in the same turn,
+        // before the deck's batched events reach the forwarding player.
+        invalidateState()
     }
 
     // Each song gets a queue entry id as it goes in, unless it has one, and
