@@ -585,7 +585,7 @@ private fun Steps(row: DownloadRow, at: Int) {
 
 // A slow breath, for the step whose end nobody can tell yet.
 @Composable
-private fun rememberPulse(): Float {
+internal fun rememberPulse(): Float {
     if (motionScale().distance == 0f) return 1f
     val pulse = rememberInfiniteTransition(label = "pulse")
     val alpha by pulse.animateFloat(0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")

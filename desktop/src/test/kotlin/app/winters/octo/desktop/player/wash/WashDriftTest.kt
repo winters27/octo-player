@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.player.wash
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import app.winters.octo.player.immersive.WashTuning
@@ -79,9 +80,50 @@ class WashDriftTest {
         scene.close()
     }
 
-    private fun pixels(image: Image): IntArray {
-        val bitmap = Bitmap.makeFromImage(image)
-        return IntArray(bitmap.width * bitmap.height) { i -> bitmap.getColor(i % bitmap.width, i / bitmap.width) }
+    @org.junit.Test(timeout = 30_000)
+    fun openingPausedEasesInWhenPlaybackStarts() {
+        val icon = app.winters.octo.desktop.system.OctopusArt.icon(512, shape = null)
+        val cover = icon.use { WashCovers.prepared("ease-in-test", it, WashTuning()) }
+        val playing = mutableStateOf(false)
+        val renderer = WashRenderer(seeds = { 7f }, keep = false)
+        val scene = ImageComposeScene(160, 100, Density(1f)) {
+            ImmersiveWash(
+                cover, 120f, 60, 0.7f, moving = true, dolly = { 1f },
+                newRenderer = { renderer }, playing = playing.value,
+            )
+        }
+        try {
+            val tenth = 100_000_000L
+            var clock = 0L
+            fun draw() = scene.render(clock.also { clock += tenth }).use(::pixels)
+            fun requested(): IntArray {
+                val until = System.nanoTime() + 10_000_000_000L
+                while (!scene.hasInvalidations() && System.nanoTime() < until) Thread.sleep(1)
+                assertTrue(scene.hasInvalidations(), "the playing wash asks for its next frame")
+                return draw()
+            }
+
+            // Finish the initial visible fade without ever playing.
+            repeat(20) { scene.render(clock.also { clock += tenth }).close() }
+            val paused = draw()
+            playing.value = true
+            Snapshot.sendApplyNotifications()
+            draw() // Apply the play state.
+            requested() // Start the clock.
+            val early = change(paused, requested())
+            repeat(14) { requested() }
+            val later = requested()
+            val settled = change(later, requested())
+            assertTrue(settled > 0.1, "the wash visibly moves at full pace ($settled)")
+            assertTrue(early < settled / 3, "early change $early vs full-pace change $settled")
+        } finally {
+            scene.close()
+            cover.square.close()
+        }
+    }
+
+    private fun pixels(image: Image): IntArray = Bitmap.makeFromImage(image).use { bitmap ->
+        IntArray(bitmap.width * bitmap.height) { i -> bitmap.getColor(i % bitmap.width, i / bitmap.width) }
     }
 
     private fun change(a: IntArray, b: IntArray): Double {

@@ -115,6 +115,8 @@ data class MotionScale(val duration: Float = 1f, val distance: Float = 1f) {
 
     companion object {
         val Full = MotionScale()
+        // An unseen window has no transitions to show.
+        val Stopped = MotionScale(duration = 0f, distance = 0f)
 
         // Reduced motion: nothing travels, grows or shrinks, and what still
         // changes (a fade, a colour) does so in half the time.
@@ -139,10 +141,14 @@ val LocalMotionScale = compositionLocalOf { MotionScale.Full }
 // here then fade rather than move.
 val LocalReduceMotion = compositionLocalOf { false }
 
-// The motion scale in force: reduced whenever either local says so.
+// The motion scale in force: stopped for a hidden window, otherwise reduced
+// whenever either local says so.
 @Composable
 @ReadOnlyComposable
-fun motionScale(): MotionScale = if (LocalReduceMotion.current) MotionScale.Reduced else LocalMotionScale.current
+fun motionScale(): MotionScale {
+    val scale = LocalMotionScale.current
+    return if (scale != MotionScale.Stopped && LocalReduceMotion.current) MotionScale.Reduced else scale
+}
 
 // A tween of a token duration on a token curve, after the motion scale.
 fun <T> octoTween(scale: MotionScale, duration: Int, easing: Easing = OctoEasing.Spring): TweenSpec<T> =
