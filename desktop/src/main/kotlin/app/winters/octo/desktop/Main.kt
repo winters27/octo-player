@@ -97,6 +97,7 @@ import app.winters.octo.desktop.ui.GpuCacheTrim
 import app.winters.octo.desktop.system.soakRun
 import app.winters.octo.desktop.system.startsInTray
 import app.winters.octo.desktop.system.useAppNatives
+import app.winters.octo.desktop.system.useFixedMmapThreshold
 import app.winters.octo.audio.crashTestPanic
 import app.winters.octo.desktop.audio.EnginePanic
 import app.winters.octo.desktop.server.osName
@@ -190,6 +191,7 @@ fun appCoverLoader(context: PlatformContext, http: OkHttpClient, cacheDir: File,
 fun main(args: Array<String>) {
     // Before anything touches JNA.
     useAppNatives()
+    useFixedMmapThreshold()
     // A headless crash test, before the instance claim, so a running Octo never takes the arguments.
     if (args.firstOrNull() == "--crash-test") {
         exitProcess(runHeadlessCrashTest(args.toList()))
